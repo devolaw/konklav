@@ -686,3 +686,47 @@ async fn lost_reply_reconcile_does_not_inflate_the_genuine_human_high_water_mark
     h.tick().await; // reconcile via predicted id
     assert_eq!(h.rec().latest_human_seq, human.seq, "reconcile restores the genuine high-water mark");
 }
+
+#[tokio::test]
+async fn compose_sends_a_human_message_that_counts_as_human_input_not_a_bridge_root() {
+    let mut h = h();
+    let m = h.room.human("first request");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[]);
+    let out = h.runner.compose("pp-compose-1", "also consider the rollback plan").await;
+    let ComposeOutcome::Sent(ack) = out else { panic!("{out:?}") };
+    assert_eq!(ack.event_id, predict_native_user_event_id("pp-compose-1").unwrap());
+    let rec = h.rec();
+    let t = rec.target.unwrap();
+    assert_eq!(t.followup_texts.last().unwrap().text, "also consider the rollback plan", "composed text is a genuine follow-up");
+    assert!(!rec.issued_native_event_ids.contains(&ack.event_id), "never recorded as a bridge-issued root");
+    assert!(rec.outstanding_root.is_none());
+}
+
+#[tokio::test]
+async fn compose_is_refused_before_any_rpc_when_the_room_may_not_send() {
+    let mut h = h();
+    h.room.with(|s| s.allow_live_sends = false);
+    assert_eq!(h.runner.compose("c1", "hello").await, ComposeOutcome::Disabled);
+    assert_eq!(h.room.send_count(), 0);
+    assert!(h.room.events().is_empty());
+}
+
+#[tokio::test]
+async fn compose_rejects_empty_and_oversized_text_locally() {
+    let mut h = h();
+    assert!(matches!(h.runner.compose("c1", "   ").await, ComposeOutcome::Rejected(_)));
+    let big = "x".repeat(NATIVE_MAX_USER_TEXT_BYTES + 1);
+    assert!(matches!(h.runner.compose("c2", &big).await, ComposeOutcome::Rejected(_)));
+    assert_eq!(h.room.send_count(), 0);
+}
+
+#[tokio::test]
+async fn compose_retry_with_the_same_client_id_after_a_lost_reply_creates_one_event() {
+    let mut h = h();
+    h.room.with(|s| s.lose_reply_next = true);
+    assert!(matches!(h.runner.compose("pp-compose-9", "hi").await, ComposeOutcome::Uncertain(_)));
+    assert!(matches!(h.runner.compose("pp-compose-9", "hi").await, ComposeOutcome::Sent(_)));
+    let users: Vec<_> = h.room.events().into_iter().filter(|e| e.kind == "message.user").collect();
+    assert_eq!(users.len(), 1, "idempotent on the client id");
+}

@@ -15,6 +15,8 @@ pub struct ObserverView {
     pub attention: Vec<String>,
     pub can_arm: bool,
     pub can_pause: bool,
+    /// This room may receive sends from the app (owner allowlist). Gates compose + native Stop.
+    pub sends_on: bool,
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -44,7 +46,7 @@ pub fn from_status(s: &Status) -> ObserverView {
         Ownership::FixtureSingle => "Fixture ownership (test mode).".into(),
     };
     let sends_note = if s.sends_enabled {
-        "Automated sends are ON for this room.".to_string()
+        "Sends are ON for this room (owner-allowlisted): your messages and automatic continuation roots are posted here.".to_string()
     } else {
         "Automated sends are OFF — the app only reads and prepares; nothing is posted to the room.".to_string()
     };
@@ -102,6 +104,7 @@ pub fn from_status(s: &Status) -> ObserverView {
         attention,
         can_arm: !s.armed,
         can_pause: s.armed,
+        sends_on: s.sends_enabled,
     }
 }
 
@@ -141,6 +144,15 @@ mod tests {
         assert_eq!(v.headline, "Not armed");
         assert!(v.can_arm && !v.can_pause);
         assert!(v.sends_note.contains("OFF") && v.sends_note.contains("nothing is posted"));
+    }
+
+    #[test]
+    fn sends_on_is_stated_plainly_and_enables_the_send_controls() {
+        let mut s = base();
+        s.sends_enabled = true;
+        let v = from_status(&s);
+        assert!(v.sends_on && v.sends_note.contains("ON") && v.sends_note.contains("allowlisted"));
+        assert!(!from_status(&base()).sends_on);
     }
 
     #[test]

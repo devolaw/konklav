@@ -7,6 +7,9 @@ use backend::*;
 use dioxus::desktop::trayicon::{init_tray_icon, menu::{Menu, MenuItem}, MouseButton, MouseButtonState, TrayIconEvent};
 use dioxus::desktop::{use_tray_icon_event_handler, use_tray_menu_event_handler, use_window, use_wry_event_handler, WindowCloseBehaviour};
 use dioxus::prelude::*;
+use pp_core::model::Clock as _;
+use pp_core::runner::ComposeOutcome;
+use pp_daemon::clock::SystemClock;
 use pp_daemon::service::{ArmRequest, ArmTarget, Handle};
 use std::time::Duration;
 use ui::{Pane, Rail, View};
@@ -79,10 +82,15 @@ fn App() -> Element {
     let mut pane = use_signal(|| Pane::Idle);
     let mut observer = use_signal(|| None::<observer_view::ObserverView>);
     let mut handle = use_signal(|| None::<Handle>);
+    let mut draft = use_signal(String::new);
+    let mut notice = use_signal(|| None::<String>);
+    // (text, client id) of a send whose reply was lost: retrying the same text reuses the id (idempotent).
+    let mut pending_send = use_signal(|| None::<(String, String)>);
 
     use_resource(move || async move {
         observer.set(None);
         handle.set(None);
+        notice.set(None);
         match selected() {
             None => pane.set(Pane::Idle),
             Some(key) => {
@@ -152,6 +160,45 @@ fn App() -> Element {
             pane: pane(),
             observer: observer(),
             members,
+            draft: draft(),
+            notice: notice(),
+            on_draft: move |t| draft.set(t),
+            on_send: move |text: String| {
+                let Some(h) = handle() else { return };
+                let id = match pending_send() {
+                    Some((t, id)) if t == text => id,
+                    _ => format!("pp-compose-{}", SystemClock.uuid()),
+                };
+                spawn(async move {
+                    match h.compose(&id, &text).await {
+                        Ok(ComposeOutcome::Sent(_)) => {
+                            draft.set(String::new());
+                            pending_send.set(None);
+                            notice.set(Some("Sent.".into()));
+                        }
+                        Ok(ComposeOutcome::Uncertain(m)) => {
+                            pending_send.set(Some((text, id)));
+                            notice.set(Some(format!("Not confirmed ({m}). Sending the same text again will not duplicate it.")));
+                        }
+                        Ok(ComposeOutcome::Disabled) => notice.set(Some("Refused: this room is not allowed to send.".into())),
+                        Ok(ComposeOutcome::Rejected(m)) => notice.set(Some(format!("Not sent: {m}"))),
+                        Err(_) => notice.set(Some("Observation service is not running.".into())),
+                    }
+                });
+            },
+            on_stop: move |_| {
+                if let Some(h) = handle() {
+                    spawn(async move {
+                        let id = format!("pp-stop-{}", SystemClock.uuid());
+                        let msg = match h.stop(&id).await {
+                            Ok(pp_core::runner::StopNative::Confirmed) => "Native Stop requested; the driver reads back idle.".to_string(),
+                            Ok(pp_core::runner::StopNative::Unknown) => "Native Stop requested; cessation NOT confirmed — continuation stays held.".into(),
+                            Err(_) => "Observation service is not running.".into(),
+                        };
+                        notice.set(Some(msg));
+                    });
+                }
+            },
             on_select: move |k| selected.set(Some(k)),
             on_arm: move |chair: String| {
                 if let Some(h) = handle() {
@@ -255,7 +302,47 @@ async fn smoke_inner() -> i32 {
     (bad > 0) as i32
 }
 
+fn owner_cli(args: &[String]) -> Option<i32> {
+    let dir = data_dir();
+    let get = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
+    if args.iter().any(|a| a == "--show-sends") {
+        let l = pp_daemon::config::load(&dir);
+        println!("data dir: {}\nsend allowlist: {:?}{}", dir.display(), l.config.send_allowlist, if l.corrupt { "  (config.json is CORRUPT — treated as empty)" } else { "" });
+        return Some(0);
+    }
+    let (flag, allow) = if args.iter().any(|a| a == "--allow-sends") { ("--allow-sends", true) } else if args.iter().any(|a| a == "--deny-sends") { ("--deny-sends", false) } else { return None };
+    let Some(room) = get(flag) else {
+        eprintln!("usage: pp-app {flag} <room_id>");
+        return Some(2);
+    };
+    let mut cfg = pp_daemon::config::load(&dir).config;
+    let note = format!("{} {} by owner via CLI at {}", if allow { "ALLOW" } else { "DENY" }, room, SystemClock.now_ms());
+    if allow { cfg.allow(&room, &note) } else { cfg.deny(&room, &note) }
+    match cfg.save(&dir) {
+        Ok(()) => {
+            println!("{note}\nallowlist now: {:?}\n(takes effect the next time the app starts)", cfg.send_allowlist);
+            Some(0)
+        }
+        Err(e) => {
+            eprintln!("could not save config: {e}");
+            Some(1)
+        }
+    }
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(code) = owner_cli(&args) {
+        std::process::exit(code);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--m4-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m4_live(&room));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
     if std::env::args().any(|a| a == "--smoke") {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(smoke());
@@ -274,4 +361,92 @@ fn main() {
                 ),
         )
         .launch(App);
+}
+
+/// `pp-app --m4-live <room_id>`: end-to-end test of sends in ONE allowlisted hosted room.
+/// Compose a human request → arm on it → let the observer run continuation rounds (max 2 roots) →
+/// pause + native stop. Requires the room in the allowlist of the active data dir (use a throwaway
+/// PP_DATA_DIR) and refuses otherwise.
+async fn m4_live(room: &str) -> i32 {
+    use pp_core::model::RootOutcome;
+    if room.is_empty() {
+        eprintln!("usage: pp-app --m4-live <room_id>");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist ({}). Nothing was sent.", data_dir().display());
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    log(&format!("service up: sends_enabled={} ownership={:?}", s.sends_enabled, s.ownership));
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let request = "Patch Parliament M4 test. Each of you: reply in ONE short sentence saying who you are and what you would check first before declaring this test room healthy. Chair: after the continuation question arrives, declare completion with the exact token line it asks for.";
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    match h.compose(&id, request).await {
+        Ok(ComposeOutcome::Sent(a)) => log(&format!("composed human request: event {} seq {}", a.event_id, a.seq)),
+        other => {
+            eprintln!("compose failed: {other:?}");
+            return 1;
+        }
+    }
+    let arm = h.arm(ArmRequest { chair: "m-chair".into(), board: String::new(), target: ArmTarget::LatestHuman }).await;
+    log(&format!("arm: {:?}", arm.as_ref().map(|o| (o.ok, o.hold))));
+    let mut seen_roots: Vec<String> = vec![];
+    let mut verdict = "timeout";
+    let deadline = Duration::from_secs(420);
+    let mut last_line = String::new();
+    while t0.elapsed() < deadline {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let s = h.snapshot();
+        if let Some((id, o)) = &s.outstanding {
+            if !seen_roots.contains(id) {
+                seen_roots.push(id.clone());
+                log(&format!("root #{} {id} outcome={o:?}", seen_roots.len()));
+            }
+            if *o == RootOutcome::Unknown {
+                verdict = "unknown_root_outcome";
+                break;
+            }
+        }
+        let line = format!("armed={} reason={:?} cursor={} pending={} last={} err={:?}", s.armed, s.disarm_reason, s.room_cursor, s.pending, s.last_outcome, s.last_error.as_deref().map(|e| e.chars().take(60).collect::<String>()));
+        if line != last_line {
+            log(&line);
+            last_line = line;
+        }
+        if s.disarm_reason == Some(pp_core::model::DisarmReason::ChairDone) {
+            verdict = "chair_done";
+            break;
+        }
+        if seen_roots.len() >= 2 && s.outstanding.as_ref().is_some_and(|(_, o)| *o == RootOutcome::Accepted) && s.pending == 0 {
+            // two roots issued: enough evidence; do not let the loop run on
+            verdict = "max_roots_reached";
+            break;
+        }
+    }
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("verdict={verdict} roots={} stop={:?}", seen_roots.len(), stop.ok()));
+    if let Ok((lines, _)) = load_transcript(format!("hosted:{room}")).await {
+        println!("--- transcript ({} lines, last 14) ---", lines.len());
+        for l in lines.iter().rev().take(14).rev() {
+            let t: String = l.text.replace('\n', " ").chars().take(150).collect();
+            println!("{:>10}: {t}", l.author);
+        }
+    }
+    shutdown_services().await;
+    0
 }

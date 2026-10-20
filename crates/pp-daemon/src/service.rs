@@ -5,7 +5,7 @@ use pp_contracts::RoomEvent;
 use pp_core::model::*;
 use pp_core::observer::{next_delay_ms, ObserveOutcome};
 use pp_core::ports::{BoardPort, Persist, RoomPort};
-use pp_core::runner::{Runner, StopNative};
+use pp_core::runner::{ComposeOutcome, Runner, StopNative};
 use serde::Serialize;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -71,6 +71,7 @@ enum Cmd {
     Arm(ArmRequest, oneshot::Sender<pp_core::engine::ArmOutcome>),
     Pause(oneshot::Sender<()>),
     Stop(String, oneshot::Sender<StopNative>),
+    Compose(String, String, oneshot::Sender<ComposeOutcome>),
     Refresh,
     Shutdown(oneshot::Sender<()>),
 }
@@ -99,6 +100,12 @@ impl Handle {
     pub async fn stop(&self, cancel_id: &str) -> Result<StopNative, Gone> {
         let (t, r) = oneshot::channel();
         self.tx.send(Cmd::Stop(cancel_id.into(), t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    /// Send the human's own message (compose door). `client_event_id` is the idempotent retry key.
+    pub async fn compose(&self, client_event_id: &str, text: &str) -> Result<ComposeOutcome, Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::Compose(client_event_id.into(), text.into(), t)).await.map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     pub async fn refresh(&self) -> Result<(), Gone> {
@@ -274,6 +281,12 @@ where
                             let r = svc.runner.stop(&id).await;
                             svc.publish();
                             let _ = reply.send(r);
+                        }
+                        Cmd::Compose(id, text, reply) => {
+                            let r = svc.runner.compose(&id, &text).await;
+                            svc.publish();
+                            let _ = reply.send(r);
+                            delay = Duration::ZERO; // the new human input may change the picture
                         }
                         Cmd::Refresh => delay = Duration::ZERO,
                         Cmd::Shutdown(reply) => {
@@ -497,6 +510,31 @@ mod arm_target_tests {
         assert!(s.armed && s.room_cursor >= newest.seq);
         let t = s.target.expect("bound target");
         assert_eq!((t.event_id.as_str(), t.text.as_deref(), t.followups), (newest.event_id.as_str(), Some("newest request"), 0));
+        h.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod compose_tests {
+    use super::*;
+    use pp_core::engine::Engine;
+    use pp_core::sim::*;
+    use pp_core::store::Store;
+
+    fn start(room: &FakeRoom) -> Handle {
+        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), None::<FakeBoard>, MemPersist::default());
+        spawn_with_clock(r, Ownership::ProcessLock, || 1)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn compose_goes_through_the_service_and_respects_the_gate() {
+        let room = FakeRoom::new("room-1");
+        let h = start(&room);
+        assert!(matches!(h.compose("c1", "hello room").await.unwrap(), ComposeOutcome::Sent(_)));
+        assert_eq!(room.send_count(), 1);
+        room.with(|s| s.allow_live_sends = false);
+        assert_eq!(h.compose("c2", "blocked").await.unwrap(), ComposeOutcome::Disabled);
+        assert_eq!(room.send_count(), 1);
         h.shutdown().await;
     }
 }

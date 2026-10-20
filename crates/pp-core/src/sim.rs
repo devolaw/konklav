@@ -222,6 +222,26 @@ impl RoomPort for FakeRoom {
         Ok(SendAck { event_id: ev.event_id, seq: ev.seq })
     }
 
+    async fn append_user(&self, client_event_id: &str, text: &str) -> Result<SendAck, SendError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.allow_live_sends {
+            return Err(SendError::Disabled);
+        }
+        s.send_count += 1;
+        let id = predict_native_user_event_id(client_event_id).unwrap();
+        let ev = match s.events.iter().find(|e| e.event_id == id) {
+            Some(e) => e.clone(),
+            None => {
+                s.driver.working = true;
+                Self::push(&mut s, "message.user", &id, ("user", "desktop"), json!({ "text": text, "thread_id": client_event_id }))
+            }
+        };
+        if std::mem::take(&mut s.lose_reply_next) {
+            return Err(SendError::Uncertain("reply lost (fixture)".into()));
+        }
+        Ok(SendAck { event_id: ev.event_id, seq: ev.seq })
+    }
+
     async fn stop_discussion(&self, _cancel_id: &str) -> Result<i64, PortError> {
         let mut s = self.0.lock().unwrap();
         s.stop_calls += 1;

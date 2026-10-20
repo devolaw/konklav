@@ -90,8 +90,13 @@ fn state_path(room_id: &str) -> PathBuf {
     data_dir().join("state").join(format!("{safe}.v1.json"))
 }
 
+/// Owner allowlist (config.json). Default and fail-closed: nothing may be sent.
+pub fn send_allowed(room_id: &str) -> bool {
+    pp_daemon::config::load(&data_dir()).config.allows_sends(room_id)
+}
+
 /// One service per hosted room, started on demand and kept running (observation outlives selection).
-/// Automated sends are OFF: the room port is built with the gate closed.
+/// The room port's send gate comes from the owner allowlist (default: closed).
 pub async fn ensure_service(room_id: &str) -> Result<Handle, String> {
     if let Some(h) = SERVICES.lock().unwrap().as_ref().and_then(|m| m.get(room_id)).cloned() {
         return Ok(h);
@@ -101,7 +106,7 @@ pub async fn ensure_service(room_id: &str) -> Result<Handle, String> {
     let runner: Runner<SystemClock, HostedRoomPort, NoBoard, FilePersist> = Runner::new(
         Engine::new(filestore::load(&path), SystemClock),
         binding_for(room_id),
-        HostedRoomPort::new(b.client.clone(), room_id, false),
+        HostedRoomPort::new(b.client.clone(), room_id, send_allowed(room_id)),
         None,
         FilePersist::new(&path),
     );

@@ -6,6 +6,14 @@ use std::time::Duration;
 
 const T: Duration = Duration::from_secs(30);
 
+#[derive(Debug, Clone)]
+pub struct RoomMemberSpec {
+    pub member_id: String,
+    pub profile: String,
+    pub handle: String,
+    pub display_name: String,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum GroupsError {
     #[error(transparent)]
@@ -41,6 +49,19 @@ impl RpcClient {
             .call("groups.log", json!({"room_id": room_id, "since_seq": since_seq, "limit": limit}), T)
             .await?;
         shape(v)
+    }
+
+    /// WRITE: create a hosted room (idempotent on `room_id`). Owner-approved callers only.
+    pub async fn groups_create(&self, room_id: &str, name: &str, members: &[RoomMemberSpec]) -> Result<Room, GroupsError> {
+        let members: Vec<Value> = members
+            .iter()
+            .map(|m| {
+                json!({"member_id": m.member_id, "profile": m.profile, "handle": m.handle, "display_name": m.display_name})
+            })
+            .collect();
+        let v = self.call("groups.create", json!({"room_id": room_id, "name": name, "members": members}), T).await?;
+        let room = v.get("room").cloned().ok_or_else(|| GroupsError::Shape("missing room".into()))?;
+        shape(room)
     }
 
     /// Read the Desktop's bot-group mirror from the default profile's ui_meta. Absent => empty.

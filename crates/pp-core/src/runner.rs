@@ -13,6 +13,16 @@ pub struct TickResult {
     pub chair_done: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum ComposeOutcome {
+    Sent(SendAck),
+    /// Refused before any RPC: this room is not allowed to send.
+    Disabled,
+    /// An RPC was attempted and the reply is uncertain; retry with the SAME client id is idempotent.
+    Uncertain(String),
+    Rejected(String),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StopNative {
     Confirmed,
@@ -243,6 +253,25 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         let o = self.engine.arm_commit(&b, chair, board_slug, target.as_ref(), &catchup, later.as_ref());
         self.save();
         o
+    }
+
+    /// Compose door: the human's own message through the native append. Returns the outcome; a
+    /// confirmed send is followed by a catch-up so the new human input is ingested at once.
+    pub async fn compose(&mut self, client_event_id: &str, text: &str) -> ComposeOutcome {
+        if text.trim().is_empty() {
+            return ComposeOutcome::Rejected("message is empty".into());
+        }
+        if text.len() > NATIVE_MAX_USER_TEXT_BYTES {
+            return ComposeOutcome::Rejected(format!("message is {} bytes; the native limit is {}", text.len(), NATIVE_MAX_USER_TEXT_BYTES));
+        }
+        match self.room.append_user(client_event_id, text).await {
+            Ok(ack) => {
+                let _ = self.catch_up().await;
+                ComposeOutcome::Sent(ack)
+            }
+            Err(SendError::Disabled) => ComposeOutcome::Disabled,
+            Err(SendError::Uncertain(m)) => ComposeOutcome::Uncertain(m),
+        }
     }
 
     pub fn pause(&mut self) {

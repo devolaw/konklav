@@ -34,3 +34,9 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .obs-actions { margin-top:10px; display:flex; gap:8px; }
 .obs-actions button { font:inherit; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
 .obs-actions button:hover { border-color:var(--acc); }
+
+.compose { margin-top:10px; display:flex; gap:8px; align-items:flex-end; }
+.compose textarea { flex:1; font:inherit; padding:6px 8px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); resize:vertical; }
+.compose button { font:inherit; padding:6px 14px; border-radius:6px; border:1px solid var(--acc); background:var(--acc); color:var(--bg); cursor:pointer; }
+.compose button:disabled { opacity:.4; cursor:default; }
+.obs-actions button.danger { border-color:var(--err); color:var(--err); }

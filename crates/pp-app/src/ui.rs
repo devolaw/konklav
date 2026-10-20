@@ -41,6 +41,11 @@ pub struct ViewProps {
     pub observer: Option<ObserverView>,
     /// (member_id, label) of the selected hosted room, for choosing the Chair.
     pub members: Vec<(String, String)>,
+    pub draft: String,
+    pub notice: Option<String>,
+    pub on_draft: EventHandler<String>,
+    pub on_send: EventHandler<String>,
+    pub on_stop: EventHandler<()>,
     pub on_select: EventHandler<String>,
     pub on_arm: EventHandler<String>,
     pub on_pause: EventHandler<()>,
@@ -115,7 +120,18 @@ pub fn View(props: ViewProps) -> Element {
                                     if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call(chair.read().clone()), "Arm on latest request (read-only)" } }
                                     if o.can_pause { button { id: "pause", onclick: move |_| props.on_pause.call(()), "Pause continuation" } }
                                     button { id: "refresh", onclick: move |_| props.on_refresh.call(()), "Check now" }
+                                    if o.sends_on { button { id: "stop", class: "danger", onclick: move |_| props.on_stop.call(()), "Stop discussion (native)" } }
                                 }
+                                if o.sends_on {
+                                    div { class: "compose",
+                                        textarea { id: "compose", rows: "3", placeholder: "Write to the room as yourself…", value: "{props.draft}",
+                                            oninput: move |e| props.on_draft.call(e.value()) }
+                                        button { id: "send", disabled: props.draft.trim().is_empty(), onclick: move |_| props.on_send.call(props.draft.clone()), "Send as you" }
+                                    }
+                                } else {
+                                    div { class: "obs-note", id: "compose-off", "Sending is not allowed for this room. Allow it deliberately with: pp-app --allow-sends <room_id>" }
+                                }
+                                if let Some(n) = props.notice.clone() { div { class: "obs-note", id: "notice", "{n}" } }
                             }
                         }
                         if is_mirror {
@@ -157,7 +173,7 @@ pub mod tests {
             observer: Option<ObserverView>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {} } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer });
         vd.rebuild_in_place();
@@ -188,6 +204,7 @@ pub mod tests {
             attention: vec!["<b>x</b> hostile".into()],
             can_arm,
             can_pause: !can_arm,
+            sends_on: !can_arm,
         }
     }
 
@@ -201,6 +218,17 @@ pub mod tests {
         assert!(!h.contains("<b>x</b>") && h.contains("&#60;b&#62;x&#60;/b&#62; hostile"), "attention text must be escaped as text");
         let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(false)));
         assert!(h.contains("id=\"pause\"") && !h.contains("id=\"arm\""));
+    }
+
+    #[test]
+    fn compose_and_stop_only_appear_when_sends_are_on() {
+        let off = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(true)));
+        assert!(!off.contains("id=\"compose\"") && !off.contains("id=\"stop\"") && !off.contains("id=\"send\""));
+        assert!(off.contains("pp-app --allow-sends"));
+        let on = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(false)));
+        assert!(on.contains("id=\"compose\"") && on.contains("id=\"stop\"") && on.contains("Send as you"));
+        assert!(on.contains("id=\"send\"") && on.contains("disabled"), "send is disabled with an empty draft");
+        assert!(!on.contains("compose-off"));
     }
 
     #[test]

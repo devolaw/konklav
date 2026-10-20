@@ -64,6 +64,22 @@ impl RoomPort for HostedRoomPort {
         Ok(SendAck { event_id: event_id.into(), seq })
     }
 
+    async fn append_user(&self, client_event_id: &str, text: &str) -> Result<SendAck, SendError> {
+        if !self.allow_live_sends {
+            return Err(SendError::Disabled);
+        }
+        let params = json!({
+            "room_id": self.room_id,
+            "event_id": client_event_id,
+            "payload": {"text": text, "thread_id": client_event_id},
+        });
+        let v: Value = self.client.call("groups.send", params, SEND_T).await.map_err(|e| SendError::Uncertain(e.to_string()))?;
+        let ev = v.get("event").ok_or_else(|| SendError::Uncertain("reply without event".into()))?;
+        let event_id = ev.get("event_id").and_then(Value::as_str).ok_or_else(|| SendError::Uncertain("reply without event_id".into()))?;
+        let seq = ev.get("seq").and_then(Value::as_i64).ok_or_else(|| SendError::Uncertain("reply without seq".into()))?;
+        Ok(SendAck { event_id: event_id.into(), seq })
+    }
+
     async fn stop_discussion(&self, cancel_id: &str) -> Result<i64, PortError> {
         let v = self.client.call("groups.stop", json!({"room_id": self.room_id, "cancel_id": cancel_id}), READ_T).await.map_err(pe)?;
         Ok(v.get("cancelled").and_then(Value::as_i64).unwrap_or(0))
