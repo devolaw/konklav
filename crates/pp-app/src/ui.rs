@@ -47,13 +47,15 @@ pub struct ViewProps {
     pub on_send: EventHandler<String>,
     pub on_stop: EventHandler<()>,
     pub on_select: EventHandler<String>,
-    pub on_arm: EventHandler<String>,
+    pub boards: Vec<String>,
+    pub on_arm: EventHandler<(String, String)>,
     pub on_pause: EventHandler<()>,
     pub on_refresh: EventHandler<()>,
 }
 
 #[component]
 pub fn View(props: ViewProps) -> Element {
+    let mut board = use_signal(String::new);
     let mut chair = use_signal(|| {
         props.members.iter().find(|(_, l)| l.to_lowercase().contains("chair")).map(|(id, _)| id.clone()).unwrap_or_default()
     });
@@ -115,9 +117,26 @@ pub fn View(props: ViewProps) -> Element {
                                             }
                                         }
                                     }
+                                    div { class: "obs-row",
+                                        span { class: "k", "Board" }
+                                        select { id: "board", value: "{board}", onchange: move |e| board.set(e.value()),
+                                            option { value: "", "(no board — cards are not tracked)" }
+                                            for b in props.boards.clone() {
+                                                option { value: "{b}", selected: *board.read() == b, "{b}" }
+                                            }
+                                        }
+                                    }
+                                }
+                                if let Some(m) = o.link_marker.clone() {
+                                    div { class: "obs-row", span { class: "k", "Link line" } code { id: "link-marker", "{m}" } }
+                                    div { class: "obs-note", "Put this line in a Kanban card's body to link the card to this goal; the card then appears below and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board." }
+                                }
+                                if !o.tasks.is_empty() {
+                                    div { class: "obs-row", span { class: "k", "Linked cards" } }
+                                    for t in o.tasks.clone() { div { class: "obs-card", "{t}" } }
                                 }
                                 div { class: "obs-actions",
-                                    if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call(chair.read().clone()), "Arm on latest request (read-only)" } }
+                                    if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call((chair.read().clone(), board.read().clone())), "Arm on latest request (read-only)" } }
                                     if o.can_pause { button { id: "pause", onclick: move |_| props.on_pause.call(()), "Pause continuation" } }
                                     button { id: "refresh", onclick: move |_| props.on_refresh.call(()), "Check now" }
                                     if o.sends_on { button { id: "stop", class: "danger", onclick: move |_| props.on_stop.call(()), "Stop discussion (native)" } }
@@ -173,7 +192,7 @@ pub mod tests {
             observer: Option<ObserverView>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, boards: vec![], on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {} } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer });
         vd.rebuild_in_place();
@@ -205,6 +224,9 @@ pub mod tests {
             can_arm,
             can_pause: !can_arm,
             sends_on: !can_arm,
+            board: None,
+            link_marker: Some("Patch-Parliament-Link: {\"v\":1}".into()),
+            tasks: vec!["t1 — running — <i>x</i>".into()],
         }
     }
 
@@ -218,6 +240,14 @@ pub mod tests {
         assert!(!h.contains("<b>x</b>") && h.contains("&#60;b&#62;x&#60;/b&#62; hostile"), "attention text must be escaped as text");
         let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(false)));
         assert!(h.contains("id=\"pause\"") && !h.contains("id=\"arm\""));
+    }
+
+    #[test]
+    fn link_line_and_cards_render_and_card_text_is_escaped() {
+        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(true)));
+        assert!(h.contains("id=\"board\"") && h.contains("no board"));
+        assert!(h.contains("id=\"link-marker\"") && h.contains("Patch-Parliament-Link"));
+        assert!(h.contains("t1 — running") && !h.contains("<i>x</i>"));
     }
 
     #[test]

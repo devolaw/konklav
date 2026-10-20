@@ -40,3 +40,5 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .compose button { font:inherit; padding:6px 14px; border-radius:6px; border:1px solid var(--acc); background:var(--acc); color:var(--bg); cursor:pointer; }
 .compose button:disabled { opacity:.4; cursor:default; }
 .obs-actions button.danger { border-color:var(--err); color:var(--err); }
+.obs-card { font-size:12px; padding:3px 8px; margin:2px 0; border-left:2px solid var(--line); }
+#link-marker { font-size:11px; word-break:break-all; user-select:all; }

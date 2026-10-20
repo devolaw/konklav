@@ -1,3 +1,4 @@
+mod autostart;
 mod backend;
 mod markdown;
 mod observer_view;
@@ -160,6 +161,7 @@ fn App() -> Element {
             pane: pane(),
             observer: observer(),
             members,
+            boards: match &*catalog.read_unchecked() { Some(Ok(c)) => c.boards.clone(), _ => vec![] },
             draft: draft(),
             notice: notice(),
             on_draft: move |t| draft.set(t),
@@ -200,11 +202,11 @@ fn App() -> Element {
                 }
             },
             on_select: move |k| selected.set(Some(k)),
-            on_arm: move |chair: String| {
+            on_arm: move |(chair, board): (String, String)| {
                 if let Some(h) = handle() {
                     spawn(async move {
                         // local state only: arming reads the log and binds the latest human request; it posts nothing
-                        let _ = h.arm(ArmRequest { chair, board: String::new(), target: ArmTarget::LatestHuman }).await;
+                        let _ = h.arm(ArmRequest { chair, board, target: ArmTarget::LatestHuman }).await;
                     });
                 }
             },
@@ -281,7 +283,7 @@ async fn smoke_inner() -> i32 {
                 .await
                 .is_ok();
                 println!("    armed before this run's arm: {}", h.snapshot().armed);
-                let out = h.arm(ArmRequest { chair: String::new(), board: String::new(), target: ArmTarget::LatestHuman }).await;
+                let out = h.arm(ArmRequest { chair: String::new(), board: std::env::var("PP_SMOKE_BOARD").unwrap_or_default(), target: ArmTarget::LatestHuman }).await;
                 let _ = h.refresh().await;
                 tokio::time::sleep(Duration::from_millis(1500)).await;
                 let s = h.snapshot();
@@ -291,6 +293,7 @@ async fn smoke_inner() -> i32 {
                     out.as_ref().map(|o| o.ok).ok(), s.armed, s.sends_enabled, s.last_outcome, s.outstanding, s.ownership
                 );
                 println!("    headline: {}", view.headline);
+                println!("    board={:?} link_marker={:?} cards={:?} boards_known={:?}", view.board, view.link_marker.is_some(), view.tasks, c.boards);
                 if !ready || s.sends_enabled || s.save_uncertain {
                     bad += 1;
                     println!("ERR service not healthy / sends not off");
@@ -304,6 +307,21 @@ async fn smoke_inner() -> i32 {
 
 fn owner_cli(args: &[String]) -> Option<i32> {
     let dir = data_dir();
+    if args.iter().any(|a| a == "--install-autostart" || a == "--remove-autostart") {
+        let agents = autostart::agents_dir();
+        if args.iter().any(|a| a == "--remove-autostart") {
+            return Some(match autostart::remove(&agents) {
+                Ok(true) => { println!("removed {}", autostart::plist_path(&agents).display()); 0 }
+                Ok(false) => { println!("autostart was not installed"); 0 }
+                Err(e) => { eprintln!("{e}"); 1 }
+            });
+        }
+        let exe = std::env::current_exe().and_then(|p| p.canonicalize()).unwrap_or_default();
+        return Some(match autostart::install(&agents, &exe, &dir.join("logs")) {
+            Ok(p) => { println!("wrote {}\nstarts hidden in the tray at your next login (undo: pp-app --remove-autostart)", p.display()); 0 }
+            Err(e) => { eprintln!("{e}"); 1 }
+        });
+    }
     let get = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
     if args.iter().any(|a| a == "--show-sends") {
         let l = pp_daemon::config::load(&dir);
@@ -350,6 +368,7 @@ fn main() {
         drop(rt);
         std::process::exit(code);
     }
+    let background = args.iter().any(|a| a == "--background");
     dioxus::LaunchBuilder::desktop()
         .with_cfg(
             dioxus::desktop::Config::new()
@@ -357,6 +376,7 @@ fn main() {
                 .with_window(
                     dioxus::desktop::WindowBuilder::new()
                         .with_title("Patch Parliament")
+                        .with_visible(!background)
                         .with_inner_size(dioxus::desktop::LogicalSize::new(1100.0, 760.0)),
                 ),
         )

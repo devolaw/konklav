@@ -12,5 +12,6 @@ futures-util.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 rand.workspace = true
+reqwest.workspace = true
 pp-contracts = { path = "../pp-contracts" }
 pp-core = { path = "../pp-core" }

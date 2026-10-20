@@ -152,6 +152,21 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         Some(LaterLog { events, complete: false })
     }
 
+    /// Current state of every enrolled card (None = unreadable or missing). Read-only.
+    pub async fn linked_tasks(&self) -> Vec<(String, Option<pp_contracts::BoardTaskRow>)> {
+        let Some(rec) = self.record() else { return vec![] };
+        let ids = rec.enrolled_task_ids.clone();
+        let mut out = vec![];
+        if !self.board_on() {
+            return out;
+        }
+        for id in ids {
+            let t = self.board.as_ref().unwrap().read_task(&id).await.ok().flatten();
+            out.push((id, t));
+        }
+        out
+    }
+
     /// The most recent genuine human `message.user` (bridge-issued roots excluded by recorded id).
     pub async fn latest_human_event(&self) -> Option<RoomEvent> {
         let issued: Vec<String> = self.record().map(|r| r.issued_native_event_ids.clone()).unwrap_or_default();
@@ -160,6 +175,10 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             return None;
         }
         tail.events.into_iter().rfind(|e| e.kind == "message.user" && !issued.contains(&e.event_id))
+    }
+
+    fn board_on(&self) -> bool {
+        self.board.as_ref().is_some_and(|b| b.configured())
     }
 
     async fn board_tail_max(&self) -> Option<i64> {
@@ -179,7 +198,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
 
     pub async fn catch_up_board(&mut self) -> BoardCatch {
         let b = self.binding.clone();
-        if self.board.is_none() {
+        if !self.board_on() {
             return BoardCatch::NoBoard;
         }
         for _ in 0..BOARD_PAGES {
@@ -217,6 +236,9 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
 
     pub async fn arm(&mut self, chair: &str, board_slug: &str, target: Option<RoomEvent>) -> ArmOutcome {
         let b = self.binding.clone();
+        if let (Some(bd), false) = (self.board.as_ref(), board_slug.is_empty()) {
+            bd.select_board(board_slug);
+        }
         let is_new = match self.engine.arm_start(&b, chair, board_slug, target.as_ref()) {
             ArmStart::Refused(o) => {
                 self.save();
@@ -224,7 +246,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             }
             ArmStart::Proceed { is_new } => is_new,
         };
-        if is_new && self.board.is_some() {
+        if is_new && self.board_on() {
             match self.board_tail_max().await {
                 Some(max) => self.engine.arm_anchor_board(&b, max),
                 None => {

@@ -3,12 +3,12 @@
 use pp_contracts::{GroupSummary, Line};
 use pp_core::engine::Engine;
 use pp_core::model::{Binding, Ownership};
-use pp_core::ports::NoBoard;
 use pp_core::runner::Runner;
 use pp_daemon::clock::SystemClock;
 use pp_daemon::filestore::{self, FilePersist};
 use pp_daemon::lock::OwnerLock;
 use pp_daemon::service::{self, Handle};
+use pp_hermes::kanban::KanbanBoardPort;
 use pp_hermes::room::HostedRoomPort;
 use pp_hermes::{groups, HermesServer, RpcClient};
 use std::collections::HashMap;
@@ -19,6 +19,8 @@ use tokio::sync::OnceCell;
 pub struct Backend {
     server: HermesServer,
     pub client: RpcClient,
+    pub http_base: String,
+    pub token: String,
     _lock: Option<OwnerLock>,
     pub ownership: Ownership,
 }
@@ -54,10 +56,13 @@ pub async fn backend() -> Result<Arc<Backend>, String> {
             // is dead. A non-owner reaping the shared pid file would kill the live owner's server.
             let pid_file = data_dir().join("hermes-serve.pid");
             let pf = (ownership == Ownership::ProcessLock).then_some(pid_file.as_path());
-            let server = HermesServer::spawn("hermes", None, pf).await.map_err(|e| e.to_string())?;
+            let configured = pp_daemon::config::load(&data_dir()).config.hermes_bin;
+            let bin = pp_hermes::locate::resolve_from_env(configured.as_deref())?;
+            let server = HermesServer::spawn(&bin.to_string_lossy(), None, pf).await.map_err(|e| e.to_string())?;
             server.install_signal_cleanup();
             let client = RpcClient::connect(&server.ws_url()).await.map_err(|e| e.to_string())?;
-            Ok::<_, String>(Arc::new(Backend { server, client, _lock: lock, ownership }))
+            let (http_base, token) = (server.http_base(), server.session_token().to_string());
+            Ok::<_, String>(Arc::new(Backend { server, client, http_base, token, _lock: lock, ownership }))
         })
         .await
         .cloned()
@@ -68,6 +73,8 @@ pub struct Catalog {
     pub groups: Vec<GroupSummary>,
     /// hosted room_id -> (member_id, label)
     pub members: HashMap<String, Vec<(String, String)>>,
+    /// Kanban boards of this Hermes (for the Arm picker).
+    pub boards: Vec<String>,
 }
 
 pub async fn load_catalog() -> Result<Catalog, String> {
@@ -78,7 +85,8 @@ pub async fn load_catalog() -> Result<Catalog, String> {
         .iter()
         .map(|r| (r.room_id.clone(), r.members.iter().filter_map(|m| m.member_id.clone().map(|id| (id, m.label()))).collect()))
         .collect();
-    Ok(Catalog { groups: groups::summaries(&hosted, &mirror), members })
+    let boards = KanbanBoardPort::new(&b.http_base, &b.token, None).list_boards().await.unwrap_or_default();
+    Ok(Catalog { groups: groups::summaries(&hosted, &mirror), members, boards })
 }
 
 pub fn binding_for(room_id: &str) -> Binding {
@@ -103,11 +111,13 @@ pub async fn ensure_service(room_id: &str) -> Result<Handle, String> {
     }
     let b = backend().await?;
     let path = state_path(room_id);
-    let runner: Runner<SystemClock, HostedRoomPort, NoBoard, FilePersist> = Runner::new(
-        Engine::new(filestore::load(&path), SystemClock),
+    let store = filestore::load(&path);
+    let board = store.record(&binding_for(room_id)).map(|r| r.board.clone()).filter(|b| !b.is_empty());
+    let runner: Runner<SystemClock, HostedRoomPort, KanbanBoardPort, FilePersist> = Runner::new(
+        Engine::new(store, SystemClock),
         binding_for(room_id),
         HostedRoomPort::new(b.client.clone(), room_id, send_allowed(room_id)),
-        None,
+        Some(KanbanBoardPort::new(&b.http_base, &b.token, board)),
         FilePersist::new(&path),
     );
     let h = service::spawn(runner, b.ownership);

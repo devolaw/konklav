@@ -17,6 +17,10 @@ pub struct ObserverView {
     pub can_pause: bool,
     /// This room may receive sends from the app (owner allowlist). Gates compose + native Stop.
     pub sends_on: bool,
+    pub board: Option<String>,
+    /// Machine line a card body must contain to be linked to this goal (copy/paste for the Chair/EM).
+    pub link_marker: Option<String>,
+    pub tasks: Vec<String>,
 }
 
 fn clip(s: &str, n: usize) -> String {
@@ -105,6 +109,22 @@ pub fn from_status(s: &Status) -> ObserverView {
         can_arm: !s.armed,
         can_pause: s.armed,
         sends_on: s.sends_enabled,
+        board: s.board.clone(),
+        link_marker: match (&s.goal_id, &s.board, s.has_record) {
+            (Some(g), Some(b), true) => Some(format!(
+                "Patch-Parliament-Link: {{\"v\":1,\"goal_id\":\"{g}\",\"room_id\":\"{}\",\"board\":\"{b}\"}}",
+                s.room_id
+            )),
+            _ => None,
+        },
+        tasks: s
+            .tasks
+            .iter()
+            .map(|t| match (&t.title, &t.status) {
+                (Some(title), Some(st)) => format!("{} — {} — {}", t.id, st, clip(title, 80)),
+                _ => format!("{} — unreadable right now", t.id),
+            })
+            .collect(),
     }
 }
 
@@ -132,10 +152,32 @@ mod tests {
             pending: 0,
             outstanding: None,
             target: None,
+            goal_id: None,
+            board: None,
+            tasks: vec![],
             save_uncertain: false,
             attention: vec![],
             revision: 1,
         }
+    }
+
+    #[test]
+    fn board_link_marker_and_cards_are_shown() {
+        use pp_daemon::service::TaskView;
+        let mut s = base();
+        s.has_record = true;
+        s.goal_id = Some("g-1".into());
+        s.board = Some("default".into());
+        s.tasks = vec![
+            TaskView { id: "t1".into(), title: Some("Build it".into()), status: Some("running".into()) },
+            TaskView { id: "t2".into(), title: None, status: None },
+        ];
+        let v = from_status(&s);
+        assert_eq!(v.link_marker.unwrap(), "Patch-Parliament-Link: {\"v\":1,\"goal_id\":\"g-1\",\"room_id\":\"r\",\"board\":\"default\"}");
+        assert_eq!(v.tasks, vec!["t1 — running — Build it", "t2 — unreadable right now"]);
+        let mut no_board = s.clone();
+        no_board.board = None;
+        assert!(from_status(&no_board).link_marker.is_none(), "no marker without a board");
     }
 
     #[test]

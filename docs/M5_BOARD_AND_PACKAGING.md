@@ -1,0 +1,45 @@
+# M5 — board, binary discovery, bundle, autostart
+
+## Board (read-only)
+Hermes' Kanban lives behind `hermes serve`'s dashboard plugin routes, authenticated with the session token the app
+minted for its own server (`X-Hermes-Session-Token` header for HTTP, `?token=` for the WebSocket).
+- `KanbanBoardPort` (pp-hermes::kanban) implements `BoardPort`:
+  - `tail_after(cursor, limit)` → WS `/api/plugins/kanban/events?since=&board=&token=`; drains frames until idle (first frame
+    ≤1.2 s, then 0.9 s), honours `limit`, errors are errors (never an empty "all clear").
+  - `read_task(id)` → `GET /tasks/{id}?board=`; 404 = confirmed missing (`None`), 5xx/transport = error.
+  - `list_boards()` for the Arm picker (archived skipped). **No write route is ever called.**
+- Unconfigured port (`configured()==false`) ⇒ runner behaves exactly as with no board. Arm selects the board slug
+  (`BoardPort::select_board`); the slug is persisted in the record and restored on restart.
+- UI: Board picker beside the Chair picker; the panel shows the goal's **link line**
+  (`Patch-Parliament-Link: {"v":1,"goal_id":…,"room_id":…,"board":…}`, selectable) to paste into a card body, and the linked
+  cards with live status (read-only; unreadable cards are labelled as such). Card text is escaped.
+- Cards only enrol when their body carries this goal's link line (tested: an unrelated card is never enrolled or shown).
+
+## Finding `hermes`
+GUI launches (Finder, LaunchAgent) have no shell PATH. `locate::resolve_hermes_bin`: `PP_HERMES_BIN` → `config.json`
+`hermes_bin` → PATH → `~/.local/bin/hermes` → `~/.hermes/hermes-agent/.hermes/bin/hermes` → Homebrew → `/usr/local/bin`.
+Failure message lists every path tried. Verified with `env -i PATH=/usr/bin:/bin` (smoke passes).
+
+## Bundle
+`./scripts-bundle.sh [outdir]` → `dist/Patch Parliament.app` (release binary, generated .icns, Info.plist `com.patchparliament.app`,
+ad-hoc codesign; `codesign --verify --deep --strict` passes). Ad-hoc signed ⇒ not notarized: first open from Finder may need
+right-click → Open. `dist/` is git-ignored.
+
+## Autostart (explicit owner action only)
+`pp-app --install-autostart` writes `~/Library/LaunchAgents/com.patchparliament.app.plist` (RunAtLoad, `--background` ⇒ window
+starts hidden, tray + observer run), pointing at the executable you ran it from — run it from the bundle in its final location.
+`--remove-autostart` deletes it. It does not call `launchctl`; it takes effect at next login. Tested only against a throwaway
+`PP_LAUNCH_AGENTS_DIR`; **nothing was installed into your real LaunchAgents.**
+
+## Evidence
+- 155 tests pass; clippy clean; `scripts-lifecycle.sh` 9/9.
+- Live (read-only): `PP_LIVE=1 cargo test -p pp-hermes --test live live_kanban` — 1 board, 50 events ascending, one real task read,
+  unknown id ⇒ `None`. Smoke arm with `PP_SMOKE_BOARD=default` in a throwaway data dir: board selected, link line produced.
+- Bundle executable: `--smoke` from a Finder-like env passes; `--background` runs with no window and the hermes server up; SIGTERM exits clean.
+
+## Not done / limits
+- Board is only exercised read-only against your real board. A full "linked card completes ⇒ continuation fires" run needs a
+  card written to the board — that is a write to your Kanban, so it's covered by fixtures (daemon + core tests), not live.
+- The `--isolated` server still sees the global Kanban DB (it listed your real `default` board).
+- Notarization / Developer-ID signing, auto-update, Windows/Linux: not attempted.
+- Click-through of the new Board picker not driven (no display automation).

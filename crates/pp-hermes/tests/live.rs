@@ -88,3 +88,27 @@ async fn live_observer_runs_read_only_against_a_hosted_room() {
     assert!(runner.record().unwrap().outstanding_root.is_none());
     srv.shutdown().await;
 }
+
+/// Read-only: the real Kanban routes of the app-owned `hermes serve`.
+#[tokio::test]
+async fn live_kanban_port_reads_boards_events_and_a_task() {
+    use pp_core::ports::BoardPort;
+    use pp_hermes::kanban::KanbanBoardPort;
+    if std::env::var("PP_LIVE").is_err() {
+        return;
+    }
+    let srv = HermesServer::spawn("hermes", None, None).await.expect("spawn");
+    let p = KanbanBoardPort::new(&srv.http_base(), srv.session_token(), None);
+    let boards = p.list_boards().await.expect("boards");
+    println!("boards: {boards:?}");
+    assert!(!boards.is_empty());
+    p.set_board(Some(boards[0].clone()));
+    let ev = p.tail_after(0, 50).await.expect("tail");
+    println!("first page: {} events, ids {:?}..{:?}", ev.len(), ev.first().map(|e| e.id), ev.last().map(|e| e.id));
+    assert!(!ev.is_empty());
+    assert!(ev.windows(2).all(|w| w[0].id < w[1].id), "ids strictly ascending");
+    let t = p.read_task(&ev[0].task_id).await.expect("task").expect("exists");
+    println!("task {} status={} title={:.50}", t.id, t.status, t.title);
+    assert_eq!(p.read_task("t_does_not_exist_zz").await.expect("404 is not an error"), None);
+    srv.shutdown().await;
+}

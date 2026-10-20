@@ -15,6 +15,9 @@ pub struct Config {
     /// Free-text record of who allowed what and when.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// Optional absolute path of the `hermes` executable (GUI launches have no shell PATH).
+    #[serde(default)]
+    pub hermes_bin: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

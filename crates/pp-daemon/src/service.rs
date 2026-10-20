@@ -20,6 +20,13 @@ pub enum Phase {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TaskView {
+    pub id: String,
+    pub title: Option<String>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct TargetView {
     pub event_id: String,
     /// Verbatim original text, if the native payload carried one.
@@ -47,6 +54,10 @@ pub struct Status {
     pub pending: usize,
     pub outstanding: Option<(String, RootOutcome)>,
     pub target: Option<TargetView>,
+    pub goal_id: Option<String>,
+    pub board: Option<String>,
+    /// Enrolled linked cards (read-only view; None title/status = unreadable).
+    pub tasks: Vec<TaskView>,
     pub save_uncertain: bool,
     pub attention: Vec<Attention>,
     /// Bumps on every published change (cheap "did anything move" signal).
@@ -165,6 +176,8 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
                 self.st.room_cursor = r.room_cursor;
                 self.st.pending = r.pending_terminals.len() + r.pending_board_events.len();
                 self.st.outstanding = r.outstanding_root.as_ref().map(|o| (o.client_event_id.clone(), o.outcome));
+                self.st.goal_id = Some(r.goal_id.clone());
+                self.st.board = Some(r.board.clone()).filter(|b| !b.is_empty());
                 self.st.target = r.target.as_ref().map(|t| TargetView { event_id: t.original_event_id.clone(), text: t.original_text.clone(), followups: t.followup_event_ids.len() });
             }
             None => {
@@ -172,6 +185,9 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
                 self.st.armed = false;
                 self.st.outstanding = None;
                 self.st.target = None;
+                self.st.goal_id = None;
+                self.st.board = None;
+                self.st.tasks.clear();
             }
         }
         let _ = b;
@@ -196,6 +212,11 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
             self.st.consecutive_failures = 0;
         }
         self.st.next_delay_ms = next_delay_ms(self.st.consecutive_failures);
+        let linked = self.runner.linked_tasks().await;
+        self.st.tasks = linked
+            .into_iter()
+            .map(|(id, t)| TaskView { id, title: t.as_ref().map(|t| t.title.clone()), status: t.as_ref().map(|t| t.status.clone()) })
+            .collect();
         self.st.phase = Phase::Idle;
         self.publish();
     }
@@ -242,6 +263,9 @@ where
         pending: 0,
         outstanding: None,
         target: None,
+        goal_id: None,
+        board: None,
+        tasks: vec![],
         save_uncertain: false,
         attention: vec![],
         revision: 0,
@@ -535,6 +559,49 @@ mod compose_tests {
         room.with(|s| s.allow_live_sends = false);
         assert_eq!(h.compose("c2", "blocked").await.unwrap(), ComposeOutcome::Disabled);
         assert_eq!(room.send_count(), 1);
+        h.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod board_tests {
+    use super::*;
+    use pp_core::engine::Engine;
+    use pp_core::sim::*;
+    use pp_core::store::Store;
+
+    #[tokio::test(start_paused = true)]
+    async fn linked_cards_are_discovered_enrolled_and_shown_read_only() {
+        let room = FakeRoom::new("room-1");
+        let board = FakeBoard::default();
+        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), Some(board.clone()), MemPersist::default());
+        let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
+        let m = room.human("build X");
+        h.arm(ArmRequest { chair: "c".into(), board: "fixture-board".into(), target: ArmTarget::Event(m) }).await.unwrap();
+        let s = h.snapshot();
+        assert_eq!(s.board.as_deref(), Some("fixture-board"));
+        let goal = s.goal_id.clone().expect("goal id shown so cards can be linked");
+        board.add_task("t_linked", "fixture-board", &link_body(&goal, "room-1", "fixture-board"), "running");
+        board.add_task("t_other", "fixture-board", "no marker", "running");
+        board.add_event("t_other", "completed", None);
+        board.add_event("t_linked", "review_requested", Some(1));
+        h.refresh().await.unwrap();
+        let mut rx = h.status.clone();
+        let s = tokio::time::timeout(Duration::from_secs(600), async {
+            loop {
+                {
+                    let s = rx.borrow_and_update();
+                    if !s.tasks.is_empty() {
+                        return s.clone();
+                    }
+                }
+                rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("linked task shown");
+        assert_eq!(s.tasks.len(), 1, "unrelated card is never enrolled or shown");
+        assert_eq!((s.tasks[0].id.as_str(), s.tasks[0].status.as_deref()), ("t_linked", Some("running")));
         h.shutdown().await;
     }
 }

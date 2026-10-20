@@ -37,6 +37,12 @@ pub trait RoomPort: Send + Sync {
 }
 
 pub trait BoardPort: Send + Sync {
+    /// False when no board is selected yet: the runner then behaves as if there were no board.
+    fn configured(&self) -> bool {
+        true
+    }
+    /// Arm selects the board slug the goal's cards live on (no-op for fixed-board ports).
+    fn select_board(&self, _slug: &str) {}
     fn tail_after(&self, cursor: i64, limit: u32) -> impl Future<Output = Result<Vec<BoardEventRow>, PortError>> + Send;
     /// `Ok(None)` = confirmed missing; transport failures are `Err`.
     fn read_task(&self, id: &str) -> impl Future<Output = Result<Option<BoardTaskRow>, PortError>> + Send;

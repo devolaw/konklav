@@ -99,6 +99,16 @@ impl HermesServer {
         Err(ServerError::NotReady(total))
     }
 
+    /// Base URL for HTTP routes of the app-owned server (loopback only).
+    pub fn http_base(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    /// The session token we minted for this server (never the Desktop's).
+    pub fn session_token(&self) -> &str {
+        &self.token
+    }
+
     pub fn ws_url(&self) -> String {
         format!("ws://127.0.0.1:{}/api/ws?token={}", self.port, self.token)
     }
