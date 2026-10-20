@@ -361,6 +361,15 @@ fn main() {
         drop(rt);
         std::process::exit(code);
     }
+    if let Some(i) = args.iter().position(|a| a == "--m5-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let board = args.get(i + 2).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m5_live(&room, &board));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
     if std::env::args().any(|a| a == "--smoke") {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(smoke());
@@ -464,6 +473,155 @@ async fn m4_live(room: &str) -> i32 {
         println!("--- transcript ({} lines, last 14) ---", lines.len());
         for l in lines.iter().rev().take(14).rev() {
             let t: String = l.text.replace('\n', " ").chars().take(150).collect();
+            println!("{:>10}: {t}", l.author);
+        }
+    }
+    shutdown_services().await;
+    0
+}
+
+fn kanban_cli(args: &[&str], stdin: Option<&str>) -> Result<String, String> {
+    use std::io::Write;
+    let configured = pp_daemon::config::load(&data_dir()).config.hermes_bin;
+    let bin = pp_hermes::locate::resolve_from_env(configured.as_deref())?;
+    let mut c = std::process::Command::new(bin);
+    c.arg("kanban").args(args).stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped());
+    let mut ch = c.spawn().map_err(|e| e.to_string())?;
+    if let Some(t) = stdin {
+        ch.stdin.take().unwrap().write_all(t.as_bytes()).map_err(|e| e.to_string())?;
+    }
+    let o = ch.wait_with_output().map_err(|e| e.to_string())?;
+    let out = String::from_utf8_lossy(&o.stdout).to_string();
+    if o.status.success() { Ok(out) } else { Err(format!("{} {}", out, String::from_utf8_lossy(&o.stderr))) }
+}
+
+/// `pp-app --m5-live <room_id> <board>`: live board-trigger test in ONE allowlisted hosted room.
+/// Writes exactly ONE unassigned Kanban card (the owner approved this) and archives it at the end.
+/// compose request -> arm with board -> first episode settles + root #1 -> idle -> complete the linked card
+/// -> expect a board-result root #2 -> pause + native stop -> archive the card.
+async fn m5_live(room: &str, board: &str) -> i32 {
+    if room.is_empty() || board.is_empty() {
+        eprintln!("usage: pp-app --m5-live <room_id> <board>");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist. Nothing was sent.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let request = "Patch Parliament board test. Each member: reply in ONE short sentence on what you would verify first. Chair: a Kanban card with the result of a check is on its way. Do NOT declare this finished until the card result has been given to you in a later message.";
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    match h.compose(&id, request).await {
+        Ok(ComposeOutcome::Sent(a)) => log(&format!("composed request seq {}", a.seq)),
+        other => {
+            eprintln!("compose failed: {other:?}");
+            return 1;
+        }
+    }
+    let arm = h.arm(ArmRequest { chair: "m-chair".into(), board: board.into(), target: ArmTarget::LatestHuman }).await;
+    log(&format!("arm ok={:?}", arm.as_ref().map(|o| o.ok)));
+    let s = h.snapshot();
+    let view = observer_view::from_status(&s);
+    let Some(marker) = view.link_marker.clone() else {
+        eprintln!("no link marker (board not selected?)");
+        return 1;
+    };
+    log(&format!("board={:?}  link line: {marker}", s.board));
+    let body = format!("Owner-approved live test card for Patch Parliament (unassigned; nothing should run it).\n\n{marker}\n");
+    let created = match kanban_cli(&["--board", board, "create", "PP live test card (safe to archive)", "--body-file", "-", "--json"], Some(&body)) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("card create failed: {e}");
+            return 1;
+        }
+    };
+    let task_id = serde_json::from_str::<serde_json::Value>(&created).ok().and_then(|v| v.get("id").and_then(|x| x.as_str()).map(str::to_string)).or_else(|| created.split_whitespace().find(|w| w.starts_with("t_")).map(str::to_string));
+    let Some(task_id) = task_id else {
+        eprintln!("could not read the new card id from: {created}");
+        return 1;
+    };
+    log(&format!("created card {task_id}"));
+    let mut roots: Vec<String> = vec![];
+    let mut completed_at: Option<u64> = None;
+    let mut verdict = "timeout";
+    let mut last_line = String::new();
+    let mut stable_since = std::time::Instant::now();
+    let mut last_cursor = -1;
+    while t0.elapsed() < Duration::from_secs(540) {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let s = h.snapshot();
+        if let Some((rid, o)) = &s.outstanding {
+            if !roots.contains(rid) {
+                roots.push(rid.clone());
+                log(&format!("root #{} {rid} outcome={o:?}", roots.len()));
+            }
+        }
+        if s.room_cursor != last_cursor {
+            last_cursor = s.room_cursor;
+            stable_since = std::time::Instant::now();
+        }
+        let line = format!("armed={} reason={:?} cursor={} pending={} last={} cards={:?} err={:?}", s.armed, s.disarm_reason, s.room_cursor, s.pending, s.last_outcome, s.tasks.iter().map(|t| (t.id.clone(), t.status.clone())).collect::<Vec<_>>(), s.last_error.as_deref().map(|e| e.chars().take(60).collect::<String>()));
+        if line != last_line {
+            log(&line);
+            last_line = line;
+        }
+        if s.disarm_reason == Some(pp_core::model::DisarmReason::ChairDone) {
+            verdict = if completed_at.is_some() { "chair_done_after_card" } else { "chair_done_BEFORE_card (card trigger not exercised)" };
+            break;
+        }
+        // phase 2: root #1 issued and the room has been idle for 30 s -> complete the card
+        if completed_at.is_none() && !roots.is_empty() && stable_since.elapsed() > Duration::from_secs(30) {
+            match kanban_cli(&["--board", board, "complete", &task_id, "--result", "PP live test: the check passed (synthetic result)."], None) {
+                Ok(o) => {
+                    log(&format!("completed card {task_id}: {}", o.trim()));
+                    completed_at = Some(roots.len() as u64);
+                }
+                Err(e) => {
+                    eprintln!("complete failed: {e}");
+                    verdict = "complete_failed";
+                    break;
+                }
+            }
+        }
+        if let Some(n) = completed_at {
+            if roots.len() as u64 > n {
+                verdict = "board_triggered_root";
+                // let the room answer the board-result root a little, then stop
+                tokio::time::sleep(Duration::from_secs(25)).await;
+                break;
+            }
+        }
+        if roots.len() >= 3 {
+            verdict = "too_many_roots";
+            break;
+        }
+    }
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("verdict={verdict} roots={} stop={:?}", roots.len(), stop.ok()));
+    match kanban_cli(&["--board", board, "archive", &task_id], None) {
+        Ok(o) => log(&format!("archived test card: {}", o.trim())),
+        Err(e) => log(&format!("ARCHIVE FAILED (archive {task_id} manually): {e}")),
+    }
+    if let Ok((lines, _)) = load_transcript(format!("hosted:{room}")).await {
+        println!("--- transcript (last 12 of {}) ---", lines.len());
+        for l in lines.iter().rev().take(12).rev() {
+            let t: String = l.text.replace('\n', " ").chars().take(220).collect();
             println!("{:>10}: {t}", l.author);
         }
     }

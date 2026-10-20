@@ -10,6 +10,7 @@ pp-hermes = { path = "../pp-hermes" }
 pp-core = { path = "../pp-core" }
 pp-daemon = { path = "../pp-daemon" }
 tokio.workspace = true
+serde_json.workspace = true
 pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [dev-dependencies]

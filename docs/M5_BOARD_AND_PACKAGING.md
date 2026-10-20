@@ -43,3 +43,16 @@ starts hidden, tray + observer run), pointing at the executable you ran it from 
 - The `--isolated` server still sees the global Kanban DB (it listed your real `default` board).
 - Notarization / Developer-ID signing, auto-update, Windows/Linux: not attempted.
 - Click-through of the new Board picker not driven (no display automation).
+
+## Live board test (owner-approved: ONE unassigned card on the `default` board, archived afterwards)
+`pp-app --m5-live pp-throwaway-hosted default` (throwaway data dir; refuses with exit 3 unless the room is allowlisted):
+1. composed a human request, armed with board `default` → link line produced (goal `0b599aed…`)
+2. created card `t_596b03a5` through `hermes kanban create` with the link line in its body (no assignee — nothing executed it)
+3. members answered; root #1 sent (`episode_bounded_continuation`, accepted); room then idle
+4. `hermes kanban complete t_596b03a5` → the app read the board event over the real WS route, matched the link line,
+   enrolled the card, showed it as `done`, **waited for the room to finish its native round (`waiting_native`, ~2.5 min)**,
+   then sent root #2 (`combined`, accepted) listing "task t_596b03a5 completed (event 6145)" and "done — PP live test card"
+5. the Chair acknowledged the delivered card result; pause + native stop → `Confirmed`; card archived (`status: archived`)
+Persisted: both intents accepted, `enrolled=[t_596b03a5]`, `board_cursor=6145`, disarmed. No orphan server.
+Side effects on your real Hermes data: 1 card created → completed → archived (it remains in the archive; 3 task events), 2 roots + 1 request in the throwaway hosted room.
+Observed, not a bug: the board-result root is deliberately deferred until the room's current native round ends (no interleaving).

@@ -3361,6 +3361,7 @@ dependencies = [
  "pp-daemon",
  "pp-hermes",
  "pulldown-cmark",
+ "serde_json",
  "tokio",
 ]
 
