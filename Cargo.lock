@@ -3273,6 +3273,8 @@ dependencies = [
  "dioxus",
  "dioxus-ssr",
  "pp-contracts",
+ "pp-core",
+ "pp-daemon",
  "pp-hermes",
  "pulldown-cmark",
  "tokio",
@@ -3306,6 +3308,7 @@ version = "0.1.0"
 dependencies = [
  "pp-contracts",
  "pp-core",
+ "rand 0.9.5",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

@@ -1,92 +1,98 @@
+mod backend;
 mod markdown;
+mod observer_view;
 mod ui;
 
-use dioxus::desktop::trayicon::{init_tray_icon, menu::{Menu, MenuItem}, TrayIconEvent, MouseButton, MouseButtonState};
+use backend::*;
+use dioxus::desktop::trayicon::{init_tray_icon, menu::{Menu, MenuItem}, MouseButton, MouseButtonState, TrayIconEvent};
 use dioxus::desktop::{use_tray_icon_event_handler, use_tray_menu_event_handler, use_window, use_wry_event_handler, WindowCloseBehaviour};
 use dioxus::prelude::*;
-use pp_contracts::{GroupSummary, Line};
-use pp_hermes::{groups, HermesServer, RpcClient};
-use std::sync::Arc;
-use tokio::sync::OnceCell;
-
+use pp_daemon::service::{ArmRequest, ArmTarget, Handle};
+use std::time::Duration;
 use ui::{Pane, Rail, View};
-/// App-owned Hermes server + client (spawned once; killed on drop at exit).
-struct Backend {
-    server: HermesServer,
-    client: RpcClient,
-}
 
-fn data_dir() -> std::path::PathBuf {
-    std::env::var_os("HOME")
-        .map(|h| std::path::PathBuf::from(h).join("Library/Application Support/PatchParliament"))
-        .unwrap_or_else(std::env::temp_dir)
-}
+const POLL_HOSTED: Duration = Duration::from_secs(3);
+const POLL_MIRROR: Duration = Duration::from_secs(10);
 
-/// Stop the app-owned `hermes serve` (statics are never dropped, so exit paths call this).
-fn kill_backend() {
-    if let Some(b) = BACKEND.get() {
-        b.server.kill_now();
+async fn show_hosted(
+    room_id: &str,
+    mut pane: Signal<Pane>,
+    mut observer: Signal<Option<observer_view::ObserverView>>,
+    mut handle: Signal<Option<Handle>>,
+) {
+    let h = match ensure_service(room_id).await {
+        Ok(h) => h,
+        Err(e) => return pane.set(Pane::Failed(e)),
+    };
+    handle.set(Some(h.clone()));
+    let mut tail = HostedTail::new(room_id);
+    if let Err(e) = tail.advance().await {
+        return pane.set(Pane::Failed(e));
+    }
+    pane.set(Pane::Ready { lines: tail.lines.clone(), omitted: None });
+    let mut rx = h.status.clone();
+    observer.set(Some(observer_view::from_status(&rx.borrow_and_update())));
+    loop {
+        tokio::select! {
+            _ = tokio::time::sleep(POLL_HOSTED) => {
+                // a transient read failure keeps the last good transcript on screen
+                if let Ok(true) = tail.advance().await {
+                    pane.set(Pane::Ready { lines: tail.lines.clone(), omitted: None });
+                }
+            }
+            changed = rx.changed() => {
+                if changed.is_err() { break; }
+                observer.set(Some(observer_view::from_status(&rx.borrow_and_update())));
+            }
+        }
     }
 }
 
-static BACKEND: OnceCell<Arc<Backend>> = OnceCell::const_new();
-
-async fn backend() -> Result<Arc<Backend>, String> {
-    BACKEND
-        .get_or_try_init(|| async {
-            let pid_file = data_dir().join("hermes-serve.pid");
-            let server = HermesServer::spawn("hermes", None, Some(&pid_file)).await.map_err(|e| e.to_string())?;
-            server.install_signal_cleanup();
-            let client = RpcClient::connect(&server.ws_url()).await.map_err(|e| e.to_string())?;
-            Ok::<_, String>(Arc::new(Backend { server, client }))
-        })
-        .await
-        .cloned()
-}
-
-#[derive(Clone, PartialEq)]
-struct Catalog {
-    groups: Vec<GroupSummary>,
-}
-
-async fn load_catalog() -> Result<Catalog, String> {
-    let b = backend().await?;
-    let hosted = b.client.groups_list().await.map_err(|e| e.to_string())?;
-    let mirror = b.client.bot_group_mirror().await.map_err(|e| e.to_string())?;
-    Ok(Catalog { groups: groups::summaries(&hosted, &mirror) })
-}
-
-async fn load_transcript(key: String) -> Result<(Vec<Line>, Option<u64>), String> {
-    let b = backend().await?;
-    if let Some(room_id) = key.strip_prefix("hosted:") {
-        let mut since = 0;
-        let mut lines = Vec::new();
-        loop {
-            let p = b.client.groups_log(room_id, since, 200).await.map_err(|e| e.to_string())?;
-            lines.extend(groups::lines_from_events(&p.events));
-            if !p.has_more || p.cursor <= since {
-                break;
+async fn show_mirror(key: &str, mut pane: Signal<Pane>) {
+    let mut last: Option<(Vec<pp_contracts::Line>, Option<u64>)> = None;
+    loop {
+        match load_mirror(key).await {
+            Ok(cur) => {
+                if last.as_ref() != Some(&cur) {
+                    pane.set(Pane::Ready { lines: cur.0.clone(), omitted: cur.1 });
+                    last = Some(cur);
+                }
             }
-            since = p.cursor;
+            Err(e) if last.is_none() => return pane.set(Pane::Failed(e)),
+            Err(_) => {}
         }
-        Ok((lines, None))
-    } else if let Some(k) = key.strip_prefix("mirror:") {
-        let mirror = b.client.bot_group_mirror().await.map_err(|e| e.to_string())?;
-        let room = mirror.rooms.get(k).ok_or_else(|| "room no longer in the Desktop mirror".to_string())?;
-        Ok((groups::lines_from_mirror(room), room.omitted))
-    } else {
-        Err(format!("unknown group key {key}"))
+        tokio::time::sleep(POLL_MIRROR).await;
     }
 }
 
 #[component]
 fn App() -> Element {
     let mut selected = use_signal(|| None::<String>);
-    let catalog = use_resource(load_catalog);
-    let transcript = use_resource(move || async move {
+    let catalog = use_resource(|| async {
+        let c = load_catalog().await;
+        // observation must outlive selection: re-attach to every room armed before the last exit
+        if c.is_ok() {
+            resume_armed().await;
+        }
+        c
+    });
+    let mut pane = use_signal(|| Pane::Idle);
+    let mut observer = use_signal(|| None::<observer_view::ObserverView>);
+    let mut handle = use_signal(|| None::<Handle>);
+
+    use_resource(move || async move {
+        observer.set(None);
+        handle.set(None);
         match selected() {
-            Some(k) => Some(load_transcript(k).await),
-            None => None,
+            None => pane.set(Pane::Idle),
+            Some(key) => {
+                pane.set(Pane::Loading);
+                if let Some(room) = key.strip_prefix("hosted:") {
+                    show_hosted(room, pane, observer, handle).await;
+                } else if let Some(k) = key.strip_prefix("mirror:") {
+                    show_mirror(k, pane).await;
+                }
+            }
         }
     });
 
@@ -95,13 +101,12 @@ fn App() -> Element {
         Some(Err(e)) => Rail::Failed(e.clone()),
         Some(Ok(c)) => Rail::Ready(c.groups.clone()),
     };
-    let pane = match (selected(), &*transcript.read_unchecked()) {
-        (None, _) => Pane::Idle,
-        (Some(_), None) | (Some(_), Some(None)) => Pane::Loading,
-        (Some(_), Some(Some(Err(e)))) => Pane::Failed(e.clone()),
-        (Some(_), Some(Some(Ok((lines, omitted))))) => Pane::Ready { lines: lines.clone(), omitted: *omitted },
+    let members = match (selected(), &*catalog.read_unchecked()) {
+        (Some(k), Some(Ok(c))) => k.strip_prefix("hosted:").and_then(|r| c.members.get(r)).cloned().unwrap_or_default(),
+        _ => vec![],
     };
-    // Tray: closing the window only hides it, so the app (and later the observer) keeps running.
+
+    // Tray: closing the window only hides it, so the app and its observers keep running.
     let window = use_window();
     let show_id = use_hook(|| {
         let show = MenuItem::new("Show Patch Parliament", true, None);
@@ -139,38 +144,121 @@ fn App() -> Element {
             kill_backend();
         }
     });
-    rsx! { View { rail, selected: selected(), pane, on_select: move |k| selected.set(Some(k)) } }
-}
 
-/// `pp-app --smoke`: exercise the exact loaders the UI uses, print a summary, exit 0/1.
-async fn smoke() -> i32 {
-    match load_catalog().await {
-        Err(e) => {
-            eprintln!("SMOKE FAIL catalog: {e}");
-            1
-        }
-        Ok(c) => {
-            let mut bad = 0;
-            for g in &c.groups {
-                match load_transcript(g.key.clone()).await {
-                    Ok((lines, omitted)) => println!("ok  {:?} {:<40} lines={} omitted={:?}", g.source, g.name, lines.len(), omitted),
-                    Err(e) => {
-                        bad += 1;
-                        println!("ERR {} -> {e}", g.name)
-                    }
+    rsx! {
+        View {
+            rail,
+            selected: selected(),
+            pane: pane(),
+            observer: observer(),
+            members,
+            on_select: move |k| selected.set(Some(k)),
+            on_arm: move |chair: String| {
+                if let Some(h) = handle() {
+                    spawn(async move {
+                        // local state only: arming reads the log and binds the latest human request; it posts nothing
+                        let _ = h.arm(ArmRequest { chair, board: String::new(), target: ArmTarget::LatestHuman }).await;
+                    });
                 }
-            }
-            println!("SMOKE {} groups, {} errors", c.groups.len(), bad);
-            (bad > 0) as i32
+            },
+            on_pause: move |_| {
+                if let Some(h) = handle() {
+                    spawn(async move { let _ = h.pause().await; });
+                }
+            },
+            on_refresh: move |_| {
+                if let Some(h) = handle() {
+                    spawn(async move { let _ = h.refresh().await; });
+                }
+            },
         }
     }
+}
+
+/// `pp-app --smoke`: exercise the exact loaders and the observation service the UI uses against the
+/// real Hermes, in a throwaway data dir, then exit 0/1. Arms locally only; nothing is posted.
+async fn smoke() -> i32 {
+    // A preset PP_DATA_DIR is kept (so restart/ownership can be exercised across runs); otherwise throwaway.
+    let preset = std::env::var_os("PP_DATA_DIR").is_some();
+    let tmp = std::env::temp_dir().join(format!("pp-smoke-{}", std::process::id()));
+    if !preset {
+        std::env::set_var("PP_DATA_DIR", &tmp);
+    }
+    let code = smoke_inner().await;
+    shutdown_services().await;
+    if !preset {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    code
+}
+
+async fn smoke_inner() -> i32 {
+    let c = match load_catalog().await {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("SMOKE FAIL catalog: {e}");
+            return 1;
+        }
+    };
+    let mut bad = 0;
+    println!("resumed armed rooms: {:?}", resume_armed().await);
+    for g in &c.groups {
+        match load_transcript(g.key.clone()).await {
+            Ok((lines, omitted)) => println!("ok  {:?} {:<40} lines={} omitted={:?}", g.source, g.name, lines.len(), omitted),
+            Err(e) => {
+                bad += 1;
+                println!("ERR {} -> {e}", g.name)
+            }
+        }
+    }
+    // observation service on the first hosted room
+    if let Some(g) = c.groups.iter().find(|g| g.source == pp_contracts::GroupSource::Hosted) {
+        let room = g.key.trim_start_matches("hosted:").to_string();
+        match ensure_service(&room).await {
+            Err(e) => {
+                bad += 1;
+                println!("ERR service {room}: {e}")
+            }
+            Ok(h) => {
+                let mut rx = h.status.clone();
+                let ready = tokio::time::timeout(Duration::from_secs(20), async {
+                    loop {
+                        if rx.borrow_and_update().observed_at_ms > 0 {
+                            return;
+                        }
+                        if rx.changed().await.is_err() {
+                            return;
+                        }
+                    }
+                })
+                .await
+                .is_ok();
+                println!("    armed before this run's arm: {}", h.snapshot().armed);
+                let out = h.arm(ArmRequest { chair: String::new(), board: String::new(), target: ArmTarget::LatestHuman }).await;
+                let _ = h.refresh().await;
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let s = h.snapshot();
+                let view = observer_view::from_status(&s);
+                println!(
+                    "ok  service room={room} observed={ready} arm_ok={:?} armed={} sends_enabled={} last={} outstanding={:?} ownership={:?}",
+                    out.as_ref().map(|o| o.ok).ok(), s.armed, s.sends_enabled, s.last_outcome, s.outstanding, s.ownership
+                );
+                println!("    headline: {}", view.headline);
+                if !ready || s.sends_enabled || s.save_uncertain {
+                    bad += 1;
+                    println!("ERR service not healthy / sends not off");
+                }
+            }
+        }
+    }
+    println!("SMOKE {} groups, {} errors", c.groups.len(), bad);
+    (bad > 0) as i32
 }
 
 fn main() {
     if std::env::args().any(|a| a == "--smoke") {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(smoke());
-        // BACKEND's server is kill_on_drop; make sure it is gone before exiting.
         kill_backend();
         drop(rt);
         std::process::exit(code);
@@ -180,10 +268,10 @@ fn main() {
             dioxus::desktop::Config::new()
                 .with_close_behaviour(WindowCloseBehaviour::WindowHides)
                 .with_window(
-                dioxus::desktop::WindowBuilder::new()
-                    .with_title("Patch Parliament")
-                    .with_inner_size(dioxus::desktop::LogicalSize::new(1100.0, 760.0)),
-            ),
+                    dioxus::desktop::WindowBuilder::new()
+                        .with_title("Patch Parliament")
+                        .with_inner_size(dioxus::desktop::LogicalSize::new(1100.0, 760.0)),
+                ),
         )
         .launch(App);
 }

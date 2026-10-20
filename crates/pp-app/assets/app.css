@@ -21,3 +21,16 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .body p { margin:.25em 0; }
 .body pre { background:rgba(127,127,127,.12); padding:8px; border-radius:6px; overflow:auto; }
 .body code { font-family: ui-monospace, Menlo, monospace; font-size:12.5px; }
+
+.observer { border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin-bottom:14px; background:rgba(127,127,127,.06); }
+.obs-head { display:flex; justify-content:space-between; align-items:baseline; margin-bottom:6px; }
+.obs-title { font-weight:700; }
+.obs-state { color:var(--acc); font-weight:600; }
+.obs-note { color:var(--mut); font-size:12.5px; }
+.obs-note.off { color:var(--fg); font-weight:600; }
+.obs-row { display:flex; gap:10px; font-size:12.5px; margin-top:4px; }
+.obs-row .k { color:var(--mut); min-width:120px; }
+.obs-att { font-size:12px; margin-top:4px; padding:4px 8px; border-left:3px solid rgba(200,160,40,.6); background:rgba(200,160,40,.08); }
+.obs-actions { margin-top:10px; display:flex; gap:8px; }
+.obs-actions button { font:inherit; padding:4px 12px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+.obs-actions button:hover { border-color:var(--acc); }

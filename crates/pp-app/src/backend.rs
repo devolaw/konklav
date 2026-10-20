@@ -1,0 +1,207 @@
+//! Process-wide backend: the app-owned `hermes serve`, the owner lock, and one observation
+//! service per hosted room (each with its own state file so services never overwrite each other).
+use pp_contracts::{GroupSummary, Line};
+use pp_core::engine::Engine;
+use pp_core::model::{Binding, Ownership};
+use pp_core::ports::NoBoard;
+use pp_core::runner::Runner;
+use pp_daemon::clock::SystemClock;
+use pp_daemon::filestore::{self, FilePersist};
+use pp_daemon::lock::OwnerLock;
+use pp_daemon::service::{self, Handle};
+use pp_hermes::room::HostedRoomPort;
+use pp_hermes::{groups, HermesServer, RpcClient};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use tokio::sync::OnceCell;
+
+pub struct Backend {
+    server: HermesServer,
+    pub client: RpcClient,
+    _lock: Option<OwnerLock>,
+    pub ownership: Ownership,
+}
+
+pub fn data_dir() -> PathBuf {
+    if let Some(d) = std::env::var_os("PP_DATA_DIR") {
+        return PathBuf::from(d);
+    }
+    std::env::var_os("HOME")
+        .map(|h| PathBuf::from(h).join("Library/Application Support/PatchParliament"))
+        .unwrap_or_else(std::env::temp_dir)
+}
+
+static BACKEND: OnceCell<Arc<Backend>> = OnceCell::const_new();
+static SERVICES: Mutex<Option<HashMap<String, Handle>>> = Mutex::new(None);
+
+/// Stop the app-owned `hermes serve` (statics are never dropped, so exit paths call this).
+pub fn kill_backend() {
+    if let Some(b) = BACKEND.get() {
+        b.server.kill_now();
+    }
+}
+
+pub async fn backend() -> Result<Arc<Backend>, String> {
+    BACKEND
+        .get_or_try_init(|| async {
+            // Only the lock holder may make automatic decisions; others read only.
+            let (lock, ownership) = match OwnerLock::acquire(&data_dir().join("owner.lock")) {
+                Ok(l) => (Some(l), Ownership::ProcessLock),
+                Err(_) => (None, Ownership::Unverified),
+            };
+            // Only the lock holder tracks/reaps a leftover server: the lock proves the previous owner
+            // is dead. A non-owner reaping the shared pid file would kill the live owner's server.
+            let pid_file = data_dir().join("hermes-serve.pid");
+            let pf = (ownership == Ownership::ProcessLock).then_some(pid_file.as_path());
+            let server = HermesServer::spawn("hermes", None, pf).await.map_err(|e| e.to_string())?;
+            server.install_signal_cleanup();
+            let client = RpcClient::connect(&server.ws_url()).await.map_err(|e| e.to_string())?;
+            Ok::<_, String>(Arc::new(Backend { server, client, _lock: lock, ownership }))
+        })
+        .await
+        .cloned()
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Catalog {
+    pub groups: Vec<GroupSummary>,
+    /// hosted room_id -> (member_id, label)
+    pub members: HashMap<String, Vec<(String, String)>>,
+}
+
+pub async fn load_catalog() -> Result<Catalog, String> {
+    let b = backend().await?;
+    let hosted = b.client.groups_list().await.map_err(|e| e.to_string())?;
+    let mirror = b.client.bot_group_mirror().await.map_err(|e| e.to_string())?;
+    let members = hosted
+        .iter()
+        .map(|r| (r.room_id.clone(), r.members.iter().filter_map(|m| m.member_id.clone().map(|id| (id, m.label()))).collect()))
+        .collect();
+    Ok(Catalog { groups: groups::summaries(&hosted, &mirror), members })
+}
+
+pub fn binding_for(room_id: &str) -> Binding {
+    Binding::hosted("local-serve", "default", "default", room_id)
+}
+
+fn state_path(room_id: &str) -> PathBuf {
+    let safe: String = room_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    data_dir().join("state").join(format!("{safe}.v1.json"))
+}
+
+/// One service per hosted room, started on demand and kept running (observation outlives selection).
+/// Automated sends are OFF: the room port is built with the gate closed.
+pub async fn ensure_service(room_id: &str) -> Result<Handle, String> {
+    if let Some(h) = SERVICES.lock().unwrap().as_ref().and_then(|m| m.get(room_id)).cloned() {
+        return Ok(h);
+    }
+    let b = backend().await?;
+    let path = state_path(room_id);
+    let runner: Runner<SystemClock, HostedRoomPort, NoBoard, FilePersist> = Runner::new(
+        Engine::new(filestore::load(&path), SystemClock),
+        binding_for(room_id),
+        HostedRoomPort::new(b.client.clone(), room_id, false),
+        None,
+        FilePersist::new(&path),
+    );
+    let h = service::spawn(runner, b.ownership);
+    let existing = {
+        let mut g = SERVICES.lock().unwrap();
+        let m = g.get_or_insert_with(HashMap::new);
+        match m.get(room_id).cloned() {
+            Some(e) => Some(e), // another caller raced us; keep the first
+            None => {
+                m.insert(room_id.to_string(), h.clone());
+                None
+            }
+        }
+    };
+    if let Some(e) = existing {
+        h.shutdown().await;
+        return Ok(e);
+    }
+    Ok(h)
+}
+
+/// Rooms whose persisted record is armed must be observed again after a restart.
+pub async fn resume_armed() -> Vec<String> {
+    let dir = data_dir().join("state");
+    let Ok(rd) = std::fs::read_dir(&dir) else { return vec![] };
+    let mut resumed = vec![];
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.extension().and_then(|x| x.to_str()) != Some("json") {
+            continue;
+        }
+        let store = filestore::load(&p);
+        for rec in store.all_records().filter(|r| r.armed && r.binding.route == "hosted") {
+            if ensure_service(&rec.binding.room_id).await.is_ok() {
+                resumed.push(rec.binding.room_id.clone());
+            }
+        }
+    }
+    resumed
+}
+
+pub async fn shutdown_services() {
+    let hs: Vec<Handle> = SERVICES.lock().unwrap().take().map(|m| m.into_values().collect()).unwrap_or_default();
+    for h in hs {
+        h.shutdown().await;
+    }
+}
+
+// ───────────── transcripts ─────────────
+
+/// Incremental reader of one hosted room's transcript.
+pub struct HostedTail {
+    pub room_id: String,
+    pub cursor: i64,
+    pub lines: Vec<Line>,
+}
+
+impl HostedTail {
+    pub fn new(room_id: &str) -> Self {
+        Self { room_id: room_id.into(), cursor: 0, lines: vec![] }
+    }
+
+    /// Pull everything after `cursor`; returns true if the transcript changed.
+    pub async fn advance(&mut self) -> Result<bool, String> {
+        let b = backend().await?;
+        let mut changed = false;
+        for _ in 0..1000 {
+            let p = b.client.groups_log(&self.room_id, self.cursor, 200).await.map_err(|e| e.to_string())?;
+            let new = groups::lines_from_events(&p.events);
+            if !new.is_empty() {
+                self.lines.extend(new);
+                changed = true;
+            }
+            let advanced = p.cursor > self.cursor;
+            self.cursor = self.cursor.max(p.cursor);
+            if !p.has_more || !advanced {
+                break;
+            }
+        }
+        Ok(changed)
+    }
+}
+
+pub async fn load_mirror(key: &str) -> Result<(Vec<Line>, Option<u64>), String> {
+    let b = backend().await?;
+    let mirror = b.client.bot_group_mirror().await.map_err(|e| e.to_string())?;
+    let room = mirror.rooms.get(key).ok_or_else(|| "room no longer in the Desktop mirror".to_string())?;
+    Ok((groups::lines_from_mirror(room), room.omitted))
+}
+
+/// Full transcript for either source (used by `--smoke`).
+pub async fn load_transcript(key: String) -> Result<(Vec<Line>, Option<u64>), String> {
+    if let Some(room_id) = key.strip_prefix("hosted:") {
+        let mut t = HostedTail::new(room_id);
+        t.advance().await?;
+        Ok((t.lines, None))
+    } else if let Some(k) = key.strip_prefix("mirror:") {
+        load_mirror(k).await
+    } else {
+        Err(format!("unknown group key {key}"))
+    }
+}

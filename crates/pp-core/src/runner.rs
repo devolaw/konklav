@@ -142,6 +142,16 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         Some(LaterLog { events, complete: false })
     }
 
+    /// The most recent genuine human `message.user` (bridge-issued roots excluded by recorded id).
+    pub async fn latest_human_event(&self) -> Option<RoomEvent> {
+        let issued: Vec<String> = self.record().map(|r| r.issued_native_event_ids.clone()).unwrap_or_default();
+        let tail = self.read_tail(0).await?;
+        if !tail.complete {
+            return None;
+        }
+        tail.events.into_iter().rfind(|e| e.kind == "message.user" && !issued.contains(&e.event_id))
+    }
+
     async fn board_tail_max(&self) -> Option<i64> {
         let board = self.board.as_ref()?;
         let mut cursor = 0;

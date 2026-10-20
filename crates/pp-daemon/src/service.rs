@@ -20,6 +20,14 @@ pub enum Phase {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct TargetView {
+    pub event_id: String,
+    /// Verbatim original text, if the native payload carried one.
+    pub text: Option<String>,
+    pub followups: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Status {
     pub room_id: String,
     pub phase: Phase,
@@ -38,16 +46,25 @@ pub struct Status {
     pub room_cursor: i64,
     pub pending: usize,
     pub outstanding: Option<(String, RootOutcome)>,
+    pub target: Option<TargetView>,
     pub save_uncertain: bool,
     pub attention: Vec<Attention>,
     /// Bumps on every published change (cheap "did anything move" signal).
     pub revision: u64,
 }
 
+/// Which human request the goal is bound to.
+pub enum ArmTarget {
+    None,
+    Event(RoomEvent),
+    /// The most recent genuine human message in the room (resolved from the authoritative log).
+    LatestHuman,
+}
+
 pub struct ArmRequest {
     pub chair: String,
     pub board: String,
-    pub target: Option<RoomEvent>,
+    pub target: ArmTarget,
 }
 
 enum Cmd {
@@ -141,11 +158,13 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
                 self.st.room_cursor = r.room_cursor;
                 self.st.pending = r.pending_terminals.len() + r.pending_board_events.len();
                 self.st.outstanding = r.outstanding_root.as_ref().map(|o| (o.client_event_id.clone(), o.outcome));
+                self.st.target = r.target.as_ref().map(|t| TargetView { event_id: t.original_event_id.clone(), text: t.original_text.clone(), followups: t.followup_event_ids.len() });
             }
             None => {
                 self.st.has_record = false;
                 self.st.armed = false;
                 self.st.outstanding = None;
+                self.st.target = None;
             }
         }
         let _ = b;
@@ -215,6 +234,7 @@ where
         room_cursor: 0,
         pending: 0,
         outstanding: None,
+        target: None,
         save_uncertain: false,
         attention: vec![],
         revision: 0,
@@ -235,7 +255,12 @@ where
                     let Some(cmd) = cmd else { break };
                     match cmd {
                         Cmd::Arm(req, reply) => {
-                            let out = svc.runner.arm(&req.chair, &req.board, req.target).await;
+                            let target = match req.target {
+                                ArmTarget::None => None,
+                                ArmTarget::Event(e) => Some(e),
+                                ArmTarget::LatestHuman => svc.runner.latest_human_event().await,
+                            };
+                            let out = svc.runner.arm(&req.chair, &req.board, target).await;
                             svc.publish();
                             let _ = reply.send(out);
                             delay = Duration::ZERO; // decide on the fresh state straight away
@@ -303,7 +328,7 @@ mod tests {
     }
 
     fn arm_req(target: Option<RoomEvent>) -> ArmRequest {
-        ArmRequest { chair: CHAIR.into(), board: "fixture-board".into(), target }
+        ArmRequest { chair: CHAIR.into(), board: "fixture-board".into(), target: match target { Some(e) => ArmTarget::Event(e), None => ArmTarget::None } }
     }
 
     #[tokio::test(start_paused = true)]
@@ -449,5 +474,29 @@ mod tests {
         assert_eq!(room.send_count(), 1);
         h2.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod arm_target_tests {
+    use super::*;
+    use pp_core::engine::Engine;
+    use pp_core::sim::*;
+    use pp_core::store::Store;
+
+    #[tokio::test(start_paused = true)]
+    async fn latest_human_target_binds_the_newest_human_message_and_skips_bridge_roots() {
+        let room = FakeRoom::new("room-1");
+        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), None::<FakeBoard>, MemPersist::default());
+        let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
+        room.human("first request");
+        let newest = room.human("newest request");
+        let out = h.arm(ArmRequest { chair: "c".into(), board: "".into(), target: ArmTarget::LatestHuman }).await.unwrap();
+        assert!(out.ok);
+        let s = h.snapshot();
+        assert!(s.armed && s.room_cursor >= newest.seq);
+        let t = s.target.expect("bound target");
+        assert_eq!((t.event_id.as_str(), t.text.as_deref(), t.followups), (newest.event_id.as_str(), Some("newest request"), 0));
+        h.shutdown().await;
     }
 }

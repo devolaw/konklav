@@ -1,4 +1,5 @@
 use crate::markdown;
+use crate::observer_view::ObserverView;
 use dioxus::prelude::*;
 use pp_contracts::{GroupSource, GroupSummary, Line};
 
@@ -37,11 +38,20 @@ pub struct ViewProps {
     pub rail: Rail,
     pub selected: Option<String>,
     pub pane: Pane,
+    pub observer: Option<ObserverView>,
+    /// (member_id, label) of the selected hosted room, for choosing the Chair.
+    pub members: Vec<(String, String)>,
     pub on_select: EventHandler<String>,
+    pub on_arm: EventHandler<String>,
+    pub on_pause: EventHandler<()>,
+    pub on_refresh: EventHandler<()>,
 }
 
 #[component]
 pub fn View(props: ViewProps) -> Element {
+    let mut chair = use_signal(|| {
+        props.members.iter().find(|(_, l)| l.to_lowercase().contains("chair")).map(|(id, _)| id.clone()).unwrap_or_default()
+    });
     let is_mirror = props.selected.as_deref().is_some_and(|k| k.starts_with("mirror:"));
     rsx! {
         style { "{CSS}" }
@@ -76,6 +86,38 @@ pub fn View(props: ViewProps) -> Element {
                     Pane::Loading => rsx! { p { class: "muted", "Loading…" } },
                     Pane::Failed(e) => rsx! { p { class: "err", "{e}" } },
                     Pane::Ready { lines, omitted } => rsx! {
+                        if let Some(o) = props.observer.clone() {
+                            section { class: "observer", id: "observer",
+                                div { class: "obs-head",
+                                    span { class: "obs-title", "Continuation observer" }
+                                    span { class: "obs-state", "{o.headline}" }
+                                }
+                                div { class: "obs-note off", "{o.sends_note}" }
+                                div { class: "obs-note", "{o.owner_note}" }
+                                div { class: "obs-note", "{o.activity}" }
+                                if let Some(t) = o.target.clone() { div { class: "obs-row", span { class: "k", "Bound request" } span { "{t}" } } }
+                                if let Some(x) = o.outstanding.clone() { div { class: "obs-row", span { class: "k", "Root" } span { "{x}" } } }
+                                if let Some(h) = o.hold.clone() { div { class: "obs-row", span { class: "k", "Hold" } span { "{h}" } } }
+                                for (k, v) in o.facts.clone() { div { class: "obs-row", span { class: "k", "{k}" } span { "{v}" } } }
+                                for a in o.attention.clone() { div { class: "obs-att", "{a}" } }
+                                if o.can_arm {
+                                    div { class: "obs-row",
+                                        span { class: "k", "Chair" }
+                                        select { id: "chair", value: "{chair}", onchange: move |e| chair.set(e.value()),
+                                            option { value: "", "(no Chair — fulfilment tokens will not be accepted)" }
+                                            for (id, label) in props.members.clone() {
+                                                option { value: "{id}", selected: *chair.read() == id, "{label}" }
+                                            }
+                                        }
+                                    }
+                                }
+                                div { class: "obs-actions",
+                                    if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call(chair.read().clone()), "Arm on latest request (read-only)" } }
+                                    if o.can_pause { button { id: "pause", onclick: move |_| props.on_pause.call(()), "Pause continuation" } }
+                                    button { id: "refresh", onclick: move |_| props.on_refresh.call(()), "Check now" }
+                                }
+                            }
+                        }
                         if is_mirror {
                             div { class: "banner",
                                 "Read-only view of a Desktop bot group (synced mirror; may lag the Desktop)."
@@ -103,16 +145,21 @@ pub mod tests {
     use super::*;
 
     pub fn render(rail: Rail, selected: Option<&str>, pane: Pane) -> String {
+        render_with(rail, selected, pane, None)
+    }
+
+    pub fn render_with(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>) -> String {
         #[derive(Clone, Props, PartialEq)]
         struct W {
             rail: Rail,
             selected: Option<String>,
             pane: Pane,
+            observer: Option<ObserverView>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, on_select: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {} } }
         }
-        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane });
+        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer });
         vd.rebuild_in_place();
         dioxus_ssr::render(&vd)
     }
@@ -126,6 +173,40 @@ pub mod tests {
 
     fn line(a: &str, user: bool, t: &str) -> Line {
         Line { id: format!("{a}1"), author: a.into(), is_user: user, text: t.into(), at: 3_600.0 * 14.0 + 60.0 * 5.0 }
+    }
+
+    fn obs(can_arm: bool) -> ObserverView {
+        ObserverView {
+            headline: "Not armed".into(),
+            owner_note: "This app is the decision owner for this data directory.".into(),
+            sends_note: "Automated sends are OFF — the app only reads and prepares; nothing is posted to the room.".into(),
+            activity: "last check: nothing new to decide".into(),
+            hold: Some("d11_disabled: refused".into()),
+            target: Some("“ship it”".into()),
+            outstanding: None,
+            facts: vec![("Room position".into(), "seq 9".into())],
+            attention: vec!["<b>x</b> hostile".into()],
+            can_arm,
+            can_pause: !can_arm,
+        }
+    }
+
+    #[test]
+    fn observer_panel_shows_sends_off_state_buttons_and_escapes_attention_text() {
+        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(true)));
+        assert!(h.contains("Continuation observer") && h.contains("Automated sends are OFF"));
+        assert!(h.contains("id=\"arm\"") && !h.contains("id=\"pause\""));
+        assert!(h.contains("Check now") && h.contains("seq 9") && h.contains("Bound request"));
+        assert!(h.contains("id=\"chair\"") && h.contains("value=\"m-chair\"") && h.contains("no Chair"));
+        assert!(!h.contains("<b>x</b>") && h.contains("&#60;b&#62;x&#60;/b&#62; hostile"), "attention text must be escaped as text");
+        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(false)));
+        assert!(h.contains("id=\"pause\"") && !h.contains("id=\"arm\""));
+    }
+
+    #[test]
+    fn no_observer_panel_for_mirror_groups() {
+        let h = render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![], omitted: None });
+        assert!(!h.contains("Continuation observer"));
     }
 
     #[test]

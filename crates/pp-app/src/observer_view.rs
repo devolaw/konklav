@@ -1,0 +1,197 @@
+//! Human-readable projection of the observation service status. Pure: unit-tested without Hermes.
+use pp_core::model::{DisarmReason, Ownership, RootOutcome};
+use pp_daemon::service::{Phase, Status};
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct ObserverView {
+    pub headline: String,
+    pub owner_note: String,
+    pub sends_note: String,
+    pub activity: String,
+    pub hold: Option<String>,
+    pub target: Option<String>,
+    pub outstanding: Option<String>,
+    pub facts: Vec<(String, String)>,
+    pub attention: Vec<String>,
+    pub can_arm: bool,
+    pub can_pause: bool,
+}
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    }
+}
+
+pub fn from_status(s: &Status) -> ObserverView {
+    let headline = if s.armed {
+        "Armed — watching for the next settled discussion".to_string()
+    } else if !s.has_record {
+        "Not armed".to_string()
+    } else {
+        match s.disarm_reason {
+            Some(DisarmReason::UserDisarm) => "Paused — continuation disarmed by you".into(),
+            Some(DisarmReason::UserStop) => "Stopped — native Stop disarmed continuation".into(),
+            Some(DisarmReason::ChairDone) => "Fulfilled — the Chair declared the target done".into(),
+            _ => "Not armed".into(),
+        }
+    };
+    let owner_note = match s.ownership {
+        Ownership::ProcessLock => "This app is the decision owner for this data directory.".to_string(),
+        Ownership::Unverified => "Another Patch Parliament process may own decisions — this app only reads.".into(),
+        Ownership::FixtureSingle => "Fixture ownership (test mode).".into(),
+    };
+    let sends_note = if s.sends_enabled {
+        "Automated sends are ON for this room.".to_string()
+    } else {
+        "Automated sends are OFF — the app only reads and prepares; nothing is posted to the room.".to_string()
+    };
+    let activity = match s.phase {
+        Phase::Starting => "starting".to_string(),
+        Phase::Observing => "observing…".into(),
+        Phase::Stopped => "stopped".into(),
+        Phase::Idle => match s.last_outcome.as_str() {
+            "quiet" => "last check: nothing new to decide".into(),
+            "unchanged" => "last check: same facts as the last decision".into(),
+            "waiting_native" => "last check: native work running — waiting for an idle boundary".into(),
+            "held_ownership" => "last check: decisions held (ownership unverified)".into(),
+            "held_board" => "last check: decisions held (board unavailable)".into(),
+            "incomplete" => "last check: could not reconcile the room log — retrying with backoff".into(),
+            "decided" => "last check: a decision cycle ran".into(),
+            other => format!("last check: {other}"),
+        },
+    };
+    let hold = s.last_error.as_ref().filter(|_| s.has_record).map(|e| clip(e, 220));
+    let target = s.target.as_ref().map(|t| {
+        let text = t.text.as_deref().map(|x| format!("“{}”", clip(x, 140))).unwrap_or_else(|| "(original text unavailable)".into());
+        if t.followups > 0 {
+            format!("{text} + {} later message(s)", t.followups)
+        } else {
+            text
+        }
+    });
+    let outstanding = s.outstanding.as_ref().map(|(id, o)| match o {
+        RootOutcome::Refused => format!("Continuation root {id} is prepared but NOT sent (sends are off)."),
+        RootOutcome::Accepted => format!("Continuation root {id} was sent; its episode is the one being waited on."),
+        RootOutcome::Unknown => format!("Continuation root {id}: send unconfirmed — appends are held."),
+        RootOutcome::Pending => format!("Continuation root {id}: sending…"),
+        RootOutcome::Superseded => format!("Continuation root {id} was superseded."),
+    });
+    let mut facts = vec![
+        ("Room position".to_string(), format!("seq {}", s.room_cursor)),
+        ("Pending triggers".to_string(), s.pending.to_string()),
+    ];
+    if s.consecutive_failures > 0 {
+        facts.push(("Read failures".into(), format!("{} (next try in {} s)", s.consecutive_failures, s.next_delay_ms / 1000)));
+    }
+    if s.save_uncertain {
+        facts.push(("State file".into(), "last save failed — decisions held until it succeeds".into()));
+    }
+    let attention = s.attention.iter().rev().take(4).map(|a| clip(&a.reason, 200)).collect();
+    ObserverView {
+        headline,
+        owner_note,
+        sends_note,
+        activity,
+        hold,
+        target,
+        outstanding,
+        facts,
+        attention,
+        can_arm: !s.armed,
+        can_pause: s.armed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pp_core::model::Attention;
+    use pp_daemon::service::TargetView;
+
+    fn base() -> Status {
+        Status {
+            room_id: "r".into(),
+            phase: Phase::Idle,
+            last_outcome: "quiet".into(),
+            consecutive_failures: 0,
+            next_delay_ms: 5000,
+            observed_at_ms: 1,
+            ownership: Ownership::ProcessLock,
+            sends_enabled: false,
+            has_record: false,
+            armed: false,
+            disarm_reason: None,
+            last_error: None,
+            room_cursor: 0,
+            pending: 0,
+            outstanding: None,
+            target: None,
+            save_uncertain: false,
+            attention: vec![],
+            revision: 1,
+        }
+    }
+
+    #[test]
+    fn unarmed_room_offers_arm_and_says_sends_are_off() {
+        let v = from_status(&base());
+        assert_eq!(v.headline, "Not armed");
+        assert!(v.can_arm && !v.can_pause);
+        assert!(v.sends_note.contains("OFF") && v.sends_note.contains("nothing is posted"));
+    }
+
+    #[test]
+    fn armed_with_refused_root_says_not_sent() {
+        let mut s = base();
+        s.has_record = true;
+        s.armed = true;
+        s.outstanding = Some(("pp-g-1".into(), RootOutcome::Refused));
+        s.target = Some(TargetView { event_id: "h1".into(), text: Some("ship it".into()), followups: 2 });
+        let v = from_status(&s);
+        assert!(v.can_pause && !v.can_arm);
+        assert!(v.outstanding.unwrap().contains("NOT sent"));
+        assert_eq!(v.target.unwrap(), "“ship it” + 2 later message(s)");
+    }
+
+    #[test]
+    fn unverified_owner_and_failures_and_save_trouble_are_visible() {
+        let mut s = base();
+        s.ownership = Ownership::Unverified;
+        s.consecutive_failures = 3;
+        s.next_delay_ms = 20_000;
+        s.save_uncertain = true;
+        s.last_outcome = "incomplete".into();
+        let v = from_status(&s);
+        assert!(v.owner_note.contains("only reads"));
+        assert!(v.facts.iter().any(|(k, val)| k == "Read failures" && val.contains("20 s")));
+        assert!(v.facts.iter().any(|(k, _)| k == "State file"));
+        assert!(v.activity.contains("backoff"));
+    }
+
+    #[test]
+    fn disarm_reasons_have_distinct_headlines_and_missing_text_is_disclosed() {
+        let mut s = base();
+        s.has_record = true;
+        for (r, want) in [
+            (DisarmReason::UserDisarm, "Paused"),
+            (DisarmReason::UserStop, "Stopped"),
+            (DisarmReason::ChairDone, "Fulfilled"),
+        ] {
+            s.disarm_reason = Some(r);
+            assert!(from_status(&s).headline.starts_with(want));
+        }
+        s.target = Some(TargetView { event_id: "h".into(), text: None, followups: 0 });
+        assert_eq!(from_status(&s).target.unwrap(), "(original text unavailable)");
+    }
+
+    #[test]
+    fn attention_is_newest_first_and_capped() {
+        let mut s = base();
+        s.attention = (0..10).map(|i| Attention { kind: "k".into(), reason: format!("r{i}"), at: i }).collect();
+        let v = from_status(&s);
+        assert_eq!(v.attention, vec!["r9", "r8", "r7", "r6"]);
+    }
+}
