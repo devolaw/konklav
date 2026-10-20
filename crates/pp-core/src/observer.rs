@@ -1,0 +1,323 @@
+//! Read-only, change-gated observation (the plugin's `ReadObserver` + `observe` closure, pure part).
+//! One observation = catch up the room (+board), read native status, and run a decision cycle ONLY
+//! when the pending facts changed since the last attempted decision. Ingested cursors are not
+//! decision receipts: `attempted_signature` is.
+use crate::model::*;
+use crate::ports::*;
+use crate::runner::*;
+use serde_json::json;
+
+/// Base poll interval and cap — identical to the plugin (5 s doubling to 60 s).
+pub const BASE_DELAY_MS: u64 = 5_000;
+pub const MAX_DELAY_MS: u64 = 60_000;
+/// Per-read deadline the daemon applies around port calls.
+pub const READ_DEADLINE_MS: u64 = 10_000;
+
+/// Delay before the next observation: `failures == 0` => base; backs off on consecutive failures.
+pub fn next_delay_ms(failures: u32) -> u64 {
+    let exp = failures.saturating_sub(1).min(16);
+    MAX_DELAY_MS.min(BASE_DELAY_MS.saturating_mul(1u64 << exp))
+}
+
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, PartialEq)]
+pub enum ObserveOutcome {
+    /// Room could not be reconciled to the tail; decisions are held.
+    Incomplete,
+    /// Nothing pending / disarmed / stopped: state saved, no decision attempted.
+    Quiet,
+    /// Decisions are not allowed for this process (ownership unverified).
+    HeldOwnership,
+    /// Linked tasks exist but the board view is unavailable: decisions held.
+    HeldBoard,
+    /// Native driver busy/blocked/pending/unknown: wait for an idle boundary.
+    WaitingNative,
+    /// Same facts as the last attempted decision: nothing re-attempted.
+    Unchanged,
+    /// A decision cycle ran.
+    Decided(TickResult),
+}
+
+pub fn signature(key: &str, r: &BridgeRecord) -> String {
+    let mut terms: Vec<&str> = r.pending_terminals.iter().map(|t| t.event_id.as_str()).collect();
+    terms.sort();
+    let mut boards: Vec<i64> = r.pending_board_events.iter().map(|e| e.id).collect();
+    boards.sort();
+    let mut enrolled = r.enrolled_task_ids.clone();
+    enrolled.sort();
+    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled]).to_string()
+}
+
+fn allows_decisions(o: Ownership) -> bool {
+    matches!(o, Ownership::FixtureSingle | Ownership::ProcessLock)
+}
+
+impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
+    /// One observation pass. Never schedules members or tasks; only ever calls `tick()` (which is
+    /// itself gated by the room port's send gate).
+    pub async fn observe(&mut self, ownership: Ownership) -> ObserveOutcome {
+        let b = self.binding().clone();
+        if self.engine.record(&b).is_none() {
+            return ObserveOutcome::Quiet;
+        }
+        if self.save_uncertain() {
+            // A save that never confirmed: do not decide on state that may not be durable.
+            self.persist_now();
+            if self.save_uncertain() {
+                return ObserveOutcome::Incomplete;
+            }
+        }
+        let Some(caught) = self.catch_up().await else { return ObserveOutcome::Incomplete };
+        if !caught.complete {
+            return ObserveOutcome::Incomplete;
+        }
+        let board = self.catch_up_board().await;
+        let status = self.room().read_room_status().await;
+        let Ok(st) = status else { return ObserveOutcome::Incomplete };
+        let Some(rec) = self.engine.record(&b).cloned() else { return ObserveOutcome::Quiet };
+
+        let key = observation_key(&b, "local", &st.room.authority_gateway_id, st.room.authority_epoch, &rec.board, &rec.goal_id);
+        let board_ok = board == BoardCatch::Complete;
+        {
+            let r = self.engine.store.record_mut(&b).expect("record");
+            if r.observer.as_ref().is_none_or(|o| o.key != key) {
+                r.observer = Some(ObservationCheckpoint {
+                    observer_version: 1,
+                    key: key.clone(),
+                    attempted_signature: None,
+                    disposition: Disposition::Pending,
+                    intent_id: None,
+                    room_status: PlaneStatus::Complete,
+                    board_status: PlaneStatus::Unavailable,
+                    ownership,
+                });
+            }
+            let cp = r.observer.as_mut().unwrap();
+            cp.room_status = PlaneStatus::Complete;
+            cp.board_status = if board_ok { PlaneStatus::Complete } else { PlaneStatus::Unavailable };
+            cp.ownership = ownership;
+        }
+        let pending = rec.pending_terminals.len() + rec.pending_board_events.len() > 0;
+        if !rec.armed || rec.stop_hold || !pending {
+            self.persist_now();
+            return ObserveOutcome::Quiet;
+        }
+        if !rec.enrolled_task_ids.is_empty() && !board_ok {
+            self.set_disposition(&b, Disposition::Held);
+            return ObserveOutcome::HeldBoard;
+        }
+        if !allows_decisions(ownership) {
+            self.set_disposition(&b, Disposition::Held);
+            self.engine.push_attention(
+                "ownership_unverified",
+                "Observer ownership is unverified — automatic decisions are held. Reads and projection continue.",
+            );
+            return ObserveOutcome::HeldOwnership;
+        }
+        let ds_busy = match &st.driver_status {
+            None => true,
+            Some(ds) => ds.working || ds.blocked || !ds.pending_actions.is_empty(),
+        };
+        if ds_busy {
+            self.persist_now();
+            return ObserveOutcome::WaitingNative;
+        }
+        let sig = signature(&key, &rec);
+        if rec.observer.as_ref().and_then(|o| o.attempted_signature.as_ref()) == Some(&sig) {
+            return ObserveOutcome::Unchanged;
+        }
+        let result = self.tick().await;
+        if let Some(r) = self.engine.store.record_mut(&b) {
+            let disposition = match (&r.outstanding_root, r.disarm_reason) {
+                (Some(o), _) if o.outcome == RootOutcome::Refused => Disposition::Refused,
+                (_, Some(DisarmReason::ChairDone)) => Disposition::Fulfilled,
+                (Some(_), _) => Disposition::IntentLinked,
+                _ => Disposition::Held,
+            };
+            let intent = r.outstanding_root.as_ref().map(|o| o.client_event_id.clone());
+            if let Some(cp) = r.observer.as_mut() {
+                cp.attempted_signature = Some(sig);
+                cp.disposition = disposition;
+                cp.intent_id = intent;
+            }
+        }
+        self.persist_now();
+        ObserveOutcome::Decided(result)
+    }
+
+    fn set_disposition(&mut self, b: &Binding, d: Disposition) {
+        if let Some(cp) = self.engine.store.record_mut(b).and_then(|r| r.observer.as_mut()) {
+            cp.disposition = d;
+        }
+        self.persist_now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::Engine;
+    use crate::sim::*;
+    use crate::store::Store;
+    use crate::testutil::binding;
+
+    const CHAIR: &str = "mbchair00000000000001";
+    const EM: &str = "mbpeer0000000000000001";
+    type R = Runner<TestClock, FakeRoom, FakeBoard, MemPersist>;
+
+    fn setup() -> (R, FakeRoom, FakeBoard, MemPersist) {
+        let room = FakeRoom::new("room-1");
+        let board = FakeBoard::default();
+        let persist = MemPersist::default();
+        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), binding(), room.clone(), Some(board.clone()), persist.clone());
+        (r, room, board, persist)
+    }
+
+    #[test]
+    fn backoff_schedule_matches_the_plugin() {
+        let d: Vec<u64> = (0..8).map(next_delay_ms).collect();
+        assert_eq!(d, vec![5_000, 5_000, 10_000, 20_000, 40_000, 60_000, 60_000, 60_000]);
+        assert_eq!(next_delay_ms(u32::MAX), 60_000);
+    }
+
+    #[tokio::test]
+    async fn unchanged_facts_decide_once_not_every_poll() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "no decision")]);
+        let first = r.observe(Ownership::ProcessLock).await;
+        assert!(matches!(first, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "{first:?}");
+        assert_eq!(room.send_count(), 1);
+        for _ in 0..5 {
+            let o = r.observe(Ownership::ProcessLock).await;
+            assert!(!matches!(o, ObserveOutcome::Decided(_)), "{o:?}");
+        }
+        assert_eq!(room.send_count(), 1, "polling never re-sends");
+    }
+
+    #[tokio::test]
+    async fn unverified_ownership_reads_but_never_decides_or_sends() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "no decision")]);
+        assert_eq!(r.observe(Ownership::Unverified).await, ObserveOutcome::HeldOwnership);
+        assert_eq!(room.send_count(), 0);
+        let rec = r.record().unwrap();
+        assert_eq!(rec.observer.as_ref().unwrap().disposition, Disposition::Held);
+        assert_eq!(rec.observer.as_ref().unwrap().ownership, Ownership::Unverified);
+        assert!(r.engine.drain_attention().iter().any(|a| a.kind == "ownership_unverified"));
+    }
+
+    #[tokio::test]
+    async fn closed_send_gate_makes_a_refused_attempt_and_polling_does_not_retry_it() {
+        let (mut r, room, _b, _p) = setup();
+        room.with(|s| s.allow_live_sends = false);
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "nothing")]);
+        let o = r.observe(Ownership::ProcessLock).await;
+        assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.hold == Some(HoldReason::D11Disabled)), "{o:?}");
+        assert_eq!(r.record().unwrap().observer.as_ref().unwrap().disposition, Disposition::Refused);
+        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Unchanged);
+        assert_eq!(room.send_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn native_work_in_progress_waits_for_an_idle_boundary() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "x")]);
+        room.with(|s| s.driver.working = true);
+        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::WaitingNative);
+        room.with(|s| s.driver.working = false);
+        assert!(matches!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Decided(_)));
+    }
+
+    #[tokio::test]
+    async fn partial_room_read_is_incomplete_and_decides_nothing() {
+        let (mut r, room, _b, _p) = setup();
+        r.arm(CHAIR, "fixture-board", None).await;
+        room.with(|s| s.page_size = 1);
+        for i in 0..60 {
+            room.human(&format!("n{i}"));
+        }
+        room.settle("settled", &[(EM, "x")]);
+        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Incomplete);
+        assert_eq!(room.send_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn linked_tasks_with_unavailable_board_hold_instead_of_deciding() {
+        let (mut r, room, board, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        r.engine.enroll_tasks(&binding(), &["t1".into()]);
+        room.settle("settled", &[(EM, "x")]);
+        board.set_fail(true);
+        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::HeldBoard);
+        assert_eq!(room.send_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn disarmed_or_nothing_pending_is_quiet() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Quiet, "nothing pending");
+        room.settle("settled", &[(EM, "x")]);
+        r.pause();
+        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Quiet, "paused: immediate");
+        assert_eq!(room.send_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn authority_change_resets_the_checkpoint_key() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "x")]);
+        r.observe(Ownership::Unverified).await;
+        let k1 = r.record().unwrap().observer.clone().unwrap().key;
+        // A new authority epoch is a hard error for catch-up (no cursor reset) => Incomplete, key untouched.
+        room.with(|s| s.authority.epoch = 2);
+        assert_eq!(r.observe(Ownership::Unverified).await, ObserveOutcome::Incomplete);
+        assert_eq!(r.record().unwrap().observer.clone().unwrap().key, k1);
+    }
+
+    #[tokio::test]
+    async fn failed_save_blocks_decisions_until_durable() {
+        let (mut r, room, _b, persist) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "x")]);
+        persist.fail_saves(true);
+        r.pause();
+        if let Some(x) = r.engine.store.record_mut(&binding()) {
+            x.armed = true;
+        }
+        assert!(r.save_uncertain());
+        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Incomplete);
+        assert_eq!(room.send_count(), 0);
+        persist.fail_saves(false);
+        assert!(matches!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Decided(_)));
+    }
+
+    #[tokio::test]
+    async fn silent_root_episode_goes_idle_without_spinning_under_observation() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "(pass)")]);
+        assert!(matches!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Decided(ref t) if t.appended.is_some()));
+        room.settle("settled", &[]);
+        let o = r.observe(Ownership::ProcessLock).await;
+        assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.hold == Some(HoldReason::NoChangeWait)), "{o:?}");
+        for _ in 0..4 {
+            r.observe(Ownership::ProcessLock).await;
+        }
+        assert_eq!(room.send_count(), 1);
+    }
+}

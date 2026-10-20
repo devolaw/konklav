@@ -1,5 +1,6 @@
 //! Thin Hermes client: spawn/own a `hermes serve`, speak JSON-RPC over `/api/ws`.
 pub mod groups;
+pub mod room;
 pub mod rpc;
 pub mod server;
 

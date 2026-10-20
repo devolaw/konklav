@@ -111,6 +111,62 @@ pub struct RoomList {
     pub next_offset: Option<i64>,
 }
 
+// ───────────── groups.state / board shapes used by the continuation core ─────────────
+
+/// `tui_gateway/hosted_room_service.py` driver status (only the fields the core reads).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct DriverStatus {
+    #[serde(default)]
+    pub running: bool,
+    #[serde(default)]
+    pub working: bool,
+    #[serde(default)]
+    pub blocked: bool,
+    #[serde(default)]
+    pub pending_actions: Vec<Value>,
+}
+
+/// `groups.state` result, reduced to what the core needs.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomStatus {
+    pub room: Room,
+    #[serde(default)]
+    pub driver_status: Option<DriverStatus>,
+}
+
+/// `task_events` row (kanban_db.py).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoardEventRow {
+    pub id: i64,
+    pub task_id: String,
+    #[serde(default)]
+    pub run_id: Option<i64>,
+    pub kind: String,
+    #[serde(default)]
+    pub payload: Option<Value>,
+    #[serde(default)]
+    pub created_at: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BoardTaskRow {
+    pub id: String,
+    #[serde(default)]
+    pub board: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub assignee: Option<String>,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub created_at: f64,
+}
+
 // ───────────── Desktop bot groups (read-only ui_meta mirror) ─────────────
 
 /// Key under the default profile's `ui_meta` holding the Desktop's bounded group mirror.

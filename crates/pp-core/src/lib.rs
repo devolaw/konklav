@@ -1,2 +1,19 @@
-//! Pure domain core (no IO): continuation state machine + change observer.
-//! M2 ports the plugin's controller/observer here. Intentionally empty in M1.
+//! Pure continuation core (no IO). Ported from the Patch Parliament plugin's controller/observer.
+pub mod catchup;
+pub mod done;
+pub mod engine;
+pub mod model;
+pub mod observer;
+pub mod ports;
+pub mod root;
+pub mod runner;
+pub mod store;
+
+#[cfg(test)]
+pub(crate) mod testutil;
+
+#[cfg(any(test, feature = "sim"))]
+pub mod sim;
+
+#[cfg(test)]
+mod scenarios;

@@ -56,7 +56,7 @@ Relationship: the existing `patch-parliament` Desktop plugin is kept as is. This
 
 ## Milestones
 - M1 (done): read-only workspace (rail, transcript, markdown, tray).
-- M2: port decision controller + change observer into `pp-core` (read-only first, live gates closed).
+- M2 (done, see M2_PORT_MAP.md): decision controller + change observer in `pp-core`, `HostedRoomPort` in `pp-hermes`; read-only, live gates closed.
 - M3: live updates (poll `groups.log` / subscribe events), local state store (rusqlite).
 - M4: compose door (`groups.send`) on hosted rooms only, behind an explicit enable switch.
 - M5: Kanban/board plane, Decisions/Tasks surfaces, packaging (.app bundle, icon, autostart).

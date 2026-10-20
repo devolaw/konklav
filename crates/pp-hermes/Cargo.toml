@@ -13,3 +13,4 @@ thiserror.workspace = true
 tracing.workspace = true
 rand.workspace = true
 pp-contracts = { path = "../pp-contracts" }
+pp-core = { path = "../pp-core" }

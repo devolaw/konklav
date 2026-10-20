@@ -38,3 +38,53 @@ async fn live_reads_hosted_rooms_mirror_and_log() {
     }
     srv.shutdown().await;
 }
+
+/// Read-only observation of a REAL hosted room through the full core stack.
+/// Gate closed (`allow_live_sends=false`), NullPersist: nothing is sent anywhere, nothing is saved.
+#[tokio::test]
+async fn live_observer_runs_read_only_against_a_hosted_room() {
+    use pp_core::engine::Engine;
+    use pp_core::model::*;
+    use pp_core::observer::ObserveOutcome;
+    use pp_core::ports::{NoBoard, NullPersist};
+    use pp_core::runner::Runner;
+    use pp_core::store::Store;
+    use pp_hermes::room::HostedRoomPort;
+
+    if std::env::var("PP_LIVE").is_err() {
+        return;
+    }
+    struct Sys;
+    impl Clock for Sys {
+        fn now_ms(&self) -> i64 {
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64
+        }
+        fn uuid(&self) -> String {
+            format!("live-{}", self.now_ms())
+        }
+    }
+    let srv = HermesServer::spawn("hermes", None, None).await.expect("spawn");
+    let c = RpcClient::connect(&srv.ws_url()).await.expect("connect");
+    let hosted = c.groups_list().await.expect("groups.list");
+    let Some(room) = hosted.iter().find(|r| r.disbanded_at.is_none()) else {
+        srv.shutdown().await;
+        return;
+    };
+    let b = Binding::hosted("local-serve", "default", "default", &room.room_id);
+    let port = HostedRoomPort::new(c.clone(), &room.room_id, false);
+    let mut runner: Runner<Sys, HostedRoomPort, NoBoard, NullPersist> =
+        Runner::new(Engine::new(Store::empty(), Sys), b, port, None, NullPersist);
+
+    // arm(None): local state only (record + catch-up of the real log); sends nothing.
+    let armed = runner.arm("", "", None).await;
+    println!("arm ok={} hold={:?}", armed.ok, armed.hold);
+    assert!(armed.ok, "arming reconciles the real log read-only");
+    let rec = runner.record().unwrap();
+    println!("cursor={} boundary={} goal={}", rec.room_cursor, rec.arming_boundary_seq, rec.goal_id);
+
+    let o = runner.observe(Ownership::ProcessLock).await;
+    println!("observe -> {o:?}");
+    assert!(!matches!(o, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "must never append");
+    assert!(runner.record().unwrap().outstanding_root.is_none());
+    srv.shutdown().await;
+}

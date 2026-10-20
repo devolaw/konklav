@@ -1,0 +1,61 @@
+//! IO seams. The daemon implements these over Hermes RPC; tests implement them with fakes.
+//! Futures are `Send` so a runner can live inside `tokio::spawn`.
+use pp_contracts::{BoardEventRow, BoardTaskRow, LogPage, RoomStatus};
+use std::future::Future;
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct PortError(pub String);
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum SendError {
+    /// Refused before any RPC (live sends gated). Nothing was sent.
+    #[error("automated sends are disabled")]
+    Disabled,
+    /// An RPC was attempted; the reply is uncertain.
+    #[error("send uncertain: {0}")]
+    Uncertain(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SendAck {
+    pub event_id: String,
+    pub seq: i64,
+}
+
+pub trait RoomPort: Send + Sync {
+    fn read_room_after(&self, cursor: i64, limit: u32) -> impl Future<Output = Result<LogPage, PortError>> + Send;
+    fn read_room_status(&self) -> impl Future<Output = Result<RoomStatus, PortError>> + Send;
+    /// Must refuse with `SendError::Disabled` BEFORE any network call while the gate is closed.
+    fn append_root(&self, intent: &crate::model::RootIntent) -> impl Future<Output = Result<SendAck, SendError>> + Send;
+    fn stop_discussion(&self, cancel_id: &str) -> impl Future<Output = Result<i64, PortError>> + Send;
+}
+
+pub trait BoardPort: Send + Sync {
+    fn tail_after(&self, cursor: i64, limit: u32) -> impl Future<Output = Result<Vec<BoardEventRow>, PortError>> + Send;
+    /// `Ok(None)` = confirmed missing; transport failures are `Err`.
+    fn read_task(&self, id: &str) -> impl Future<Output = Result<Option<BoardTaskRow>, PortError>> + Send;
+}
+
+/// Durable state sink. A failed save marks the runner `save_uncertain` (callers must hold sends).
+pub trait Persist: Send {
+    fn save(&mut self, json: &str) -> Result<(), String>;
+}
+
+pub struct NullPersist;
+impl Persist for NullPersist {
+    fn save(&mut self, _json: &str) -> Result<(), String> {
+        Ok(())
+    }
+}
+
+/// Placeholder board type for runners without a board.
+pub struct NoBoard;
+impl BoardPort for NoBoard {
+    async fn tail_after(&self, _: i64, _: u32) -> Result<Vec<BoardEventRow>, PortError> {
+        Err(PortError("no board configured".into()))
+    }
+    async fn read_task(&self, _: &str) -> Result<Option<BoardTaskRow>, PortError> {
+        Err(PortError("no board configured".into()))
+    }
+}

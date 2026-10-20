@@ -1,0 +1,688 @@
+//! Scenario tests: the real Engine + Runner over the in-memory room/board twins.
+//! Ported from the plugin's `tests/integration/controller.test.ts`. FICTIONAL local fixtures.
+use crate::engine::*;
+use crate::model::*;
+use crate::ports::NoBoard;
+use crate::root::ROOT_HEADER;
+use crate::runner::*;
+use crate::sim::*;
+use crate::store::Store;
+use crate::testutil::binding;
+use pp_contracts::RoomEvent;
+
+const CHAIR: &str = "mbchair00000000000001";
+const EM: &str = "mbpeer0000000000000001";
+
+type R = Runner<TestClock, FakeRoom, FakeBoard, MemPersist>;
+
+struct H {
+    room: FakeRoom,
+    board: FakeBoard,
+    persist: MemPersist,
+    clock: TestClock,
+    runner: R,
+}
+
+fn h() -> H {
+    let room = FakeRoom::new("room-1");
+    let board = FakeBoard::default();
+    let persist = MemPersist::default();
+    let clock = TestClock::new();
+    let runner = Runner::new(Engine::new(Store::empty(), clock.clone()), binding(), room.clone(), Some(board.clone()), persist.clone());
+    H { room, board, persist, clock, runner }
+}
+
+impl H {
+    async fn arm(&mut self, target: Option<RoomEvent>) -> ArmOutcome {
+        self.runner.arm(CHAIR, "fixture-board", target).await
+    }
+    async fn tick(&mut self) -> TickResult {
+        self.runner.tick().await
+    }
+    fn rec(&self) -> BridgeRecord {
+        self.runner.record().expect("record").clone()
+    }
+    fn settle(&self, status: &str, who: &[(&str, &str)]) {
+        self.room.settle(status, who);
+    }
+    /// New runner over the SAME persisted bytes (a process restart).
+    fn reload(&mut self) {
+        let store = Store::from_json(&self.persist.last().expect("saved"));
+        self.runner = Runner::new(Engine::new(store, self.clock.clone()), binding(), self.room.clone(), Some(self.board.clone()), self.persist.clone());
+    }
+}
+
+#[tokio::test]
+async fn t02_settled_no_card_discussion_yields_one_decision_root() {
+    let mut h = h();
+    let msg = h.room.human("We should ship the parser when the council agrees");
+    assert!(h.arm(Some(msg)).await.ok);
+    h.settle("settled", &[(EM, "I have no card and no verdict.")]);
+    let r = h.tick().await;
+    assert_eq!(r.hold, None);
+    let root = r.appended.expect("root appended");
+    assert_eq!(root.reason, RootReason::EpisodeSettledDecision);
+    assert!(root.text.starts_with(ROOT_HEADER));
+    assert!(root.text.contains("\"We should ship the parser when the council agrees\""), "{}", root.text);
+    assert_eq!(h.rec().outstanding_root.unwrap().client_event_id, root.client_event_id);
+    assert_eq!(h.room.send_count(), 1);
+}
+
+#[tokio::test]
+async fn t02_root_restates_followups_verbatim_in_native_order() {
+    let mut h = h();
+    let (original, followup) = ("Ship the gateway behind a flag", "Only if the rollback plan is written first");
+    let m = h.room.human(original);
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "no decision yet")]);
+    assert!(h.tick().await.appended.is_some());
+    h.settle("settled", &[]); // the bridge root's own episode ends
+    h.room.human(followup);
+    h.settle("settled", &[(EM, "acknowledged")]);
+    let r2 = h.tick().await;
+    let t = r2.appended.unwrap_or_else(|| panic!("expected 2nd root; hold={:?}", r2.hold)).text;
+    assert!(t.contains(&format!("\"{original}\"")) && t.contains(&format!("\"{followup}\"")));
+    assert!(t.find(original).unwrap() < t.find(followup).unwrap());
+    let rec = h.rec();
+    assert_eq!(rec.target.as_ref().unwrap().followup_texts.len(), 1);
+    assert_eq!(rec.target.unwrap().followup_texts[0].text, followup);
+}
+
+#[tokio::test]
+async fn t02_arm_with_textless_message_never_persists_empty_string() {
+    let mut h = h();
+    let m = h.room.human_textless();
+    let id = m.event_id.clone();
+    h.arm(Some(m)).await;
+    assert!(h.rec().target.unwrap().original_text.is_none(), "missing native text must NOT become \"\"");
+    h.settle("settled", &[(EM, "no decision")]);
+    let t = h.tick().await.appended.expect("root").text;
+    assert!(t.contains("original text unavailable"));
+    assert!(!t.contains("\"\""));
+    assert!(t.contains(&format!("event {id}")));
+}
+
+#[tokio::test]
+async fn t02_followup_without_text_keeps_id_and_discloses() {
+    let mut h = h();
+    let m = h.room.human("Ship the gateway behind a flag");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "no decision yet")]);
+    assert!(h.tick().await.appended.is_some());
+    h.settle("settled", &[]);
+    let fu = h.room.human_textless();
+    h.settle("settled", &[(EM, "acknowledged")]);
+    let r2 = h.tick().await;
+    let t = r2.appended.expect("2nd root").text;
+    let rec = h.rec();
+    assert!(rec.target.as_ref().unwrap().followup_event_ids.contains(&fu.event_id));
+    assert!(!rec.target.unwrap().followup_texts.iter().any(|f| f.event_id == fu.event_id));
+    assert!(t.contains("text unavailable") && !t.contains("\"\""));
+    assert!(t.contains("\"Ship the gateway behind a flag\""));
+}
+
+#[tokio::test]
+async fn bounded_episode_with_unresolved_target_yields_continuation_root() {
+    let mut h = h();
+    let m = h.room.human("finish the migration plan");
+    h.arm(Some(m)).await;
+    h.settle("bounded", &[(EM, "ran out of rounds")]);
+    assert_eq!(h.tick().await.appended.unwrap().reason, RootReason::EpisodeBoundedContinuation);
+}
+
+#[tokio::test]
+async fn t03_board_results_wake_only_for_enrolled_linked_tasks_at_an_idle_boundary() {
+    let mut h = h();
+    let m = h.room.human("build X");
+    h.arm(Some(m)).await;
+    h.room.with(|s| s.driver.working = false); // idle boundary before the result
+    let goal = h.rec().goal_id;
+    h.board.add_task("t_linked", "fixture-board", &link_body(&goal, "room-1", "fixture-board"), "running");
+    h.board.add_task("t_unrelated", "fixture-board", "no marker", "running");
+    h.runner.engine.enroll_tasks(&binding(), &["t_linked".into()]);
+    assert_eq!(h.rec().enrolled_task_ids, vec!["t_linked"]);
+
+    h.board.add_event("t_unrelated", "completed", None);
+    assert!(h.tick().await.appended.is_none(), "unrelated board event never wakes");
+
+    h.board.add_event("t_linked", "completed", Some(7));
+    h.room.with(|s| s.driver.working = true);
+    let r = h.tick().await;
+    assert!(r.appended.is_none(), "a result cannot bypass a native working episode");
+    h.room.with(|s| s.driver.working = false);
+    let r = h.tick().await;
+    let root = r.appended.unwrap_or_else(|| panic!("hold={:?}", r.hold));
+    assert_eq!(root.reason, RootReason::BoardResult);
+    assert!(root.text.contains("t_linked"));
+}
+
+#[tokio::test]
+async fn t03_settled_plus_board_result_coalesce_into_exactly_one_combined_root() {
+    let mut h = h();
+    let m = h.room.human("decide the release gate");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "no decision")]);
+    let goal = h.rec().goal_id;
+    h.board.add_task("t_c", "fixture-board", &link_body(&goal, "room-1", "fixture-board"), "running");
+    h.runner.engine.enroll_tasks(&binding(), &["t_c".into()]);
+    h.board.add_event("t_c", "review_requested", Some(3));
+    let r = h.tick().await;
+    assert_eq!(r.appended.unwrap().reason, RootReason::Combined);
+    let rec = h.rec();
+    assert!(rec.pending_terminals.is_empty() && rec.pending_board_events.is_empty());
+    assert_eq!(h.room.send_count(), 1);
+}
+
+#[tokio::test]
+async fn t03_history_before_the_arming_boundary_never_wakes() {
+    let mut h = h();
+    let m1 = h.room.human("old discussion");
+    h.settle("settled", &[(EM, "pass")]);
+    h.arm(Some(m1)).await;
+    assert!(h.rec().pending_terminals.is_empty(), "arming cleared pre-boundary history");
+    assert!(h.tick().await.appended.is_none());
+}
+
+#[tokio::test]
+async fn t04_pre_rpc_refusal_is_not_a_false_unknown_and_survives_reload() {
+    let mut h = h();
+    h.room.with(|s| s.allow_live_sends = false);
+    h.arm(None).await;
+    h.room.human("target");
+    h.settle("settled", &[(EM, "nothing")]);
+    let r1 = h.tick().await;
+    assert_eq!(r1.hold, Some(HoldReason::D11Disabled));
+    let first = h.rec().outstanding_root.unwrap();
+    assert_eq!(h.room.send_count(), 0);
+    assert_eq!(first.outcome, RootOutcome::Refused);
+    let att = h.runner.engine.drain_attention();
+    assert!(att.iter().any(|a| a.kind == "automation_disabled"));
+    assert!(!att.iter().any(|a| a.kind == "send_unknown"));
+
+    let r2 = h.tick().await;
+    assert_eq!((r2.appended, r2.hold), (None, Some(HoldReason::D11Disabled)));
+    let second = h.rec().outstanding_root.unwrap();
+    assert_eq!((second.client_event_id.clone(), second.text.clone()), (first.client_event_id.clone(), first.text.clone()));
+
+    h.reload();
+    assert_eq!(h.rec().outstanding_root.unwrap().outcome, RootOutcome::Refused, "refusal survives reload");
+    assert!(!h.persist.last().unwrap().contains("Could not confirm"));
+
+    // Gate opens (owner activation): the SAME intent is sent exactly once.
+    h.room.with(|s| s.allow_live_sends = true);
+    let r3 = h.tick().await;
+    assert_eq!(r3.appended.unwrap().client_event_id, first.client_event_id);
+    assert_eq!(h.room.send_count(), 1);
+    assert_eq!(h.rec().outstanding_root.unwrap().outcome, RootOutcome::Accepted);
+}
+
+#[tokio::test]
+async fn t04_lost_reply_reconciles_by_predicted_native_id_without_resend() {
+    let mut h = h();
+    h.arm(None).await;
+    h.room.human("target");
+    h.settle("settled", &[(EM, "nothing")]);
+    h.room.with(|s| s.lose_reply_next = true);
+    let r1 = h.tick().await;
+    assert_eq!(r1.hold, Some(HoldReason::UnknownRootOutcome), "reply was lost: outcome uncertain");
+    let sends_after_first = h.room.send_count();
+    let cid = h.rec().outstanding_root.unwrap().client_event_id;
+    let r2 = h.tick().await;
+    assert_eq!(h.room.send_count(), sends_after_first, "no second send");
+    let user_events: Vec<_> = h.room.events().into_iter().filter(|e| e.kind == "message.user").collect();
+    assert_eq!(user_events.len(), 2, "human seed + exactly one bridge root");
+    assert_eq!(user_events[1].event_id, predict_native_user_event_id(&cid).unwrap());
+    assert_eq!(r2.hold, Some(HoldReason::OutstandingRoot), "bridge root episode still active");
+    assert_eq!(h.rec().outstanding_root.unwrap().outcome, RootOutcome::Accepted);
+}
+
+#[tokio::test]
+async fn unconfirmable_unknown_root_holds_instead_of_resending() {
+    let mut h = h();
+    h.arm(None).await;
+    h.room.human("target");
+    h.settle("settled", &[(EM, "nothing")]);
+    h.room.with(|s| s.lose_reply_next = true);
+    h.tick().await;
+    // The event never made it to the log (truly lost): remove it and keep trying.
+    h.room.with(|s| s.events.retain(|e| !e.event_id.starts_with("user:")));
+    h.room.with(|s| s.events.last_mut().map(|_| ()));
+    let before = h.room.send_count();
+    let r = h.tick().await;
+    assert_eq!(r.hold, Some(HoldReason::UnknownRootOutcome));
+    assert_eq!(h.room.send_count(), before);
+}
+
+#[tokio::test]
+async fn t07_stop_disarms_late_episodes_make_no_roots_and_rearm_is_explicit() {
+    let mut h = h();
+    h.arm(None).await;
+    h.room.human("target");
+    h.settle("settled", &[(EM, "x")]);
+    assert!(h.tick().await.appended.is_some());
+    assert_eq!(h.runner.stop("cancel-1").await, StopNative::Confirmed);
+    let rec = h.rec();
+    assert!(!rec.armed && rec.disarm_reason == Some(DisarmReason::UserStop));
+    h.settle("settled", &[(EM, "x")]);
+    let t = h.tick().await;
+    assert_eq!((t.appended, t.hold), (None, Some(HoldReason::Disarmed)));
+    h.arm(None).await;
+    assert!(h.rec().armed);
+}
+
+#[tokio::test]
+async fn t07_native_stop_requested_in_the_log_also_disarms() {
+    let mut h = h();
+    let m = h.room.human("target");
+    h.arm(Some(m)).await;
+    h.room.external_stop();
+    h.settle("settled", &[(EM, "x")]);
+    let t = h.tick().await;
+    assert!(t.appended.is_none());
+    let rec = h.rec();
+    assert!(!rec.armed && rec.latest_stop_seq > 0);
+}
+
+#[tokio::test]
+async fn bridge_holds_while_native_discussion_is_blocked() {
+    let mut h = h();
+    h.arm(None).await;
+    h.room.human("target");
+    h.room.with(|s| s.driver.blocked = true);
+    h.settle("settled", &[(EM, "x")]);
+    h.room.with(|s| s.driver.blocked = true);
+    let t = h.tick().await;
+    assert_eq!((t.hold, t.appended), (Some(HoldReason::NativeBlocked), None));
+}
+
+#[tokio::test]
+async fn native_pending_actions_own_the_next_turn() {
+    let mut h = h();
+    h.arm(None).await;
+    h.room.human("target");
+    h.settle("settled", &[(EM, "x")]);
+    h.room.with(|s| s.driver.pending_actions.push(serde_json::json!({"kind":"approval"})));
+    assert_eq!(h.tick().await.hold, Some(HoldReason::PendingHuman));
+}
+
+#[tokio::test]
+async fn silent_decision_forcing_repeat_enters_no_change_wait_not_a_spin() {
+    let mut h = h();
+    let m = h.room.human("target");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "(pass)")]);
+    assert!(h.tick().await.appended.is_some());
+    h.settle("settled", &[]); // our root's own episode settles with no substantive contribution
+    let r2 = h.tick().await;
+    assert_eq!((r2.appended, r2.hold), (None, Some(HoldReason::NoChangeWait)));
+    assert!(h.rec().armed, "still armed for input/results");
+    let sends = h.room.send_count();
+    for _ in 0..3 {
+        assert_eq!(h.tick().await.hold, Some(HoldReason::NoChangeWait));
+    }
+    assert_eq!(h.room.send_count(), sends, "no spin");
+}
+
+#[tokio::test]
+async fn arm_with_older_target_keeps_later_human_texts_already_in_the_log() {
+    let mut h = h();
+    let older = h.room.human("OLDER TARGET the operator selected");
+    h.room.human("NEWER genuine human follow-up already in the log");
+    h.room.settle("settled", &[]); // so the human isn't "pending" at the boundary
+    assert!(h.arm(Some(older.clone())).await.ok);
+    let rec = h.rec();
+    let t = rec.target.unwrap();
+    assert_eq!(t.original_event_id, older.event_id);
+    assert_eq!((t.followup_event_ids.len(), t.followup_texts.len()), (1, 1));
+    h.settle("settled", &[(EM, "no decision")]);
+    let text = h.tick().await.appended.expect("root").text;
+    assert!(text.find("OLDER TARGET").unwrap() < text.find("NEWER genuine").unwrap());
+}
+
+#[tokio::test]
+async fn arm_with_older_target_later_textless_message_keeps_id_only_disclosure() {
+    let mut h = h();
+    let older = h.room.human("selected older target");
+    h.room.human_textless();
+    assert!(h.arm(Some(older)).await.ok);
+    let t = h.rec().target.unwrap();
+    assert_eq!((t.followup_event_ids.len(), t.followup_texts.len()), (1, 0));
+    h.settle("settled", &[(EM, "ack")]);
+    let text = h.tick().await.appended.expect("root").text;
+    assert!(text.contains("(text unavailable — never fabricated)") && !text.contains("\"\""));
+}
+
+#[tokio::test]
+async fn arm_when_target_is_latest_has_no_phantom_followups() {
+    let mut h = h();
+    h.room.human("first message");
+    let latest = h.room.human("latest target");
+    assert!(h.arm(Some(latest)).await.ok);
+    assert!(h.rec().target.unwrap().followup_event_ids.is_empty());
+}
+
+#[tokio::test]
+async fn re_arm_after_state_reload_keeps_the_newer_string() {
+    let mut h = h();
+    let older = h.room.human("OLDER TARGET selected by the operator");
+    let newer = "NEWER genuine human follow-up already in the log";
+    h.room.human(newer);
+    assert!(h.arm(Some(older.clone())).await.ok);
+    assert_eq!(h.rec().target.unwrap().followup_texts[0].text, newer);
+    h.reload(); // brand-new engine (empty window) over the same bytes
+    assert_eq!(h.rec().target.unwrap().followup_event_ids.len(), 1);
+    assert!(h.arm(Some(older.clone())).await.ok);
+    let t = h.rec().target.unwrap();
+    assert_eq!(t.original_event_id, older.event_id);
+    assert_eq!(t.followup_texts.len(), 1, "re-arm on loaded state must not drop the later text");
+    h.settle("settled", &[(EM, "no decision")]);
+    let text = h.tick().await.appended.expect("root").text;
+    assert!(text.contains(newer));
+}
+
+#[tokio::test]
+async fn partial_page_read_never_advances_cursor_past_unread_events_and_a_later_read_recovers() {
+    let mut h = h();
+    h.room.with(|s| s.page_size = 1);
+    let older = h.room.human("OLDER TARGET the operator selected"); // seq 1
+    h.room.human("noise 2"); // seq 2
+    assert!(h.arm(Some(older)).await.ok, "short log fully reconciled");
+    for n in 3..=52 {
+        h.room.human(&format!("noise {n}"));
+    }
+    h.room.human("DROPPED FOLLOWUP already in the log"); // seq 53
+    let t1 = h.tick().await;
+    assert_eq!((t1.appended, t1.hold), (None, Some(HoldReason::CatchingUp)));
+    assert_eq!(h.rec().room_cursor, 52, "cursor stays at the last CONSUMED seq, never the absolute tail");
+    assert!(!h.rec().target.unwrap().followup_texts.iter().any(|f| f.text.starts_with("DROPPED")));
+    h.tick().await;
+    assert_eq!(h.rec().room_cursor, 53);
+    assert!(h.rec().target.unwrap().followup_texts.iter().any(|f| f.text.starts_with("DROPPED")));
+}
+
+#[tokio::test]
+async fn arm_holds_and_binds_nothing_while_catchup_stops_before_the_tail() {
+    let mut h = h();
+    h.room.with(|s| s.page_size = 1);
+    let first = h.room.human("wanted target");
+    for n in 2..=60 {
+        h.room.human(&format!("noise {n}"));
+    }
+    let res = h.arm(Some(first.clone())).await;
+    assert_eq!((res.ok, res.hold), (false, Some(HoldReason::CatchingUp)));
+    let rec = h.rec();
+    assert!(!rec.armed && rec.target.is_none());
+    assert_eq!(rec.room_cursor, 50, "50 one-event pages consumed");
+    let res2 = h.arm(Some(first.clone())).await;
+    assert!(res2.ok, "a completed reconciliation arms");
+    let t = h.rec().target.unwrap();
+    assert_eq!((t.original_event_id, t.followup_event_ids.len()), (first.event_id, 59));
+}
+
+#[tokio::test]
+async fn arm_refuses_member_message_target_and_keeps_existing_binding() {
+    let mut h = h();
+    let m = h.room.human("genuine human target sentence");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "MEMBER message must not become the human original")]);
+    let member = h.room.events().into_iter().find(|e| e.kind == "message.member").unwrap();
+    let before = h.rec().target.unwrap().original_event_id;
+    let res = h.arm(Some(member)).await;
+    assert_eq!((res.ok, res.hold), (false, Some(HoldReason::InvalidTarget)));
+    assert_eq!(h.rec().target.unwrap().original_event_id, before);
+    assert!(h.runner.engine.drain_attention().iter().any(|a| a.reason.contains("not a genuine human message")));
+}
+
+#[tokio::test]
+async fn arm_refuses_a_bridge_issued_root_even_though_it_is_message_user() {
+    let mut h = h();
+    let m = h.room.human("target");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "nothing")]);
+    let root = h.tick().await.appended.expect("root");
+    h.settle("settled", &[]);
+    let id = predict_native_user_event_id(&root.client_event_id).unwrap();
+    let ev = h.room.events().into_iter().find(|e| e.event_id == id).unwrap();
+    assert_eq!(ev.kind, "message.user");
+    let res = h.arm(Some(ev)).await;
+    assert_eq!((res.ok, res.hold), (false, Some(HoldReason::InvalidTarget)));
+    assert_ne!(h.rec().target.unwrap().original_event_id, id);
+}
+
+#[tokio::test]
+async fn tick_on_a_never_armed_binding_holds_disarmed_with_no_false_switch_disclosure() {
+    let mut h = h();
+    let t = h.tick().await;
+    assert_eq!((t.hold, t.appended), (Some(HoldReason::Disarmed), None));
+    assert!(h.runner.engine.drain_attention().is_empty());
+    assert!(h.runner.record().is_none());
+}
+
+#[tokio::test]
+async fn chair_done_after_a_strict_later_bridge_root_disarms_and_clears_queues() {
+    let mut h = h();
+    let m = h.room.human("ship it");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "no decision")]);
+    assert!(h.tick().await.appended.is_some());
+    let goal = h.rec().goal_id;
+    h.room.chair_declares(CHAIR, &goal); // committed token inside the bridge root's episode
+    let t = h.tick().await;
+    assert!(t.chair_done && t.appended.is_none());
+    let rec = h.rec();
+    assert!(!rec.armed && rec.disarm_reason == Some(DisarmReason::ChairDone));
+    assert!(rec.pending_terminals.is_empty() && rec.outstanding_root.is_none());
+    assert!(h.runner.engine.drain_attention().iter().any(|a| a.kind == "chair_fulfilled"));
+}
+
+#[tokio::test]
+async fn chair_token_in_the_initial_human_episode_is_provisional_and_does_not_disarm() {
+    let mut h = h();
+    let m = h.room.human("ship it");
+    h.arm(Some(m)).await;
+    let goal = h.rec().goal_id;
+    h.room.chair_declares(CHAIR, &goal);
+    let t = h.tick().await;
+    assert!(!t.chair_done);
+    assert!(h.rec().armed);
+}
+
+#[tokio::test]
+async fn human_message_awaiting_an_episode_defers_automatic_roots() {
+    let mut h = h();
+    let m = h.room.human("first");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "x")]);
+    h.room.human("a new human message");
+    h.room.with(|s| s.driver.working = false); // idle driver but no terminal yet for the new message
+    assert_eq!(h.tick().await.hold, Some(HoldReason::PendingHuman));
+}
+
+#[tokio::test]
+async fn room_read_failure_holds_catching_up_and_records_last_error() {
+    let mut h = h();
+    h.arm(None).await;
+    h.room.with(|s| s.fail_reads = true);
+    let t = h.tick().await;
+    assert_eq!(t.hold, Some(HoldReason::CatchingUp));
+    assert!(h.rec().last_error.unwrap().contains("room read failed"));
+    assert!(h.runner.engine.drain_attention().iter().any(|a| a.kind == "source_error"));
+}
+
+#[tokio::test]
+async fn state_read_failure_holds_instead_of_deciding() {
+    let mut h = h();
+    h.arm(None).await;
+    h.room.human("t");
+    h.settle("settled", &[(EM, "x")]);
+    h.room.with(|s| s.fail_status = true);
+    let t = h.tick().await;
+    assert_eq!((t.hold, t.appended), (Some(HoldReason::CatchingUp), None));
+}
+
+#[tokio::test]
+async fn late_discovered_linked_task_is_enrolled_from_its_first_event_and_not_backfilled() {
+    let mut h = h();
+    let m = h.room.human("t");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[]);
+    let goal = h.rec().goal_id;
+    h.board.add_task("t_late", "fixture-board", &link_body(&goal, "room-1", "fixture-board"), "running");
+    let id = h.board.add_event("t_late", "completed", Some(1));
+    assert_eq!(h.runner.catch_up_board().await, BoardCatch::Complete);
+    let rec = h.rec();
+    assert_eq!(rec.enrolled_task_ids, vec!["t_late"]);
+    assert_eq!(rec.enrolled_from.unwrap()["t_late"], id);
+    assert_eq!(rec.pending_board_events.len(), 1);
+}
+
+#[tokio::test]
+async fn board_event_older_than_the_enrollment_boundary_is_history() {
+    let mut h = h();
+    let m = h.room.human("t");
+    h.arm(Some(m)).await;
+    let goal = h.rec().goal_id;
+    h.board.add_task("t1", "fixture-board", &link_body(&goal, "room-1", "fixture-board"), "running");
+    h.board.add_event("t1", "completed", None); // id 1
+    h.board.add_event("t1", "completed", None); // id 2
+    if let Some(r) = h.runner.engine.store.record_mut(&binding()) {
+        r.enrolled_task_ids.push("t1".into());
+        r.enrolled_from = Some([("t1".to_string(), 2)].into());
+        r.board_cursor = 0;
+    }
+    h.runner.catch_up_board().await;
+    let rec = h.rec();
+    assert_eq!(rec.pending_board_events.iter().map(|e| e.id).collect::<Vec<_>>(), vec![2], "event 1 predates the boundary");
+}
+
+#[tokio::test]
+async fn unavailable_task_read_holds_the_cursor_before_the_event() {
+    let mut h = h();
+    let m = h.room.human("t");
+    h.arm(Some(m)).await;
+    h.board.add_task("t1", "fixture-board", "x", "running");
+    h.board.add_event("t1", "completed", None);
+    h.board.set_fail(true);
+    assert_eq!(h.runner.catch_up_board().await, BoardCatch::Incomplete);
+    assert_eq!(h.rec().board_cursor, 0, "cursor retained before the unread event");
+    h.board.set_fail(false);
+    assert_eq!(h.runner.catch_up_board().await, BoardCatch::Complete);
+    assert_eq!(h.rec().board_cursor, 1);
+}
+
+#[tokio::test]
+async fn new_binding_anchors_board_cursor_at_the_full_tail_across_pages() {
+    let mut h = h();
+    for i in 0..450 {
+        h.board.add_task(&format!("t{i}"), "fixture-board", "x", "done");
+        h.board.add_event(&format!("t{i}"), "completed", None);
+    }
+    h.arm(None).await;
+    assert_eq!(h.rec().board_cursor, 450, "anchored past every pre-existing event, not just the first 200");
+}
+
+#[tokio::test]
+async fn work_in_flight_waits_for_a_result_instead_of_chatting() {
+    let mut h = h();
+    let m = h.room.human("t");
+    h.arm(Some(m)).await;
+    h.board.add_task("t1", "fixture-board", "x", "running");
+    h.runner.engine.enroll_tasks(&binding(), &["t1".into()]);
+    h.settle("settled", &[(EM, "x")]);
+    let t = h.tick().await;
+    assert_eq!((t.hold, t.appended), (Some(HoldReason::WorkInFlight), None));
+}
+
+#[tokio::test]
+async fn pause_disarms_appends_only() {
+    let mut h = h();
+    let m = h.room.human("t");
+    h.arm(Some(m)).await;
+    h.runner.pause();
+    let r = h.rec();
+    assert!(!r.armed && r.disarm_reason == Some(DisarmReason::UserDisarm));
+    h.settle("settled", &[(EM, "x")]);
+    assert_eq!(h.tick().await.hold, Some(HoldReason::Disarmed));
+    assert_eq!(h.room.send_count(), 0);
+}
+
+#[tokio::test]
+async fn failed_save_marks_uncertain_and_next_success_clears_it() {
+    let mut h = h();
+    h.persist.fail_saves(true);
+    h.arm(None).await;
+    assert!(h.runner.save_uncertain());
+    h.persist.fail_saves(false);
+    h.tick().await;
+    assert!(!h.runner.save_uncertain());
+}
+
+#[tokio::test]
+async fn two_groups_never_leak_state_or_window() {
+    let mut h = h();
+    let m = h.room.human("group A target");
+    h.arm(Some(m)).await;
+    let a_goal = h.rec().goal_id;
+    // Rebind the same engine to a second room.
+    let room_b = FakeRoom::new("room-2");
+    let mut b = binding();
+    b.room_id = "room-2".into();
+    let engine = std::mem::replace(&mut h.runner, Runner::new(Engine::new(Store::empty(), h.clock.clone()), binding(), h.room.clone(), None::<FakeBoard>, h.persist.clone())).into_engine();
+    let mut rb: Runner<TestClock, FakeRoom, NoBoard, MemPersist> = Runner::new(engine, b.clone(), room_b.clone(), None, h.persist.clone());
+    let tb = room_b.human("group B target");
+    assert!(rb.arm(CHAIR, "", Some(tb)).await.ok);
+    let rec_b = rb.record().unwrap().clone();
+    assert_ne!(rec_b.goal_id, a_goal);
+    assert_eq!(rec_b.target.as_ref().unwrap().original_text.as_deref(), Some("group B target"));
+    // A's record and event window are untouched by B's arm.
+    let eng = rb.into_engine();
+    let rec_a = eng.record(&binding()).unwrap();
+    assert_eq!(rec_a.goal_id, a_goal);
+    assert_eq!(rec_a.target.as_ref().unwrap().original_text.as_deref(), Some("group A target"));
+    assert!(eng.window(&binding()).iter().all(|e| e.room_id == "room-1"));
+    assert!(eng.window(&b).iter().all(|e| e.room_id == "room-2"));
+}
+
+#[tokio::test]
+async fn restart_between_human_message_and_tick_does_not_hold_pending_human_forever() {
+    let mut h = h();
+    h.arm(None).await;
+    h.room.human("target"); // after the arming boundary
+    h.settle("settled", &[(EM, "no decision")]);
+    // Catch-up queues the terminal, then the process restarts before any decision.
+    assert!(h.runner.catch_up().await.is_some());
+    h.reload();
+    let r = h.tick().await; // empty window + cursor past the human: must hydrate, not deadlock
+    assert!(r.appended.is_some(), "hold={:?}", r.hold);
+}
+
+#[tokio::test]
+async fn restart_keeps_the_same_trigger_key_so_no_second_mint() {
+    let mut h = h();
+    h.room.with(|s| s.allow_live_sends = false);
+    h.arm(None).await;
+    h.room.human("target");
+    h.settle("settled", &[(EM, "nothing")]);
+    h.tick().await;
+    let first = h.rec().outstanding_root.unwrap().client_event_id;
+    h.reload();
+    h.room.with(|s| s.allow_live_sends = true);
+    let r = h.tick().await;
+    assert_eq!(r.appended.unwrap().client_event_id, first);
+    assert_eq!(h.room.send_count(), 1);
+}
+
+#[tokio::test]
+async fn lost_reply_reconcile_does_not_inflate_the_genuine_human_high_water_mark() {
+    let mut h = h();
+    h.arm(None).await;
+    let human = h.room.human("target");
+    h.settle("settled", &[(EM, "nothing")]);
+    h.room.with(|s| s.lose_reply_next = true);
+    h.tick().await; // root is in the log but the reply was lost
+    assert!(h.runner.catch_up().await.is_some()); // ingests the root as if it were human input
+    let root_seq = h.room.events().iter().find(|e| e.event_id.starts_with("user:")).unwrap().seq;
+    assert_eq!(h.rec().latest_human_seq, root_seq, "precondition: polluted before reconcile");
+    h.tick().await; // reconcile via predicted id
+    assert_eq!(h.rec().latest_human_seq, human.seq, "reconcile restores the genuine high-water mark");
+}
