@@ -155,6 +155,10 @@ impl FakeRoom {
 }
 
 impl RoomPort for FakeRoom {
+    fn sends_enabled(&self) -> bool {
+        self.0.lock().unwrap().allow_live_sends
+    }
+
     async fn read_room_after(&self, cursor: i64, limit: u32) -> Result<LogPage, PortError> {
         let mut s = self.0.lock().unwrap();
         s.reads += 1;

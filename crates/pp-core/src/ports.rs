@@ -24,6 +24,8 @@ pub struct SendAck {
 }
 
 pub trait RoomPort: Send + Sync {
+    /// Whether automated sends are currently permitted (single source of truth for the gate).
+    fn sends_enabled(&self) -> bool;
     fn read_room_after(&self, cursor: i64, limit: u32) -> impl Future<Output = Result<LogPage, PortError>> + Send;
     fn read_room_status(&self) -> impl Future<Output = Result<RoomStatus, PortError>> + Send;
     /// Must refuse with `SendError::Disabled` BEFORE any network call while the gate is closed.

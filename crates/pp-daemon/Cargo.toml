@@ -1,0 +1,19 @@
+[package]
+name = "pp-daemon"
+version.workspace = true
+edition.workspace = true
+
+[features]
+sim = ["pp-core/sim"]
+
+[dependencies]
+pp-core = { path = "../pp-core" }
+pp-contracts = { path = "../pp-contracts" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "rt", "macros"] }
+
+[dev-dependencies]
+pp-core = { path = "../pp-core", features = ["sim"] }
+tokio = { workspace = true, features = ["test-util"] }

@@ -38,14 +38,16 @@ pub enum ObserveOutcome {
     Decided(TickResult),
 }
 
-pub fn signature(key: &str, r: &BridgeRecord) -> String {
+/// `gate_open` is part of the signature: opening the send gate is a change that must re-attempt a
+/// previously REFUSED intent (same intent, no second mint), while polling with unchanged facts must not.
+pub fn signature(key: &str, r: &BridgeRecord, gate_open: bool) -> String {
     let mut terms: Vec<&str> = r.pending_terminals.iter().map(|t| t.event_id.as_str()).collect();
     terms.sort();
     let mut boards: Vec<i64> = r.pending_board_events.iter().map(|e| e.id).collect();
     boards.sort();
     let mut enrolled = r.enrolled_task_ids.clone();
     enrolled.sort();
-    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled]).to_string()
+    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled, gate_open]).to_string()
 }
 
 fn allows_decisions(o: Ownership) -> bool {
@@ -55,7 +57,7 @@ fn allows_decisions(o: Ownership) -> bool {
 impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     /// One observation pass. Never schedules members or tasks; only ever calls `tick()` (which is
     /// itself gated by the room port's send gate).
-    pub async fn observe(&mut self, ownership: Ownership) -> ObserveOutcome {
+    pub async fn observe(&mut self, ownership: Ownership, gate_open: bool) -> ObserveOutcome {
         let b = self.binding().clone();
         if self.engine.record(&b).is_none() {
             return ObserveOutcome::Quiet;
@@ -122,7 +124,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             self.persist_now();
             return ObserveOutcome::WaitingNative;
         }
-        let sig = signature(&key, &rec);
+        let sig = signature(&key, &rec, gate_open);
         if rec.observer.as_ref().and_then(|o| o.attempted_signature.as_ref()) == Some(&sig) {
             return ObserveOutcome::Unchanged;
         }
@@ -186,11 +188,11 @@ mod tests {
         let m = room.human("target");
         r.arm(CHAIR, "fixture-board", Some(m)).await;
         room.settle("settled", &[(EM, "no decision")]);
-        let first = r.observe(Ownership::ProcessLock).await;
+        let first = r.observe(Ownership::ProcessLock, true).await;
         assert!(matches!(first, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "{first:?}");
         assert_eq!(room.send_count(), 1);
         for _ in 0..5 {
-            let o = r.observe(Ownership::ProcessLock).await;
+            let o = r.observe(Ownership::ProcessLock, true).await;
             assert!(!matches!(o, ObserveOutcome::Decided(_)), "{o:?}");
         }
         assert_eq!(room.send_count(), 1, "polling never re-sends");
@@ -202,7 +204,7 @@ mod tests {
         let m = room.human("target");
         r.arm(CHAIR, "fixture-board", Some(m)).await;
         room.settle("settled", &[(EM, "no decision")]);
-        assert_eq!(r.observe(Ownership::Unverified).await, ObserveOutcome::HeldOwnership);
+        assert_eq!(r.observe(Ownership::Unverified, true).await, ObserveOutcome::HeldOwnership);
         assert_eq!(room.send_count(), 0);
         let rec = r.record().unwrap();
         assert_eq!(rec.observer.as_ref().unwrap().disposition, Disposition::Held);
@@ -217,11 +219,17 @@ mod tests {
         let m = room.human("target");
         r.arm(CHAIR, "fixture-board", Some(m)).await;
         room.settle("settled", &[(EM, "nothing")]);
-        let o = r.observe(Ownership::ProcessLock).await;
+        let o = r.observe(Ownership::ProcessLock, false).await;
         assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.hold == Some(HoldReason::D11Disabled)), "{o:?}");
         assert_eq!(r.record().unwrap().observer.as_ref().unwrap().disposition, Disposition::Refused);
-        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Unchanged);
-        assert_eq!(room.send_count(), 0);
+        assert_eq!(r.observe(Ownership::ProcessLock, false).await, ObserveOutcome::Unchanged);
+        // Opening the gate is a change: the SAME refused intent is attempted once, not re-minted.
+        let cid = r.record().unwrap().outstanding_root.clone().unwrap().client_event_id;
+        room.with(|s| s.allow_live_sends = true);
+        let o = r.observe(Ownership::ProcessLock, true).await;
+        assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.appended.as_ref().is_some_and(|i| i.client_event_id == cid)), "{o:?}");
+        assert_eq!(room.send_count(), 1);
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Quiet, "consumed: nothing pending");
     }
 
     #[tokio::test]
@@ -231,9 +239,9 @@ mod tests {
         r.arm(CHAIR, "fixture-board", Some(m)).await;
         room.settle("settled", &[(EM, "x")]);
         room.with(|s| s.driver.working = true);
-        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::WaitingNative);
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::WaitingNative);
         room.with(|s| s.driver.working = false);
-        assert!(matches!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Decided(_)));
+        assert!(matches!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Decided(_)));
     }
 
     #[tokio::test]
@@ -245,7 +253,7 @@ mod tests {
             room.human(&format!("n{i}"));
         }
         room.settle("settled", &[(EM, "x")]);
-        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Incomplete);
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Incomplete);
         assert_eq!(room.send_count(), 0);
     }
 
@@ -257,7 +265,7 @@ mod tests {
         r.engine.enroll_tasks(&binding(), &["t1".into()]);
         room.settle("settled", &[(EM, "x")]);
         board.set_fail(true);
-        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::HeldBoard);
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::HeldBoard);
         assert_eq!(room.send_count(), 0);
     }
 
@@ -266,10 +274,10 @@ mod tests {
         let (mut r, room, _b, _p) = setup();
         let m = room.human("target");
         r.arm(CHAIR, "fixture-board", Some(m)).await;
-        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Quiet, "nothing pending");
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Quiet, "nothing pending");
         room.settle("settled", &[(EM, "x")]);
         r.pause();
-        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Quiet, "paused: immediate");
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Quiet, "paused: immediate");
         assert_eq!(room.send_count(), 0);
     }
 
@@ -279,11 +287,11 @@ mod tests {
         let m = room.human("target");
         r.arm(CHAIR, "fixture-board", Some(m)).await;
         room.settle("settled", &[(EM, "x")]);
-        r.observe(Ownership::Unverified).await;
+        r.observe(Ownership::Unverified, true).await;
         let k1 = r.record().unwrap().observer.clone().unwrap().key;
         // A new authority epoch is a hard error for catch-up (no cursor reset) => Incomplete, key untouched.
         room.with(|s| s.authority.epoch = 2);
-        assert_eq!(r.observe(Ownership::Unverified).await, ObserveOutcome::Incomplete);
+        assert_eq!(r.observe(Ownership::Unverified, true).await, ObserveOutcome::Incomplete);
         assert_eq!(r.record().unwrap().observer.clone().unwrap().key, k1);
     }
 
@@ -299,10 +307,10 @@ mod tests {
             x.armed = true;
         }
         assert!(r.save_uncertain());
-        assert_eq!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Incomplete);
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Incomplete);
         assert_eq!(room.send_count(), 0);
         persist.fail_saves(false);
-        assert!(matches!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Decided(_)));
+        assert!(matches!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Decided(_)));
     }
 
     #[tokio::test]
@@ -311,12 +319,12 @@ mod tests {
         let m = room.human("target");
         r.arm(CHAIR, "fixture-board", Some(m)).await;
         room.settle("settled", &[(EM, "(pass)")]);
-        assert!(matches!(r.observe(Ownership::ProcessLock).await, ObserveOutcome::Decided(ref t) if t.appended.is_some()));
+        assert!(matches!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Decided(ref t) if t.appended.is_some()));
         room.settle("settled", &[]);
-        let o = r.observe(Ownership::ProcessLock).await;
+        let o = r.observe(Ownership::ProcessLock, true).await;
         assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.hold == Some(HoldReason::NoChangeWait)), "{o:?}");
         for _ in 0..4 {
-            r.observe(Ownership::ProcessLock).await;
+            r.observe(Ownership::ProcessLock, true).await;
         }
         assert_eq!(room.send_count(), 1);
     }

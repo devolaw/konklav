@@ -3301,6 +3301,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pp-daemon"
+version = "0.1.0"
+dependencies = [
+ "pp-contracts",
+ "pp-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
 name = "pp-hermes"
 version = "0.1.0"
 dependencies = [

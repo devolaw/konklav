@@ -28,6 +28,10 @@ fn pe(e: impl std::fmt::Display) -> PortError {
 }
 
 impl RoomPort for HostedRoomPort {
+    fn sends_enabled(&self) -> bool {
+        self.allow_live_sends
+    }
+
     async fn read_room_after(&self, cursor: i64, limit: u32) -> Result<LogPage, PortError> {
         let v = self
             .client

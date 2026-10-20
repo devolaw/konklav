@@ -1,0 +1,453 @@
+//! The observation service: ONE task owns the `Runner` (so operations are serialized by
+//! ownership), polls on the plugin's cadence (5 s → 60 s backoff), and serves commands.
+//! It publishes a `Status` snapshot over a `watch` channel for the UI.
+use pp_contracts::RoomEvent;
+use pp_core::model::*;
+use pp_core::observer::{next_delay_ms, ObserveOutcome};
+use pp_core::ports::{BoardPort, Persist, RoomPort};
+use pp_core::runner::{Runner, StopNative};
+use serde::Serialize;
+use std::time::Duration;
+use tokio::sync::{mpsc, oneshot, watch};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Starting,
+    Idle,
+    Observing,
+    Stopped,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Status {
+    pub room_id: String,
+    pub phase: Phase,
+    /// Short label of the last observation ("quiet", "decided", "held_ownership", …).
+    pub last_outcome: String,
+    pub consecutive_failures: u32,
+    pub next_delay_ms: u64,
+    pub observed_at_ms: i64,
+    pub ownership: Ownership,
+    /// Automated sends are OFF unless the room port was built with the gate open.
+    pub sends_enabled: bool,
+    pub has_record: bool,
+    pub armed: bool,
+    pub disarm_reason: Option<DisarmReason>,
+    pub last_error: Option<String>,
+    pub room_cursor: i64,
+    pub pending: usize,
+    pub outstanding: Option<(String, RootOutcome)>,
+    pub save_uncertain: bool,
+    pub attention: Vec<Attention>,
+    /// Bumps on every published change (cheap "did anything move" signal).
+    pub revision: u64,
+}
+
+pub struct ArmRequest {
+    pub chair: String,
+    pub board: String,
+    pub target: Option<RoomEvent>,
+}
+
+enum Cmd {
+    Arm(ArmRequest, oneshot::Sender<pp_core::engine::ArmOutcome>),
+    Pause(oneshot::Sender<()>),
+    Stop(String, oneshot::Sender<StopNative>),
+    Refresh,
+    Shutdown(oneshot::Sender<()>),
+}
+
+#[derive(Clone)]
+pub struct Handle {
+    tx: mpsc::Sender<Cmd>,
+    pub status: watch::Receiver<Status>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("observation service is not running")]
+pub struct Gone;
+
+impl Handle {
+    pub async fn arm(&self, req: ArmRequest) -> Result<pp_core::engine::ArmOutcome, Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::Arm(req, t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    pub async fn pause(&self) -> Result<(), Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::Pause(t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    pub async fn stop(&self, cancel_id: &str) -> Result<StopNative, Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::Stop(cancel_id.into(), t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    pub async fn refresh(&self) -> Result<(), Gone> {
+        self.tx.send(Cmd::Refresh).await.map_err(|_| Gone)
+    }
+    /// Persists final state and ends the task.
+    pub async fn shutdown(&self) {
+        let (t, r) = oneshot::channel();
+        if self.tx.send(Cmd::Shutdown(t)).await.is_ok() {
+            let _ = r.await;
+        }
+    }
+    pub fn snapshot(&self) -> Status {
+        self.status.borrow().clone()
+    }
+}
+
+fn label(o: &ObserveOutcome) -> &'static str {
+    match o {
+        ObserveOutcome::Incomplete => "incomplete",
+        ObserveOutcome::Quiet => "quiet",
+        ObserveOutcome::HeldOwnership => "held_ownership",
+        ObserveOutcome::HeldBoard => "held_board",
+        ObserveOutcome::WaitingNative => "waiting_native",
+        ObserveOutcome::Unchanged => "unchanged",
+        ObserveOutcome::Decided(_) => "decided",
+    }
+}
+
+const ATTENTION_KEEP: usize = 50;
+
+struct Svc<C: Clock, R: RoomPort, B: BoardPort, P: Persist> {
+    runner: Runner<C, R, B, P>,
+    ownership: Ownership,
+    sends_enabled: bool,
+    st: Status,
+    tx: watch::Sender<Status>,
+    now: fn() -> i64,
+}
+
+impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
+    fn publish(&mut self) {
+        let b = self.runner.binding().clone();
+        for a in self.runner.engine.drain_attention() {
+            self.st.attention.push(a);
+        }
+        if self.st.attention.len() > ATTENTION_KEEP {
+            let drop = self.st.attention.len() - ATTENTION_KEEP;
+            self.st.attention.drain(0..drop);
+        }
+        match self.runner.record() {
+            Some(r) => {
+                self.st.has_record = true;
+                self.st.armed = r.armed;
+                self.st.disarm_reason = r.disarm_reason;
+                self.st.last_error = r.last_error.clone();
+                self.st.room_cursor = r.room_cursor;
+                self.st.pending = r.pending_terminals.len() + r.pending_board_events.len();
+                self.st.outstanding = r.outstanding_root.as_ref().map(|o| (o.client_event_id.clone(), o.outcome));
+            }
+            None => {
+                self.st.has_record = false;
+                self.st.armed = false;
+                self.st.outstanding = None;
+            }
+        }
+        let _ = b;
+        self.st.save_uncertain = self.runner.save_uncertain();
+        self.st.ownership = self.ownership;
+        self.st.sends_enabled = self.sends_enabled;
+        self.st.revision += 1;
+        let _ = self.tx.send(self.st.clone());
+    }
+
+    async fn observe(&mut self) {
+        self.st.phase = Phase::Observing;
+        self.publish();
+        self.sends_enabled = self.runner.room().sends_enabled();
+        let out = self.runner.observe(self.ownership, self.sends_enabled).await;
+        self.st.last_outcome = label(&out).into();
+        self.st.observed_at_ms = (self.now)();
+        // Only a failed/incomplete read backs off; a held or waiting state is a healthy read.
+        if matches!(out, ObserveOutcome::Incomplete) {
+            self.st.consecutive_failures += 1;
+        } else {
+            self.st.consecutive_failures = 0;
+        }
+        self.st.next_delay_ms = next_delay_ms(self.st.consecutive_failures);
+        self.st.phase = Phase::Idle;
+        self.publish();
+    }
+}
+
+/// Spawn the service for the runner's binding. First observation happens immediately.
+pub fn spawn<C, R, B, P>(runner: Runner<C, R, B, P>, ownership: Ownership) -> Handle
+where
+    C: Clock + Send + Sync + 'static,
+    R: RoomPort + 'static,
+    B: BoardPort + 'static,
+    P: Persist + Sync + 'static,
+{
+    spawn_with_clock(runner, ownership, || {
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+    })
+}
+
+pub fn spawn_with_clock<C, R, B, P>(
+    runner: Runner<C, R, B, P>,
+    ownership: Ownership,
+    now: fn() -> i64,
+) -> Handle
+where
+    C: Clock + Send + Sync + 'static,
+    R: RoomPort + 'static,
+    B: BoardPort + 'static,
+    P: Persist + Sync + 'static,
+{
+    let st = Status {
+        room_id: runner.binding().room_id.clone(),
+        phase: Phase::Starting,
+        last_outcome: "starting".into(),
+        consecutive_failures: 0,
+        next_delay_ms: 0,
+        observed_at_ms: 0,
+        ownership,
+        sends_enabled: runner.room().sends_enabled(),
+        has_record: false,
+        armed: false,
+        disarm_reason: None,
+        last_error: None,
+        room_cursor: 0,
+        pending: 0,
+        outstanding: None,
+        save_uncertain: false,
+        attention: vec![],
+        revision: 0,
+    };
+    let (stx, srx) = watch::channel(st.clone());
+    let (tx, mut rx) = mpsc::channel::<Cmd>(16);
+    let sends_enabled = st.sends_enabled;
+    let mut svc = Svc { runner, ownership, sends_enabled, st, tx: stx, now };
+    tokio::spawn(async move {
+        let mut delay = Duration::ZERO; // observe once right away
+        loop {
+            tokio::select! {
+                _ = tokio::time::sleep(delay) => {
+                    svc.observe().await;
+                    delay = Duration::from_millis(svc.st.next_delay_ms);
+                }
+                cmd = rx.recv() => {
+                    let Some(cmd) = cmd else { break };
+                    match cmd {
+                        Cmd::Arm(req, reply) => {
+                            let out = svc.runner.arm(&req.chair, &req.board, req.target).await;
+                            svc.publish();
+                            let _ = reply.send(out);
+                            delay = Duration::ZERO; // decide on the fresh state straight away
+                        }
+                        Cmd::Pause(reply) => {
+                            svc.runner.pause();
+                            svc.publish();
+                            let _ = reply.send(());
+                        }
+                        Cmd::Stop(id, reply) => {
+                            let r = svc.runner.stop(&id).await;
+                            svc.publish();
+                            let _ = reply.send(r);
+                        }
+                        Cmd::Refresh => delay = Duration::ZERO,
+                        Cmd::Shutdown(reply) => {
+                            svc.runner.persist_now();
+                            svc.st.phase = Phase::Stopped;
+                            svc.publish();
+                            let _ = reply.send(());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    });
+    Handle { tx, status: srx }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::filestore::{self, FilePersist};
+    use pp_core::engine::Engine;
+    use pp_core::sim::*;
+    use pp_core::store::Store;
+
+    const CHAIR: &str = "mbchair00000000000001";
+    const EM: &str = "mbpeer0000000000000001";
+
+    fn binding() -> Binding {
+        Binding::hosted("conn", "default", "default", "room-1")
+    }
+
+    fn start(room: &FakeRoom, own: Ownership, persist: MemPersist) -> Handle {
+        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), binding(), room.clone(), Some(FakeBoard::default()), persist);
+        spawn_with_clock(r, own, || 42)
+    }
+
+    async fn wait_for(h: &Handle, what: &str, cond: impl Fn(&Status) -> bool) -> Status {
+        let mut rx = h.status.clone();
+        let fut = async {
+            loop {
+                {
+                    let s = rx.borrow_and_update();
+                    if cond(&s) {
+                        return s.clone();
+                    }
+                }
+                rx.changed().await.expect("service alive");
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(600), fut).await.unwrap_or_else(|_| panic!("timed out waiting for: {what}; last={:?}", h.snapshot()))
+    }
+
+    fn arm_req(target: Option<RoomEvent>) -> ArmRequest {
+        ArmRequest { chair: CHAIR.into(), board: "fixture-board".into(), target }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn observes_immediately_then_goes_idle_quiet() {
+        let room = FakeRoom::new("room-1");
+        let h = start(&room, Ownership::ProcessLock, MemPersist::default());
+        let s = wait_for(&h, "first observation", |s| s.phase == Phase::Idle && s.observed_at_ms == 42).await;
+        assert_eq!((s.last_outcome.as_str(), s.has_record, s.armed), ("quiet", false, false));
+        assert_eq!(s.next_delay_ms, 5_000);
+        h.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn arm_then_a_settled_episode_is_decided_once_by_the_cadence() {
+        let room = FakeRoom::new("room-1");
+        let h = start(&room, Ownership::ProcessLock, MemPersist::default());
+        let m = room.human("target");
+        let out = h.arm(arm_req(Some(m))).await.unwrap();
+        assert!(out.ok);
+        room.settle("settled", &[(EM, "no decision")]);
+        // no command: the 5 s cadence alone must notice and decide
+        let s = wait_for(&h, "decision", |s| s.outstanding.is_some()).await;
+        assert_eq!(room.send_count(), 1);
+        assert!(s.armed);
+        // and keep polling without re-sending
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(room.send_count(), 1, "polling never re-sends");
+        h.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn closed_gate_service_reports_sends_off_and_never_sends() {
+        let room = FakeRoom::new("room-1");
+        room.with(|s| s.allow_live_sends = false);
+        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), binding(), room.clone(), None::<FakeBoard>, MemPersist::default());
+        let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
+        let m = room.human("target");
+        h.arm(arm_req(Some(m))).await.unwrap();
+        room.settle("settled", &[(EM, "nothing")]);
+        let s = wait_for(&h, "refused", |s| matches!(&s.outstanding, Some((_, RootOutcome::Refused)))).await;
+        assert!(!s.sends_enabled);
+        assert_eq!(room.send_count(), 0);
+        assert!(s.attention.iter().any(|a| a.kind == "automation_disabled"));
+        h.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn unverified_ownership_never_decides() {
+        let room = FakeRoom::new("room-1");
+        let h = start(&room, Ownership::Unverified, MemPersist::default());
+        let m = room.human("target");
+        h.arm(arm_req(Some(m))).await.unwrap();
+        room.settle("settled", &[(EM, "x")]);
+        wait_for(&h, "held", |s| s.last_outcome == "held_ownership").await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        assert_eq!(room.send_count(), 0);
+        assert!(h.snapshot().attention.iter().any(|a| a.kind == "ownership_unverified"));
+        h.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn read_failures_back_off_then_recover() {
+        let room = FakeRoom::new("room-1");
+        let h = start(&room, Ownership::ProcessLock, MemPersist::default());
+        let m = room.human("target");
+        h.arm(arm_req(Some(m))).await.unwrap();
+        room.with(|s| s.fail_reads = true);
+        let mut seen = vec![];
+        for want in 1..=6u32 {
+            let s = wait_for(&h, "failure", |s| s.consecutive_failures >= want && s.phase == Phase::Idle).await;
+            seen.push(s.next_delay_ms);
+        }
+        assert_eq!(seen, vec![5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
+        room.with(|s| s.fail_reads = false);
+        let s = wait_for(&h, "recovery", |s| s.consecutive_failures == 0 && s.phase == Phase::Idle && s.last_outcome != "incomplete").await;
+        assert_eq!(s.next_delay_ms, 5_000);
+        h.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn refresh_observes_now_instead_of_waiting_for_the_timer() {
+        let room = FakeRoom::new("room-1");
+        let h = start(&room, Ownership::ProcessLock, MemPersist::default());
+        wait_for(&h, "first", |s| s.phase == Phase::Idle && s.revision > 0).await;
+        let before = h.snapshot().revision;
+        h.refresh().await.unwrap();
+        // far less than the 5 s cadence
+        tokio::time::timeout(Duration::from_millis(100), wait_for(&h, "refresh", |s| s.revision > before + 1)).await.expect("refresh must not wait for the timer");
+        h.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn pause_is_immediate_and_stops_all_later_decisions() {
+        let room = FakeRoom::new("room-1");
+        let h = start(&room, Ownership::ProcessLock, MemPersist::default());
+        let m = room.human("target");
+        h.arm(arm_req(Some(m))).await.unwrap();
+        h.pause().await.unwrap();
+        assert!(!h.snapshot().armed);
+        room.settle("settled", &[(EM, "x")]);
+        tokio::time::sleep(Duration::from_secs(120)).await;
+        assert_eq!(room.send_count(), 0);
+        h.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_disarms_and_commands_after_shutdown_report_gone() {
+        let room = FakeRoom::new("room-1");
+        let h = start(&room, Ownership::ProcessLock, MemPersist::default());
+        h.arm(arm_req(None)).await.unwrap();
+        assert_eq!(h.stop("c1").await.unwrap(), StopNative::Confirmed);
+        assert_eq!(h.snapshot().disarm_reason, Some(DisarmReason::UserStop));
+        h.shutdown().await;
+        assert_eq!(h.snapshot().phase, Phase::Stopped);
+        assert!(h.pause().await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn restart_over_the_state_file_resumes_without_a_duplicate_send() {
+        let dir = std::env::temp_dir().join(format!("pp-svc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("state.v1.json");
+        let room = FakeRoom::new("room-1");
+        room.with(|s| s.allow_live_sends = false);
+
+        let mk = |room: &FakeRoom| {
+            let r = Runner::new(Engine::new(filestore::load(&path), TestClock::new()), binding(), room.clone(), None::<FakeBoard>, FilePersist::new(&path));
+            spawn_with_clock(r, Ownership::ProcessLock, || 1)
+        };
+        let h1 = mk(&room);
+        let m = room.human("target");
+        h1.arm(arm_req(Some(m))).await.unwrap();
+        room.settle("settled", &[(EM, "nothing")]);
+        let s1 = wait_for(&h1, "refused", |s| matches!(&s.outstanding, Some((_, RootOutcome::Refused)))).await;
+        let first_id = s1.outstanding.unwrap().0;
+        h1.shutdown().await;
+
+        // "process restart": new service, same file; gate opens (owner activation).
+        room.with(|s| s.allow_live_sends = true);
+        let h2 = mk(&room);
+        let s2 = wait_for(&h2, "resumed + sent once", |s| matches!(&s.outstanding, Some((_, RootOutcome::Accepted)))).await;
+        assert_eq!(s2.outstanding.unwrap().0, first_id, "same intent after restart");
+        assert_eq!(room.send_count(), 1);
+        h2.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

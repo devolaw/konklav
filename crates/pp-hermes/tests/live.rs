@@ -82,7 +82,7 @@ async fn live_observer_runs_read_only_against_a_hosted_room() {
     let rec = runner.record().unwrap();
     println!("cursor={} boundary={} goal={}", rec.room_cursor, rec.arming_boundary_seq, rec.goal_id);
 
-    let o = runner.observe(Ownership::ProcessLock).await;
+    let o = runner.observe(Ownership::ProcessLock, false).await;
     println!("observe -> {o:?}");
     assert!(!matches!(o, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "must never append");
     assert!(runner.record().unwrap().outstanding_root.is_none());
