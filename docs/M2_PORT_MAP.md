@@ -40,6 +40,6 @@ windows/records are keyed per lineage (test `two_groups_never_leak_state_or_wind
 - Cross-process ownership: `Ownership::ProcessLock` exists; the exclusive lock itself is M3.
 
 ## Evidence
-- `cargo test --workspace`: 106 tests (pp-core 84: model 5, done 9, root 4, store 8, catchup 7, scenarios 40, observer 10, …).
+- `cargo test --workspace`: 106 tests (pp-core 84: model 5, done 9, root 4, store 8, catchup 6, scenarios 41, observer 11).
 - `PP_LIVE=1 cargo test -p pp-hermes --test live`: arms (read-only) against a real hosted room — 994 events paged, cursor 994 —
   then `observe` ⇒ `Quiet`; zero sends (gate closed, NullPersist).
