@@ -27,7 +27,7 @@ arming is local state only.
 - Attention text is rendered as text (escaped); markup in room content cannot reach the DOM.
 
 ## Evidence (all local; real Hermes only for read paths)
-- `cargo test --workspace`: 126 tests; clippy clean.
+- `cargo test --workspace`: 129 tests; clippy clean.
 - Service tests use tokio paused time: immediate first observation; 5 s cadence decides once and never re-sends; backoff
   5/10/20/40/60/60 s then recovery; refresh bypasses the timer; pause immediate; unverified owner never decides; closed gate ⇒
   refused + zero sends; restart over the state file resumes the same intent and sends it exactly once after the gate opens.
