@@ -4,7 +4,7 @@ use std::time::Duration;
 
 #[tokio::main]
 async fn main() {
-    let srv = HermesServer::spawn("hermes", None).await.expect("spawn");
+    let srv = HermesServer::spawn("hermes", None, None).await.expect("spawn");
     let c = RpcClient::connect(&srv.ws_url()).await.expect("connect");
     let r = c.call("profiles.list", json!({"include_sessions": false}), Duration::from_secs(30)).await;
     match r {

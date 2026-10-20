@@ -7,7 +7,7 @@ async fn live_reads_hosted_rooms_mirror_and_log() {
         eprintln!("skipped (set PP_LIVE=1)");
         return;
     }
-    let srv = HermesServer::spawn("hermes", None).await.expect("spawn");
+    let srv = HermesServer::spawn("hermes", None, None).await.expect("spawn");
     let c = RpcClient::connect(&srv.ws_url()).await.expect("connect");
 
     let hosted = c.groups_list().await.expect("groups.list");

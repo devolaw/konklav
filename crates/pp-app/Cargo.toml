@@ -1,0 +1,14 @@
+[package]
+name = "pp-app"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+dioxus = { version = "0.7", features = ["desktop"] }
+pp-contracts = { path = "../pp-contracts" }
+pp-hermes = { path = "../pp-hermes" }
+tokio.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+
+[dev-dependencies]
+dioxus-ssr = "0.7"

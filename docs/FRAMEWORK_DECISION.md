@@ -1,6 +1,6 @@
 # Patch Parliament App — framework decision (draft, 2026-10-20)
 
-Status: PROPOSED, awaiting owner confirmation. No code yet.
+Status: CONFIRMED by owner 2026-10-20 (Dioxus). M1 implemented; spike results below.
 Relationship: the existing `patch-parliament` Desktop plugin is kept as is. This is a separate, standalone app that talks to Hermes over its backend API.
 
 ## Requirements (from owner)
@@ -41,3 +41,22 @@ Relationship: the existing `patch-parliament` Desktop plugin is kept as is. This
 2. S2 Dioxus desktop: window + tray, close-to-tray, observer task keeps running.
 3. S3 Render a streamed room log (~2k messages) with markdown without jank.
 4. S4 Decide Desktop-Bots-group visibility (P0 above).
+
+## Spike results (2026-10-20)
+- S1 PASS: `pp-hermes` spawns `hermes serve --isolated` on a free port with a minted token, connects to `/api/ws?token=`, `groups.list` returns hosted rooms; `groups.log` pages read (431 lines from a throwaway room). Live test: `PP_LIVE=1 cargo test -p pp-hermes --test live`.
+- S4 RESOLVED: Desktop bot groups ARE readable through `profiles.list` -> default profile `ui_meta["hermes-bots-groups"]` (v3 envelope; bounded, head-trimmed, may lag). The user's "Patch Parliament Throwaway Room" is visible this way. They are READ-ONLY for this app: the Desktop orchestrates those rounds client-side, so the app cannot drive them. Driving requires hosted rooms (`groups.send`).
+- S2 PARTIAL: Dioxus desktop window opens (verified via CoreGraphics window list: 1100x792, on-screen). Tray icon + close-to-tray + Show/Quit are implemented; click-through behaviour not interactively verified (no display automation). Process lifecycle verified by `scripts-lifecycle.sh`: SIGTERM leaves no hermes server; a SIGKILL leftover is reaped (pid + start-time match) on next start.
+- S3 PASS (VDOM level only): 2,000 markdown messages -> 663 KiB HTML in ~12 ms (release) / <0.1 s (debug). Webview layout/scroll cost not measured; add virtualisation if needed.
+
+## Decisions taken during M1
+- D-A: The app owns its `hermes serve`; never reads the Desktop's token.
+- D-B: Mirror rooms are labelled "Desktop · read-only" with a lag/omitted banner; hosted rooms "Hosted · live".
+- D-C: Room text is untrusted: raw HTML shown as text, only http(s)/mailto links, images never load (tested).
+- D-D: Child lifecycle = kill_on_drop + signal handler + LoopDestroyed hook + pid-file reaping.
+
+## Milestones
+- M1 (done): read-only workspace (rail, transcript, markdown, tray).
+- M2: port decision controller + change observer into `pp-core` (read-only first, live gates closed).
+- M3: live updates (poll `groups.log` / subscribe events), local state store (rusqlite).
+- M4: compose door (`groups.send`) on hosted rooms only, behind an explicit enable switch.
+- M5: Kanban/board plane, Decisions/Tasks surfaces, packaging (.app bundle, icon, autostart).

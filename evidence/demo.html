@@ -1,0 +1,33 @@
+<style>:root { color-scheme: light dark; --bg:#fafaf7; --fg:#1d1d1b; --mut:#77756c; --rail:#efede6; --line:#dcd9cf; --acc:#2f6f4f; --err:#b3261e; }
+@media (prefers-color-scheme: dark) { :root { --bg:#161715; --fg:#e8e6df; --mut:#8d8b82; --rail:#1e1f1c; --line:#2d2e2a; --acc:#6fbf94; --err:#f2b8b5; } }
+* { box-sizing: border-box; }
+html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font: 14px/1.5 -apple-system, system-ui, sans-serif; }
+.shell { display:grid; grid-template-columns: 300px 1fr; height:100vh; }
+.rail { background:var(--rail); border-right:1px solid var(--line); padding:16px 12px; overflow:auto; }
+.rail h1 { font-size:15px; margin:0 0 12px; letter-spacing:.02em; }
+.rail ul { list-style:none; margin:8px 0 0; padding:0; }
+.item { padding:8px 10px; border-radius:8px; cursor:pointer; }
+.item:hover { background:rgba(127,127,127,.12); }
+.item.sel { background:rgba(47,111,79,.18); }
+.name { font-weight:600; }
+.meta, .muted { color:var(--mut); font-size:12px; }
+.err { color:var(--err); }
+.pane { overflow:auto; padding:16px 24px; }
+.banner { background:rgba(200,160,40,.15); border:1px solid rgba(200,160,40,.4); border-radius:8px; padding:8px 12px; margin-bottom:12px; font-size:12.5px; }
+.msg { padding:8px 0; border-bottom:1px solid var(--line); }
+.msg.user .who { color:var(--acc); }
+.who { font-weight:600; font-size:12.5px; }
+.time { color:var(--mut); font-weight:400; }
+.body p { margin:.25em 0; }
+.body pre { background:rgba(127,127,127,.12); padding:8px; border-radius:6px; overflow:auto; }
+.body code { font-family: ui-monospace, Menlo, monospace; font-size:12.5px; }
+</style><div class="shell"><nav class="rail"><h1>Patch Parliament</h1><p class="muted" id="status">2 groups</p><ul><li class="item"><div class="name">Alpha council</div><div class="meta">Hosted · live · 4 members</div></li><li class="item sel"><div class="name">Desktop room</div><div class="meta">Desktop · read-only · 3 members</div></li></ul></nav><main class="pane"><div class="banner">Read-only view of a Desktop bot group (synced mirror; may lag the Desktop). At least 42 earlier messages are not in the mirror.</div><div class="log"><div class="msg user"><div class="who">You<span class="time"> 22:13 UTC</span></div><div class="body"><p>Please review the <strong>plan</strong> and list risks.</p>
+</div></div><div class="msg"><div class="who">snape<span class="time"> 22:14 UTC</span></div><div class="body"><p>Three risks:</p>
+<ol>
+<li>token handling</li>
+<li><code>orphan</code> processes</li>
+<li><a href="https://example.com">docs</a></li>
+</ol>
+<pre><code class="language-rust">fn main() {}
+</code></pre>
+</div></div><div class="msg"><div class="who">evil<span class="time"> 22:15 UTC</span></div><div class="body">&lt;script&gt;alert(1)&lt;/script&gt; [x](javascript:alert(1))</div></div></div></main></div>
