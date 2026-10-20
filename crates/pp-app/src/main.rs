@@ -88,6 +88,35 @@ fn App() -> Element {
     // (text, client id) of a send whose reply was lost: retrying the same text reuses the id (idempotent).
     let mut pending_send = use_signal(|| None::<(String, String)>);
 
+    // `PP_UI_SELFTEST=<group name fragment>`: drive THIS window's real DOM (clicks/typing) and report to stdout.
+    // Only meaningful with a throwaway PP_DATA_DIR whose allowlist contains the target room.
+    use_future(move || async move {
+        let Ok(name) = std::env::var("PP_UI_SELFTEST") else { return };
+        let mut ev = document::eval(&selftest_js(&name));
+        let mut failed = 0;
+        loop {
+            match ev.recv::<serde_json::Value>().await {
+                Ok(v) => {
+                    let ok = v["ok"].as_bool().unwrap_or(false);
+                    if v["step"] == "done" {
+                        println!("SELFTEST {} ({} failed)", if failed == 0 { "PASS" } else { "FAIL" }, failed);
+                        kill_backend();
+                        std::process::exit(failed.min(1));
+                    }
+                    if !ok {
+                        failed += 1;
+                    }
+                    println!("{} {:<34} {}", if ok { "PASS" } else { "FAIL" }, v["step"].as_str().unwrap_or("?"), v["detail"].as_str().unwrap_or(""));
+                }
+                Err(e) => {
+                    println!("FAIL eval channel closed: {e}");
+                    kill_backend();
+                    std::process::exit(1);
+                }
+            }
+        }
+    });
+
     use_resource(move || async move {
         observer.set(None);
         handle.set(None);
@@ -627,4 +656,82 @@ async fn m5_live(room: &str, board: &str) -> i32 {
     }
     shutdown_services().await;
     0
+}
+
+/// JS driver for the self-test: real click/input events against the live DOM.
+fn selftest_js(name: &str) -> String {
+    let name = serde_json::to_string(name).unwrap();
+    format!(
+        r#"
+const NAME = {name};
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const $ = s => document.querySelector(s);
+const report = (step, ok, detail) => dioxus.send({{step, ok: !!ok, detail: String(detail ?? '')}});
+async function until(pred, ms = 25000) {{
+  const t0 = Date.now();
+  while (Date.now() - t0 < ms) {{ try {{ const v = pred(); if (v) return v; }} catch (e) {{}} await sleep(150); }}
+  return null;
+}}
+function type(el, text) {{
+  const set = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set;
+  set.call(el, text); el.dispatchEvent(new Event('input', {{bubbles: true}}));
+}}
+function pick(el, value) {{
+  const set = Object.getOwnPropertyDescriptor(window.HTMLSelectElement.prototype, 'value').set;
+  set.call(el, value); el.dispatchEvent(new Event('change', {{bubbles: true}}));
+}}
+try {{
+  const item = await until(() => [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(NAME)));
+  report('rail lists the throwaway room', item, item ? item.textContent.slice(0, 60) : 'not found');
+  if (!item) {{ report('done', true); return; }}
+  item.click();
+  const obs = await until(() => $('#observer'));
+  report('selecting it shows the observer panel', obs, obs ? $('.obs-state')?.textContent : 'no panel');
+  report('sends are shown as ON (allowlisted)', await until(() => $('#compose')), $('#compose') ? 'compose box present' : 'compose box missing');
+  report('Stop button present (sends on)', $('#stop'), '');
+  report('Send disabled while draft is empty', $('#send')?.disabled === true, '');
+
+  // compose + send
+  type($('#compose'), 'Patch Parliament UI self-test: please reply with one short word.');
+  const enabled = await until(() => $('#send') && !$('#send').disabled);
+  report('typing enables Send', enabled, '');
+  $('#send').click();
+  const sent = await until(() => $('#notice')?.textContent.includes('Sent'));
+  report('Send posts and shows "Sent."', sent, $('#notice')?.textContent ?? 'no notice');
+  report('draft cleared after send', await until(() => $('#compose').value === ''), '');
+  const echoed = await until(() => document.body.textContent.includes('UI self-test: please reply'));
+  report('sent message appears in the transcript', echoed, '');
+
+  // board picker + arm
+  const sel = $('#board');
+  report('board picker lists the boards', sel && [...sel.options].some(o => o.value === 'default'), sel ? [...sel.options].map(o => o.value).join(',') : 'missing');
+  pick(sel, 'default');
+  await sleep(300);
+  report('board selection sticks', $('#board').value === 'default', $('#board').value);
+  report('Chair defaults to the room chair', $('#chair').value && $('#chair').value.length > 0, $('#chair').value);
+  $('#arm').click();
+  const armed = await until(() => $('#pause') && !$('#arm'));
+  report('Arm -> Pause button replaces Arm', armed, $('.obs-state')?.textContent);
+  const marker = await until(() => $('#link-marker')?.textContent.includes('"board":"default"'));
+  report('link line shows the chosen board', marker, $('#link-marker')?.textContent.slice(0, 90) ?? 'none');
+
+  // check now: must not break the panel
+  $('#refresh').click();
+  await sleep(1500);
+  report('Check now keeps the panel alive', $('#observer') && $('#pause'), '');
+
+  // pause, then re-arm, then native stop (stop disarms: reason user_stop)
+  $('#pause').click();
+  const paused = await until(() => $('#arm') && !$('#pause'));
+  report('Pause -> Arm button returns', paused, $('.obs-state')?.textContent);
+  $('#arm').click();
+  report('re-Arm works', await until(() => $('#pause') && !$('#arm')), $('.obs-state')?.textContent);
+  $('#stop').click();
+  const stopped = await until(() => /Native Stop requested/.test($('#notice')?.textContent ?? ''), 30000);
+  report('Stop reports the native result', stopped, $('#notice')?.textContent ?? 'no notice');
+  report('Stop disarms continuation', await until(() => $('#arm') && !$('#pause')), $('.obs-state')?.textContent);
+}} catch (e) {{ report('script error', false, e); }}
+report('done', true);
+"#
+    )
 }

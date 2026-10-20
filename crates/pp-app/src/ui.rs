@@ -53,12 +53,18 @@ pub struct ViewProps {
     pub on_refresh: EventHandler<()>,
 }
 
+/// First member whose label says "chair" (explicit pick always wins; empty = no Chair).
+pub fn default_chair(members: &[(String, String)]) -> String {
+    members.iter().find(|(_, l)| l.to_lowercase().contains("chair")).map(|(id, _)| id.clone()).unwrap_or_default()
+}
+
 #[component]
 pub fn View(props: ViewProps) -> Element {
     let mut board = use_signal(String::new);
-    let mut chair = use_signal(|| {
-        props.members.iter().find(|(_, l)| l.to_lowercase().contains("chair")).map(|(id, _)| id.clone()).unwrap_or_default()
-    });
+    // The user's explicit pick (None = never touched). The default is derived from the CURRENT members on every
+    // render: the first render happens before a room is selected, so a value computed once would stay empty.
+    let mut chair_pick = use_signal(|| None::<String>);
+    let chair = chair_pick().unwrap_or_else(|| default_chair(&props.members));
     let is_mirror = props.selected.as_deref().is_some_and(|k| k.starts_with("mirror:"));
     rsx! {
         style { "{CSS}" }
@@ -110,10 +116,10 @@ pub fn View(props: ViewProps) -> Element {
                                 if o.can_arm {
                                     div { class: "obs-row",
                                         span { class: "k", "Chair" }
-                                        select { id: "chair", value: "{chair}", onchange: move |e| chair.set(e.value()),
+                                        select { id: "chair", value: "{chair}", onchange: move |e| chair_pick.set(Some(e.value())),
                                             option { value: "", "(no Chair — fulfilment tokens will not be accepted)" }
                                             for (id, label) in props.members.clone() {
-                                                option { value: "{id}", selected: *chair.read() == id, "{label}" }
+                                                option { value: "{id}", selected: chair == id, "{label}" }
                                             }
                                         }
                                     }
@@ -136,7 +142,7 @@ pub fn View(props: ViewProps) -> Element {
                                     for t in o.tasks.clone() { div { class: "obs-card", "{t}" } }
                                 }
                                 div { class: "obs-actions",
-                                    if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call((chair.read().clone(), board.read().clone())), "Arm on latest request (read-only)" } }
+                                    if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call((chair.clone(), board.read().clone())), "Arm on latest request (read-only)" } }
                                     if o.can_pause { button { id: "pause", onclick: move |_| props.on_pause.call(()), "Pause continuation" } }
                                     button { id: "refresh", onclick: move |_| props.on_refresh.call(()), "Check now" }
                                     if o.sends_on { button { id: "stop", class: "danger", onclick: move |_| props.on_stop.call(()), "Stop discussion (native)" } }
@@ -240,6 +246,14 @@ pub mod tests {
         assert!(!h.contains("<b>x</b>") && h.contains("&#60;b&#62;x&#60;/b&#62; hostile"), "attention text must be escaped as text");
         let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(false)));
         assert!(h.contains("id=\"pause\"") && !h.contains("id=\"arm\""));
+    }
+
+    #[test]
+    fn default_chair_follows_the_current_members_not_the_first_render() {
+        assert_eq!(default_chair(&[]), "");
+        let m = vec![("m-a".to_string(), "Scout".to_string()), ("m-c".to_string(), "Chair (forge)".to_string())];
+        assert_eq!(default_chair(&m), "m-c");
+        assert_eq!(default_chair(&[("m-a".into(), "Scout".into())]), "", "no chair-labelled member => none");
     }
 
     #[test]

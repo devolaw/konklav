@@ -56,3 +56,21 @@ starts hidden, tray + observer run), pointing at the executable you ran it from 
 Persisted: both intents accepted, `enrolled=[t_596b03a5]`, `board_cursor=6145`, disarmed. No orphan server.
 Side effects on your real Hermes data: 1 card created → completed → archived (it remains in the archive; 3 task events), 2 roots + 1 request in the throwaway hosted room.
 Observed, not a bug: the board-result root is deliberately deferred until the room's current native round ends (no interleaving).
+
+## Follow-up: UI click-through + Finder launch (known issues #1 and #2)
+- **Window self-test** (`PP_UI_SELFTEST=<group name>`, `./scripts-ui-selftest.sh [binary]`): a JS driver injected with
+  `document::eval` clicks and types in the REAL webview and reports each step to stdout (no OS-level automation).
+  18 steps: rail → observer panel → compose box/Stop only for allowlisted rooms → Send disabled when empty → typing enables →
+  Send posts ("Sent.", draft cleared, message appears in transcript) → board picker lists boards and sticks → Chair default →
+  Arm (board in link line) → Check now → Pause → re-Arm → native Stop (disarms).
+  Result: 18/18 PASS from the dev binary AND from `Patch Parliament.app` launched through LaunchServices
+  (`open -n --env … --stdout …`, i.e. the Finder path, no shell PATH).
+- **Bug found by it and fixed:** the Chair picker's default was computed once on the first render (before any room was
+  selected), so in the real UI the Chair was always "(no Chair)" unless picked by hand. Now derived from the current members
+  each render; an explicit pick wins. The live harnesses had hard-coded the Chair, which hid this. (A test expectation was also
+  wrong: native Stop disarms continuation, so the panel shows Arm afterwards.)
+- Finder launch: server spawned (child of the app), data dir populated, SIGTERM → app and its `hermes serve` exit, pid file cleared.
+- Gatekeeper: `spctl` says "rejected" (ad-hoc signature, not notarized). The bundle built here has no quarantine attribute and opens
+  fine; a copy that is downloaded/AirDropped gets quarantined and needs right-click → Open once. Fixing that needs a paid
+  Developer ID + notarization (not attempted).
+- Side effects: two more short test messages in the throwaway hosted room (+ member replies). Nothing else touched.
