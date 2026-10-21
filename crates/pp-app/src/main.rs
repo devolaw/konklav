@@ -1,12 +1,13 @@
 mod autostart;
 mod backend;
+mod instance;
 mod markdown;
 mod observer_view;
 mod ui;
 
 use backend::*;
 use dioxus::desktop::trayicon::{init_tray_icon, menu::{Menu, MenuItem}, MouseButton, MouseButtonState, TrayIconEvent};
-use dioxus::desktop::{use_tray_icon_event_handler, use_tray_menu_event_handler, use_window, use_wry_event_handler, WindowCloseBehaviour};
+use dioxus::desktop::{use_muda_event_handler, use_tray_icon_event_handler, use_tray_menu_event_handler, use_window, use_wry_event_handler, WindowCloseBehaviour};
 use dioxus::prelude::*;
 use pp_core::model::Clock as _;
 use pp_core::runner::ComposeOutcome;
@@ -155,16 +156,49 @@ fn App() -> Element {
         init_tray_icon(menu, None);
         ids
     });
+    // Dioxus registers ONE global muda menu handler (first setter wins) and it forwards tray-menu clicks as
+    // `MudaMenuEvent`, so `use_tray_menu_event_handler` alone never fires. Listen on both.
     {
         let window = window.clone();
         let (show_id, quit_id) = show_id.clone();
-        use_tray_menu_event_handler(move |ev| {
-            if ev.id == show_id {
+        let on_menu = move |id: &dioxus::desktop::trayicon::menu::MenuId| {
+            if *id == show_id {
                 window.set_visible(true);
                 window.set_focus();
-            } else if ev.id == quit_id {
+            } else if *id == quit_id {
                 kill_backend();
                 std::process::exit(0);
+            }
+        };
+        let on_menu2 = on_menu.clone();
+        use_muda_event_handler(move |ev| on_menu(&ev.id));
+        use_tray_menu_event_handler(move |ev| on_menu2(&ev.id));
+    }
+    // `PP_UI_PROBE=1`: print window visibility changes (hidden/visible) to stdout, for lifecycle tests.
+    use_future(move || async move {
+        if std::env::var("PP_UI_PROBE").is_err() {
+            return;
+        }
+        let mut ev = document::eval(
+            "let last=null; while(true){const v=document.visibilityState; if(v!==last){last=v; dioxus.send(v);} await new Promise(r=>setTimeout(r,200));}",
+        );
+        while let Ok(v) = ev.recv::<String>().await {
+            println!("PROBE visibility={v}");
+        }
+    });
+    // A second launch asks this (the only) instance to show its window.
+    {
+        let window = window.clone();
+        use_future(move || {
+            let window = window.clone();
+            async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(300)).await;
+                    if instance::take_show_request() {
+                        window.set_visible(true);
+                        window.set_focus();
+                    }
+                }
             }
         });
     }
@@ -382,6 +416,10 @@ fn main() {
     if let Some(code) = owner_cli(&args) {
         std::process::exit(code);
     }
+    if args.iter().any(|a| a == "--status") {
+        print!("{}", status_report());
+        std::process::exit(0);
+    }
     if let Some(i) = args.iter().position(|a| a == "--m4-live") {
         let room = args.get(i + 1).cloned().unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -406,6 +444,17 @@ fn main() {
         drop(rt);
         std::process::exit(code);
     }
+    // Single instance: the owner lock decides. A second launch raises the first window and exits.
+    if let Err((pid, why)) = claim_instance() {
+        if pid.is_some() {
+            let raised = instance::ping_existing();
+            eprintln!("Patch Parliament is already running ({why}); {} Not starting a second copy.", if raised { "asked it to show its window." } else { "could not reach its window." });
+            std::process::exit(0);
+        }
+        eprintln!("Patch Parliament could not take its instance lock: {why}");
+        std::process::exit(1);
+    }
+    instance::listen();
     let background = args.iter().any(|a| a == "--background");
     dioxus::LaunchBuilder::desktop()
         .with_cfg(

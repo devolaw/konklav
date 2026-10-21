@@ -74,3 +74,18 @@ Observed, not a bug: the board-result root is deliberately deferred until the ro
   fine; a copy that is downloaded/AirDropped gets quarantined and needs right-click → Open once. Fixing that needs a paid
   Developer ID + notarization (not attempted).
 - Side effects: two more short test messages in the throwaway hosted room (+ member replies). Nothing else touched.
+
+## Follow-up: single instance, tray menu, --status (from the user's manual test)
+- **Single instance is now enforced.** The GUI takes the owner lock at startup; a second launch pings the first over
+  `ui.sock` ("show"), prints "already running (pid N)" and exits 0, so the first window is raised (verified: a hidden
+  `--background` instance goes hidden → visible when a second copy is launched). `open -n` and raw-binary launches are covered
+  because the lock is the authority, not LaunchServices. Diagnostic modes (`--smoke`, `--status`, `--m4-live`…) are not GUI
+  instances: they still start read-only (`Unverified`) next to a running app.
+- **Tray menu fix.** Dioxus installs one global muda menu handler (first setter wins) and delivers tray-menu clicks as
+  `MudaMenuEvent`; my code only listened for `TrayMenuEvent`, so "Show"/"Quit" never fired. Now both are handled.
+  Left-click still shows the window; the menu opens on right/Ctrl-click (`menu_on_left_click=false`).
+  NOT verified by automation (a tray menu cannot be clicked without OS accessibility automation) → T2/T3 in `MANUAL_TESTS.md`.
+- **`pp-app --status`** reads the owner lock and the server pid file (not `ps | grep`; the server runs under a Python wrapper
+  whose command line never contains "serve"). `scripts-lifecycle.sh` now judges liveness by pid file, so a real running app can't
+  disturb it, and has 17 checks (was 9).
+- `scripts-test-card.sh` and `docs/MANUAL_TESTS.md` added.

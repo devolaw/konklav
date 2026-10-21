@@ -34,6 +34,62 @@ pub fn data_dir() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir)
 }
 
+/// The GUI claims the owner lock at startup (single instance); `backend()` then reuses it.
+static INSTANCE_LOCK: Mutex<Option<OwnerLock>> = Mutex::new(None);
+
+/// Ok = this process is now THE instance. Err(Some(pid)) = another instance is running; Err(None) = lock I/O problem.
+pub fn claim_instance() -> Result<(), (Option<String>, String)> {
+    match OwnerLock::acquire(&data_dir().join("owner.lock")) {
+        Ok(l) => {
+            *INSTANCE_LOCK.lock().unwrap() = Some(l);
+            Ok(())
+        }
+        Err(pp_daemon::lock::LockError::Held(pid)) => Err((Some(pid.clone()), format!("pid {pid}"))),
+        Err(e) => Err((None, e.to_string())),
+    }
+}
+
+/// `pp-app --status`: who is running, and is the app-owned `hermes serve` alive? (pid files, not `ps | grep`.)
+pub fn status_report() -> String {
+    use std::process::Command;
+    let dir = data_dir();
+    let mut out = format!("data dir: {}\n", dir.display());
+    let app_pid = match OwnerLock::acquire(&dir.join("owner.lock")) {
+        Ok(_) => {
+            out.push_str("Patch Parliament: NOT running\n");
+            None
+        }
+        Err(pp_daemon::lock::LockError::Held(pid)) => {
+            out.push_str(&format!("Patch Parliament: RUNNING (pid {pid})\n"));
+            Some(pid)
+        }
+        Err(e) => {
+            out.push_str(&format!("Patch Parliament: unknown ({e})\n"));
+            None
+        }
+    };
+    let pf = std::fs::read_to_string(dir.join("hermes-serve.pid")).unwrap_or_default();
+    match pf.lines().next().map(str::trim).filter(|s| !s.is_empty()) {
+        None => out.push_str("hermes serve (app-owned): none recorded\n"),
+        Some(pid) => {
+            let ps = Command::new("ps").args(["-p", pid, "-o", "ppid=,etime="]).output().ok();
+            let line = ps.as_ref().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
+            if line.is_empty() {
+                out.push_str(&format!("hermes serve (app-owned): pid {pid} is NOT alive (stale pid file; cleaned on next start)\n"));
+            } else {
+                let ppid = line.split_whitespace().next().unwrap_or("");
+                let note = match &app_pid {
+                    Some(a) if a == ppid => "child of the running app — expected",
+                    Some(_) => "NOT a child of the running app — leftover?",
+                    None => "STILL ALIVE while the app is not running — leftover (next start will reap it)",
+                };
+                out.push_str(&format!("hermes serve (app-owned): pid {pid} alive ({line}) — {note}\n"));
+            }
+        }
+    }
+    out
+}
+
 static BACKEND: OnceCell<Arc<Backend>> = OnceCell::const_new();
 static SERVICES: Mutex<Option<HashMap<String, Handle>>> = Mutex::new(None);
 
@@ -48,7 +104,8 @@ pub async fn backend() -> Result<Arc<Backend>, String> {
     BACKEND
         .get_or_try_init(|| async {
             // Only the lock holder may make automatic decisions; others read only.
-            let (lock, ownership) = match OwnerLock::acquire(&data_dir().join("owner.lock")) {
+            let claimed = INSTANCE_LOCK.lock().unwrap().take();
+            let (lock, ownership) = match claimed.map(Ok).unwrap_or_else(|| OwnerLock::acquire(&data_dir().join("owner.lock"))) {
                 Ok(l) => (Some(l), Ownership::ProcessLock),
                 Err(_) => (None, Ownership::Unverified),
             };
