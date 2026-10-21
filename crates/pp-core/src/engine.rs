@@ -54,6 +54,8 @@ pub struct DecideCtx<'a> {
     pub driver: DriverRead,
     /// One entry per enrolled task id (None = unreadable or missing).
     pub tasks: &'a [(String, Option<BoardTaskRow>)],
+    /// Continuation rounds still allowed for this goal (None = unlimited). Soft limit: 0 holds, never drops anything.
+    pub rounds_left: Option<u32>,
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -574,6 +576,22 @@ impl<C: Clock> Engine<C> {
         self.update(b, |r| r.stop_hold = false);
     }
 
+    /// Accepted continuation roots for the record's current goal.
+    pub fn rounds_used(&self, b: &Binding) -> usize {
+        let Some(rec) = self.store.record(b) else { return 0 };
+        self.store.accepted_roots_for_goal(&rec.goal_id)
+    }
+
+    /// Owner grants `n` more rounds past the limit and clears the hold message.
+    pub fn grant_rounds(&mut self, b: &Binding, n: u32) {
+        self.update(b, |r| {
+            r.rounds_granted = Some(r.rounds_granted.unwrap_or(0).saturating_add(n));
+            if r.last_error.as_deref().is_some_and(|e| e.starts_with("round_limit:")) {
+                r.last_error = None;
+            }
+        });
+    }
+
     pub fn enroll_tasks(&mut self, b: &Binding, ids: &[String]) {
         self.update(b, |r| {
             for id in ids {
@@ -760,6 +778,17 @@ impl<C: Clock> Engine<C> {
 
     fn emit_root(&mut self, b: &Binding, reason: RootReason, ctx: &DecideCtx<'_>, latest_human_seq: i64) -> Decision {
         let rec = self.store.record(b).cloned().expect("record present");
+        if ctx.rounds_left == Some(0) {
+            let msg = format!(
+                "round_limit: {} continuation rounds sent for this goal — holding. Pending triggers are kept; continue to allow more rounds.",
+                self.rounds_used(b)
+            );
+            if rec.last_error.as_deref() != Some(msg.as_str()) {
+                self.attend("round_limit", msg.clone());
+                self.update(b, |r| r.last_error = Some(msg));
+            }
+            return Decision::Hold { reason: Some(HoldReason::RoundLimit) };
+        }
         let mut source_ids: Vec<String> = rec
             .pending_terminals
             .iter()

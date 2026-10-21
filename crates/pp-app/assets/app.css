@@ -42,3 +42,16 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .obs-actions button.danger { border-color:var(--err); color:var(--err); }
 .obs-card { font-size:12px; padding:3px 8px; margin:2px 0; border-left:2px solid var(--line); }
 #link-marker { font-size:11px; word-break:break-all; user-select:all; }
+
+.newroom { width:100%; margin:6px 0 10px; font:inherit; padding:6px 10px; border-radius:6px; border:1px dashed var(--acc); background:transparent; color:var(--acc); cursor:pointer; }
+.importbtn { float:right; font:inherit; padding:3px 10px; border-radius:6px; border:1px solid var(--acc); background:transparent; color:var(--acc); cursor:pointer; }
+.roomform { max-width:760px; padding:14px 18px; }
+.roomform h2 { margin:0 0 10px; font-size:16px; }
+.roomform input, .roomform select { font:inherit; padding:5px 7px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+#rf-name { width:100%; }
+.rf-member { display:flex; gap:6px; margin:5px 0; }
+.rf-member .rf-profile { flex:2; } .rf-member .rf-handle { flex:1; } .rf-member .rf-display { flex:1.4; }
+.rf-allow { display:block; margin:12px 0; font-size:12.5px; }
+.roomform button { font:inherit; padding:6px 14px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; margin-right:8px; }
+#rf-create { border-color:var(--acc); background:var(--acc); color:var(--bg); }
+#rf-create:disabled { opacity:.5; }

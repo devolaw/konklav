@@ -34,6 +34,7 @@ pub fn record(goal: &str, chair: &str) -> BridgeRecord {
         no_change_wait: None,
         last_error: None,
         updated_at: 0,
+        rounds_granted: None,
     }
 }
 

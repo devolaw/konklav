@@ -21,7 +21,14 @@ pub struct ObserverView {
     /// Machine line a card body must contain to be linked to this goal (copy/paste for the Chair/EM).
     pub link_marker: Option<String>,
     pub tasks: Vec<String>,
+    /// The soft round limit is holding the next root: show the Continue button.
+    pub limit_hit: bool,
+    /// How many more rounds the Continue button grants (the configured limit).
+    pub continue_by: u32,
 }
+
+/// Rounds granted by one click on Continue.
+pub const CONTINUE_BY: u32 = 10;
 
 fn clip(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
@@ -32,7 +39,9 @@ fn clip(s: &str, n: usize) -> String {
 }
 
 pub fn from_status(s: &Status) -> ObserverView {
-    let headline = if s.armed {
+    let headline = if s.armed && s.limit_hit {
+        format!("Paused at the round limit ({} of {} rounds used)", s.rounds_used, s.rounds_cap.unwrap_or(0))
+    } else if s.armed {
         "Armed — watching for the next settled discussion".to_string()
     } else if !s.has_record {
         "Not armed".to_string()
@@ -92,6 +101,15 @@ pub fn from_status(s: &Status) -> ObserverView {
     if s.consecutive_failures > 0 {
         facts.push(("Read failures".into(), format!("{} (next try in {} s)", s.consecutive_failures, s.next_delay_ms / 1000)));
     }
+    if s.has_record {
+        facts.push((
+            "Rounds".into(),
+            match s.rounds_cap {
+                Some(c) => format!("{} of {} continuation rounds used", s.rounds_used, c),
+                None => format!("{} continuation rounds sent (no limit)", s.rounds_used),
+            },
+        ));
+    }
     if s.save_uncertain {
         facts.push(("State file".into(), "last save failed — decisions held until it succeeds".into()));
     }
@@ -114,6 +132,8 @@ pub fn from_status(s: &Status) -> ObserverView {
             (Some(g), Some(b), true) => Some(pp_core::root::link_line(g, &s.room_id, b)),
             _ => None,
         },
+        limit_hit: s.limit_hit,
+        continue_by: CONTINUE_BY,
         tasks: s
             .tasks
             .iter()
@@ -152,10 +172,32 @@ mod tests {
             goal_id: None,
             board: None,
             tasks: vec![],
+            rounds_used: 0,
+            rounds_cap: None,
+            limit_hit: false,
             save_uncertain: false,
             attention: vec![],
             revision: 1,
         }
+    }
+
+    #[test]
+    fn rounds_are_shown_and_the_limit_hold_is_explained() {
+        let mut s = base();
+        s.has_record = true;
+        s.rounds_used = 7;
+        s.rounds_cap = Some(20);
+        let v = from_status(&s);
+        assert!(v.facts.iter().any(|(k, val)| k == "Rounds" && val == "7 of 20 continuation rounds used"));
+        assert!(!v.limit_hit);
+        s.rounds_used = 20;
+        s.armed = true;
+        s.limit_hit = true;
+        let v = from_status(&s);
+        assert!(v.headline.contains("round limit") && v.headline.contains("20 of 20") && v.limit_hit);
+        s.rounds_cap = None;
+        s.limit_hit = false;
+        assert!(from_status(&s).facts.iter().any(|(_, val)| val.contains("no limit")));
     }
 
     #[test]

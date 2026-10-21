@@ -104,8 +104,13 @@ impl Store {
                 no_change_wait: None,
                 last_error: None,
                 updated_at: now,
+                rounds_granted: None,
             },
         );
+    }
+
+    pub fn accepted_roots_for_goal(&self, goal_id: &str) -> usize {
+        self.state.intents.values().filter(|i| i.trigger_key.goal_id == goal_id && i.outcome == RootOutcome::Accepted).count()
     }
 
     /// Deterministic dedupe: the same trigger key always yields the same intent / ordinal /

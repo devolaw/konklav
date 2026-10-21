@@ -1,0 +1,217 @@
+//! What deserves the owner's attention, as pure functions over `Status` (testable without a screen).
+//! - `transitions(prev, next)`: notifications for changes between two consecutive statuses
+//! - `tray_state(statuses)`: the single state shown by the tray icon
+use crate::service::Status;
+use pp_core::model::DisarmReason;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Note {
+    /// Stable id for de-duplication (e.g. "chair_done:<goal>", "card:<task>:<status>", "att:<kind>").
+    pub key: String,
+    /// Attention kind when this note comes from an attention row (cooldown applies per kind).
+    pub kind: Option<String>,
+    pub title: String,
+    pub body: String,
+}
+
+const CARD_STATES: [&str; 3] = ["done", "blocked", "review"];
+
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() <= n {
+        s.to_string()
+    } else {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    }
+}
+
+/// Notifications for what changed from `prev` to `next` (the first status ever seen is a baseline, never notified).
+pub fn transitions(room_name: &str, prev: &Status, next: &Status) -> Vec<Note> {
+    let mut out = vec![];
+    let title = format!("Patch Parliament — {}", clip(room_name, 60));
+
+    // Chair declared the goal fulfilled
+    if next.disarm_reason == Some(DisarmReason::ChairDone) && !next.armed && prev.disarm_reason != Some(DisarmReason::ChairDone) {
+        out.push(Note {
+            key: format!("chair_done:{}", next.goal_id.clone().unwrap_or_default()),
+            kind: None,
+            title: title.clone(),
+            body: "The Chair declared the goal fulfilled. Continuation stopped.".into(),
+        });
+    }
+
+    // Linked cards that reached done / blocked / review
+    for t in &next.tasks {
+        let Some(st) = t.status.as_deref().filter(|s| CARD_STATES.contains(s)) else { continue };
+        let before = prev.tasks.iter().find(|p| p.id == t.id).and_then(|p| p.status.as_deref());
+        if before != Some(st) {
+            let name = t.title.as_deref().map(|s| clip(s, 80)).unwrap_or_else(|| t.id.clone());
+            out.push(Note {
+                key: format!("card:{}:{}", t.id, st),
+                kind: None,
+                title: title.clone(),
+                body: format!("Card {} is {} ({}).", t.id, st, name),
+            });
+        }
+    }
+
+    // New attention rows (holds, errors, limits). The Chair-done row is covered above.
+    for a in &next.attention {
+        if prev.attention.contains(a) || a.kind == "chair_fulfilled" {
+            continue;
+        }
+        out.push(Note {
+            key: format!("att:{}:{}", a.kind, a.at),
+            kind: Some(a.kind.clone()),
+            title: title.clone(),
+            body: clip(&a.reason, 200),
+        });
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayState {
+    Idle,
+    Armed(usize),
+    /// Something needs the owner (limit hit, errors, Hermes unreachable, unsaved state).
+    Attention(usize),
+}
+
+pub fn needs_attention(s: &Status) -> bool {
+    s.limit_hit || s.save_uncertain || s.consecutive_failures >= 3 || (s.armed && s.last_error.is_some())
+}
+
+pub fn tray_state(statuses: &[Status]) -> TrayState {
+    let attn = statuses.iter().filter(|s| needs_attention(s)).count();
+    if attn > 0 {
+        return TrayState::Attention(attn);
+    }
+    let armed = statuses.iter().filter(|s| s.armed).count();
+    if armed > 0 {
+        TrayState::Armed(armed)
+    } else {
+        TrayState::Idle
+    }
+}
+
+pub fn tray_tooltip(s: TrayState) -> String {
+    match s {
+        TrayState::Idle => "Patch Parliament — idle".into(),
+        TrayState::Armed(n) => format!("Patch Parliament — watching {n} room{}", if n == 1 { "" } else { "s" }),
+        TrayState::Attention(n) => format!("Patch Parliament — {n} room{} need attention", if n == 1 { "" } else { "s" }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service::{Phase, TaskView};
+    use pp_core::model::{Attention, Ownership};
+
+    pub fn st() -> Status {
+        Status {
+            room_id: "r".into(),
+            phase: Phase::Idle,
+            last_outcome: "quiet".into(),
+            consecutive_failures: 0,
+            next_delay_ms: 5000,
+            observed_at_ms: 1,
+            ownership: Ownership::ProcessLock,
+            sends_enabled: true,
+            has_record: true,
+            armed: true,
+            disarm_reason: None,
+            last_error: None,
+            room_cursor: 0,
+            pending: 0,
+            outstanding: None,
+            target: None,
+            goal_id: Some("g1".into()),
+            board: None,
+            tasks: vec![],
+            rounds_used: 0,
+            rounds_cap: None,
+            limit_hit: false,
+            save_uncertain: false,
+            attention: vec![],
+            revision: 0,
+        }
+    }
+
+    #[test]
+    fn nothing_changed_means_no_notifications() {
+        assert!(transitions("R", &st(), &st()).is_empty());
+    }
+
+    #[test]
+    fn chair_done_notifies_once() {
+        let prev = st();
+        let mut next = st();
+        next.armed = false;
+        next.disarm_reason = Some(DisarmReason::ChairDone);
+        let n = transitions("Room", &prev, &next);
+        assert_eq!(n.len(), 1);
+        assert!(n[0].body.contains("Chair declared") && n[0].key == "chair_done:g1");
+        assert!(transitions("Room", &next, &next).is_empty(), "already seen");
+    }
+
+    #[test]
+    fn cards_notify_on_first_appearance_in_a_terminal_state_and_on_change_only() {
+        let prev = st();
+        let mut next = st();
+        next.tasks = vec![
+            TaskView { id: "t1".into(), title: Some("Build".into()), status: Some("done".into()) },
+            TaskView { id: "t2".into(), title: Some("Other".into()), status: Some("running".into()) },
+        ];
+        let n = transitions("R", &prev, &next);
+        assert_eq!(n.len(), 1);
+        assert_eq!(n[0].key, "card:t1:done");
+        assert!(transitions("R", &next, &next).is_empty());
+        let mut later = next.clone();
+        later.tasks[1].status = Some("blocked".into());
+        let n = transitions("R", &next, &later);
+        assert_eq!(n.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), vec!["card:t2:blocked"]);
+    }
+
+    #[test]
+    fn new_attention_rows_notify_but_the_chair_row_is_not_doubled_and_old_rows_are_ignored() {
+        let old = Attention { kind: "source_error".into(), reason: "old".into(), at: 1 };
+        let mut prev = st();
+        prev.attention = vec![old.clone()];
+        let mut next = prev.clone();
+        next.attention.push(Attention { kind: "round_limit".into(), reason: "x".repeat(500), at: 2 });
+        next.attention.push(Attention { kind: "chair_fulfilled".into(), reason: "done".into(), at: 3 });
+        let n = transitions("R", &prev, &next);
+        assert_eq!(n.len(), 1);
+        assert_eq!(n[0].kind.as_deref(), Some("round_limit"));
+        assert!(n[0].body.chars().count() <= 201, "body clipped");
+    }
+
+    #[test]
+    fn hostile_room_and_card_names_are_just_text_and_clipped() {
+        let prev = st();
+        let mut next = st();
+        next.tasks = vec![TaskView { id: "t1".into(), title: Some("\"; do shell script \"rm -rf ~\" --".repeat(10)), status: Some("done".into()) }];
+        let n = transitions(&"A".repeat(500), &prev, &next);
+        assert!(n[0].title.chars().count() < 100 && n[0].body.chars().count() < 160);
+    }
+
+    #[test]
+    fn tray_state_prefers_attention_over_armed_over_idle() {
+        let mut idle = st();
+        idle.armed = false;
+        assert_eq!(tray_state(&[idle.clone()]), TrayState::Idle);
+        assert_eq!(tray_state(&[idle.clone(), st()]), TrayState::Armed(1));
+        let mut hit = st();
+        hit.limit_hit = true;
+        assert_eq!(tray_state(&[idle.clone(), st(), hit.clone()]), TrayState::Attention(1));
+        let mut flaky = st();
+        flaky.consecutive_failures = 3;
+        assert_eq!(tray_state(&[flaky]), TrayState::Attention(1));
+        let mut err_but_disarmed = idle;
+        err_but_disarmed.last_error = Some("x".into());
+        assert_eq!(tray_state(&[err_but_disarmed]), TrayState::Idle, "a disarmed room's old error is not an alarm");
+        assert_eq!(tray_state(&[]), TrayState::Idle);
+        assert!(tray_tooltip(TrayState::Attention(2)).contains("2 rooms need attention"));
+    }
+}

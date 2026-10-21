@@ -202,6 +202,9 @@ pub struct MirrorMember {
     pub profile: Option<String>,
     #[serde(default)]
     pub handle: Option<String>,
+    /// "local" for members run by this device; anything else is a remote/peer member.
+    #[serde(default, rename = "connectionKind")]
+    pub connection_kind: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -155,6 +155,39 @@ fn state_path(room_id: &str) -> PathBuf {
     data_dir().join("state").join(format!("{safe}.v1.json"))
 }
 
+/// Local profiles for the member picker (read-only).
+pub async fn load_profiles() -> Result<Vec<pp_hermes::groups::ProfileInfo>, String> {
+    let b = backend().await?;
+    b.client.profiles_list().await.map_err(|e| e.to_string())
+}
+
+/// A Desktop group from the mirror, by the key used in the rail (`mirror:<key>` without the prefix).
+pub async fn mirror_room(key: &str) -> Result<(String, pp_contracts::MirrorRoom), String> {
+    let b = backend().await?;
+    let m = b.client.bot_group_mirror().await.map_err(|e| e.to_string())?;
+    let r = m.rooms.get(key).cloned().ok_or_else(|| format!("Desktop group '{key}' is no longer in the mirror"))?;
+    Ok((r.name.clone().unwrap_or_else(|| key.to_string()), r))
+}
+
+/// WRITE (explicit owner action in the form): create the hosted room; optionally allow sends in it.
+/// Returns the new room id. A failed allowlist write is reported but the room still exists.
+pub async fn create_room(plan: &crate::roomform::Plan) -> Result<String, String> {
+    let b = backend().await?;
+    let room = b.client.groups_create(&plan.room_id, &plan.name, &plan.members).await.map_err(|e| e.to_string())?;
+    if plan.allow_sends {
+        let dir = data_dir();
+        let mut cfg = pp_daemon::config::load(&dir).config;
+        cfg.allow(&room.room_id, &format!("ALLOW {} via the New room form", room.room_id));
+        cfg.save(&dir).map_err(|e| format!("room {} was created but the allowlist could not be saved: {e}", room.room_id))?;
+    }
+    Ok(room.room_id)
+}
+
+/// Every running service's latest status (for the tray summary).
+pub fn all_statuses() -> Vec<pp_daemon::service::Status> {
+    SERVICES.lock().unwrap().as_ref().map(|m| m.values().map(|h| h.snapshot()).collect()).unwrap_or_default()
+}
+
 /// Owner allowlist (config.json). Default and fail-closed: nothing may be sent.
 pub fn send_allowed(room_id: &str) -> bool {
     pp_daemon::config::load(&data_dir()).config.allows_sends(room_id)
@@ -170,13 +203,14 @@ pub async fn ensure_service(room_id: &str) -> Result<Handle, String> {
     let path = state_path(room_id);
     let store = filestore::load(&path);
     let board = store.record(&binding_for(room_id)).map(|r| r.board.clone()).filter(|b| !b.is_empty());
-    let runner: Runner<SystemClock, HostedRoomPort, KanbanBoardPort, FilePersist> = Runner::new(
+    let mut runner: Runner<SystemClock, HostedRoomPort, KanbanBoardPort, FilePersist> = Runner::new(
         Engine::new(store, SystemClock),
         binding_for(room_id),
         HostedRoomPort::new(b.client.clone(), room_id, send_allowed(room_id)),
         Some(KanbanBoardPort::new(&b.http_base, &b.token, board)),
         FilePersist::new(&path),
     );
+    runner.set_round_limit(pp_daemon::config::load(&data_dir()).config.soft_round_limit);
     let h = service::spawn(runner, b.ownership);
     let existing = {
         let mut g = SERVICES.lock().unwrap();
@@ -193,6 +227,9 @@ pub async fn ensure_service(room_id: &str) -> Result<Handle, String> {
         h.shutdown().await;
         return Ok(e);
     }
+    // notifications for this room (first status is the baseline, so nothing fires for pre-existing state)
+    let name = b.client.groups_list().await.ok().and_then(|rs| rs.into_iter().find(|r| r.room_id == room_id).map(|r| r.name)).unwrap_or_else(|| room_id.to_string());
+    crate::notifier::spawn_watcher(name, h.status.clone(), pp_daemon::config::load(&data_dir()).config.notifications);
     Ok(h)
 }
 

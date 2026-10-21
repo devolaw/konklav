@@ -852,3 +852,50 @@ async fn root_without_a_board_has_no_link_line() {
     let root = h2.tick().await.appended.expect("root");
     assert!(!root.text.contains("Patch-Parliament-Link") && !root.text.contains("Kanban cards for this goal"));
 }
+
+// ───────── soft round limit ─────────
+
+#[tokio::test]
+async fn round_limit_holds_after_n_roots_keeps_pending_and_resumes_when_granted() {
+    let mut h = h();
+    h.runner.set_round_limit(Some(2));
+    let m = h.room.human("long running goal");
+    h.arm(Some(m)).await;
+    for i in 1..=2 {
+        h.settle("settled", &[(EM, &format!("round {i} chatter"))]);
+        assert!(h.tick().await.appended.is_some(), "round {i} is allowed");
+    }
+    assert_eq!(h.runner.rounds(), (2, Some(2)));
+    h.settle("settled", &[(EM, "round 3 chatter")]);
+    let r = h.tick().await;
+    assert!(r.appended.is_none());
+    assert_eq!(r.hold, Some(HoldReason::RoundLimit));
+    assert_eq!(h.room.send_count(), 2, "2 roots only; nothing sent past the limit");
+    assert!(!h.rec().pending_terminals.is_empty(), "the trigger is kept, not dropped");
+    assert!(h.rec().last_error.unwrap().starts_with("round_limit:"));
+    assert_eq!(h.runner.engine.drain_attention().iter().filter(|a| a.kind == "round_limit").count(), 1);
+    // holding again must not spam attention
+    let _ = h.tick().await;
+    assert!(h.runner.engine.drain_attention().iter().all(|a| a.kind != "round_limit"));
+
+    h.runner.grant_rounds(2);
+    assert_eq!(h.runner.rounds(), (2, Some(4)));
+    assert!(h.rec().last_error.is_none());
+    assert!(h.tick().await.appended.is_some(), "granted rounds let the held trigger go out");
+    assert_eq!(h.room.send_count(), 3);
+}
+
+#[tokio::test]
+async fn no_limit_means_unlimited_and_limit_counts_only_this_goal() {
+    let mut h = h();
+    let m = h.room.human("goal one");
+    h.arm(Some(m)).await;
+    for i in 1..=4 {
+        h.settle("settled", &[(EM, &format!("chatter {i}"))]);
+        assert!(h.tick().await.appended.is_some());
+    }
+    assert_eq!(h.runner.rounds(), (4, None));
+    // a fresh goal (re-arm on a new request) starts counting from zero under a limit
+    h.runner.set_round_limit(Some(2));
+    assert_eq!(h.runner.rounds().0, 4, "same goal: history counts");
+}

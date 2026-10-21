@@ -6,12 +6,20 @@ use std::time::Duration;
 
 const T: Duration = Duration::from_secs(30);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct RoomMemberSpec {
     pub member_id: String,
     pub profile: String,
     pub handle: String,
     pub display_name: String,
+}
+
+/// A local Hermes profile that can be a room member.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ProfileInfo {
+    pub name: String,
+    pub display_name: String,
+    pub model: String,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -62,6 +70,26 @@ impl RpcClient {
         let v = self.call("groups.create", json!({"room_id": room_id, "name": name, "members": members}), T).await?;
         let room = v.get("room").cloned().ok_or_else(|| GroupsError::Shape("missing room".into()))?;
         shape(room)
+    }
+
+    /// WRITE, PERMANENT: tombstone a hosted room. Used only to remove rooms the UI self-test created itself.
+    pub async fn groups_disband(&self, room_id: &str) -> Result<(), GroupsError> {
+        self.call("groups.disband", json!({"room_id": room_id}), T).await?;
+        Ok(())
+    }
+
+    /// Local profiles (READ-ONLY): the only valid `profile` values for room members.
+    pub async fn profiles_list(&self) -> Result<Vec<ProfileInfo>, GroupsError> {
+        let v = self.call("profiles.list", json!({"include_sessions": false}), T).await?;
+        let arr = v.get("profiles").and_then(Value::as_array).ok_or_else(|| GroupsError::Shape("profiles.list without profiles".into()))?;
+        let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+        Ok(arr
+            .iter()
+            .filter_map(|p| {
+                let name = s(p, "name");
+                (!name.is_empty()).then(|| ProfileInfo { display_name: s(p, "display_name"), model: s(p, "model"), name })
+            })
+            .collect())
     }
 
     /// Read the Desktop's bot-group mirror from the default profile's ui_meta. Absent => empty.

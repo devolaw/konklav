@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub version: u32,
@@ -18,6 +18,21 @@ pub struct Config {
     /// Optional absolute path of the `hermes` executable (GUI launches have no shell PATH).
     #[serde(default)]
     pub hermes_bin: Option<String>,
+    /// Soft cap on continuation rounds per goal; reaching it holds (nothing dropped) until the owner continues.
+    /// Missing => 20. Explicit `null` => unlimited.
+    #[serde(default = "default_round_limit")]
+    pub soft_round_limit: Option<u32>,
+    /// macOS notifications for chair-done / attention / finished cards. Missing => on.
+    #[serde(default = "default_true")]
+    pub notifications: bool,
+}
+
+fn default_round_limit() -> Option<u32> {
+    Some(20)
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -39,6 +54,12 @@ pub fn load(data_dir: &Path) -> Loaded {
         },
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded { config: Config::default(), corrupt: false },
         Err(_) => Loaded { config: Config::default(), corrupt: true },
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self { version: 0, send_allowlist: vec![], notes: vec![], hermes_bin: None, soft_round_limit: default_round_limit(), notifications: true }
     }
 }
 
@@ -111,6 +132,22 @@ mod tests {
         std::fs::write(path(&d), "{ nope").unwrap();
         let l = load(&d);
         assert!(l.corrupt && !l.config.allows_sends("anything"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn round_limit_defaults_to_20_null_means_unlimited_and_notifications_default_on() {
+        let d = dir("lim");
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(path(&d), "{}").unwrap();
+        let c = load(&d).config;
+        assert_eq!((c.soft_round_limit, c.notifications), (Some(20), true));
+        std::fs::write(path(&d), r#"{"soft_round_limit":null,"notifications":false}"#).unwrap();
+        let c = load(&d).config;
+        assert_eq!((c.soft_round_limit, c.notifications), (None, false));
+        std::fs::write(path(&d), r#"{"soft_round_limit":5}"#).unwrap();
+        assert_eq!(load(&d).config.soft_round_limit, Some(5));
+        assert_eq!(load(&dir("absent")).config.soft_round_limit, Some(20));
         let _ = std::fs::remove_dir_all(&d);
     }
 

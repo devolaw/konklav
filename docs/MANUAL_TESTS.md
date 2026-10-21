@@ -49,3 +49,16 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 - Quarantined copy: `xattr -w com.apple.quarantine "0081;00000000;Safari;" "copy.app"` → double-click blocked, right-click → Open works.
 - Autostart: `pp-app --install-autostart` (from the final location), log out/in → starts hidden, tray icon present, armed room watched.
   Undo with `--remove-autostart`. Log: `~/Library/Application Support/PatchParliament/logs/app.log`.
+
+## Round 1 additions (things automation cannot see)
+- N1. `pp-app --notify-test` → a macOS notification "Patch Parliament — test" appears (if not: System Settings → Notifications →
+  allow "Script Editor"/osascript; tell me what you see).
+- N2. Real notification on events: arm the throwaway room, let the Chair declare done (or set `--round-limit 2` in a throwaway
+  `PP_DATA_DIR` and wait) → a notification appears while the window is closed.
+- T4. Tray icon: plain when nothing is armed; green dot while a room is armed; orange dot when the round limit holds.
+  Hover → tooltip says how many rooms.
+- R1. "+ New room": create a 2-member room, tick/untick "Allow this app to post" and confirm the compose box appears only when ticked.
+- R2. Open a Desktop group → "Import as hosted room…": names/members prefilled, history note visible; create it; the original
+  Desktop group is unchanged.
+- R3. Round limit: `pp-app --round-limit 3`, arm a chatty room: after 3 roots the headline says "Paused at the round limit";
+  "Continue +10 rounds" resumes.

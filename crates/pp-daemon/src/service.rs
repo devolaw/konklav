@@ -58,6 +58,11 @@ pub struct Status {
     pub board: Option<String>,
     /// Enrolled linked cards (read-only view; None title/status = unreadable).
     pub tasks: Vec<TaskView>,
+    /// Continuation rounds sent for the current goal / cap including owner grants (None = unlimited).
+    pub rounds_used: usize,
+    pub rounds_cap: Option<u32>,
+    /// The soft round limit is holding the next root.
+    pub limit_hit: bool,
     pub save_uncertain: bool,
     pub attention: Vec<Attention>,
     /// Bumps on every published change (cheap "did anything move" signal).
@@ -83,6 +88,7 @@ enum Cmd {
     Pause(oneshot::Sender<()>),
     Stop(String, oneshot::Sender<StopNative>),
     Compose(String, String, oneshot::Sender<ComposeOutcome>),
+    GrantRounds(u32, oneshot::Sender<()>),
     Refresh,
     Shutdown(oneshot::Sender<()>),
 }
@@ -117,6 +123,12 @@ impl Handle {
     pub async fn compose(&self, client_event_id: &str, text: &str) -> Result<ComposeOutcome, Gone> {
         let (t, r) = oneshot::channel();
         self.tx.send(Cmd::Compose(client_event_id.into(), text.into(), t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    /// Owner allows `n` more continuation rounds past the soft limit.
+    pub async fn grant_rounds(&self, n: u32) -> Result<(), Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::GrantRounds(n, t)).await.map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     pub async fn refresh(&self) -> Result<(), Gone> {
@@ -191,6 +203,10 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
             }
         }
         let _ = b;
+        let (used, cap) = self.runner.rounds();
+        self.st.rounds_used = used;
+        self.st.rounds_cap = cap;
+        self.st.limit_hit = self.st.armed && self.st.last_error.as_deref().is_some_and(|e| e.starts_with("round_limit:"));
         self.st.save_uncertain = self.runner.save_uncertain();
         self.st.ownership = self.ownership;
         self.st.sends_enabled = self.sends_enabled;
@@ -266,6 +282,9 @@ where
         goal_id: None,
         board: None,
         tasks: vec![],
+        rounds_used: 0,
+        rounds_cap: None,
+        limit_hit: false,
         save_uncertain: false,
         attention: vec![],
         revision: 0,
@@ -311,6 +330,12 @@ where
                             svc.publish();
                             let _ = reply.send(r);
                             delay = Duration::ZERO; // the new human input may change the picture
+                        }
+                        Cmd::GrantRounds(n, reply) => {
+                            svc.runner.grant_rounds(n);
+                            svc.publish();
+                            let _ = reply.send(());
+                            delay = Duration::ZERO;
                         }
                         Cmd::Refresh => delay = Duration::ZERO,
                         Cmd::Shutdown(reply) => {
@@ -602,6 +627,46 @@ mod board_tests {
         .expect("linked task shown");
         assert_eq!(s.tasks.len(), 1, "unrelated card is never enrolled or shown");
         assert_eq!((s.tasks[0].id.as_str(), s.tasks[0].status.as_deref()), ("t_linked", Some("running")));
+        h.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use super::*;
+    use pp_core::engine::Engine;
+    use pp_core::sim::*;
+    use pp_core::store::Store;
+
+    #[tokio::test(start_paused = true)]
+    async fn service_reports_the_limit_hit_and_grant_resumes() {
+        let room = FakeRoom::new("room-1");
+        let mut r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), None::<FakeBoard>, MemPersist::default());
+        r.set_round_limit(Some(1));
+        let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
+        let m = room.human("go");
+        h.arm(ArmRequest { chair: "c".into(), board: String::new(), target: ArmTarget::Event(m) }).await.unwrap();
+        let wait = |mut rx: watch::Receiver<Status>, f: fn(&Status) -> bool| async move {
+            tokio::time::timeout(Duration::from_secs(900), async {
+                loop {
+                    if f(&rx.borrow_and_update()) {
+                        return;
+                    }
+                    rx.changed().await.unwrap();
+                }
+            })
+            .await
+            .expect("condition")
+        };
+        room.settle("settled", &[("mbpeer0000000000000001", "chatter")]);
+        wait(h.status.clone(), |s| s.rounds_used == 1).await;
+        assert_eq!(h.snapshot().rounds_cap, Some(1));
+        room.settle("settled", &[("mbpeer0000000000000001", "chatter")]);
+        wait(h.status.clone(), |s| s.limit_hit).await;
+        assert_eq!(room.send_count(), 1, "second round held");
+        h.grant_rounds(1).await.unwrap();
+        wait(h.status.clone(), |s| s.rounds_used == 2 && !s.limit_hit).await;
+        assert_eq!(h.snapshot().rounds_cap, Some(2));
         h.shutdown().await;
     }
 }

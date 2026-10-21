@@ -2,11 +2,15 @@ mod autostart;
 mod backend;
 mod instance;
 mod markdown;
+mod notifier;
 mod observer_view;
+mod roomform;
+mod trayimg;
 mod ui;
 
 use backend::*;
 use dioxus::desktop::trayicon::{init_tray_icon, menu::{Menu, MenuItem}, MouseButton, MouseButtonState, TrayIconEvent};
+use dioxus::desktop::trayicon::use_tray_icon;
 use dioxus::desktop::{use_muda_event_handler, use_tray_icon_event_handler, use_tray_menu_event_handler, use_window, use_wry_event_handler, WindowCloseBehaviour};
 use dioxus::prelude::*;
 use pp_core::model::Clock as _;
@@ -84,6 +88,10 @@ fn App() -> Element {
     let mut pane = use_signal(|| Pane::Idle);
     let mut observer = use_signal(|| None::<observer_view::ObserverView>);
     let mut handle = use_signal(|| None::<Handle>);
+    let mut form = use_signal(|| None::<roomform::RoomForm>);
+    // set when a flow selects a room on purpose and wants its notice to survive the selection reset
+    let mut keep_notice = use_signal(|| false);
+    let mut catalog_mut = catalog;
     let mut draft = use_signal(String::new);
     let mut notice = use_signal(|| None::<String>);
     // (text, client id) of a send whose reply was lost: retrying the same text reuses the id (idempotent).
@@ -93,6 +101,12 @@ fn App() -> Element {
     // Only meaningful with a throwaway PP_DATA_DIR whose allowlist contains the target room.
     use_future(move || async move {
         let Ok(name) = std::env::var("PP_UI_SELFTEST") else { return };
+        // An occluded/background window gets its web timers throttled by macOS, which stalls the driver:
+        // keep the window in front while the self-test runs.
+        let w = dioxus::desktop::window();
+        w.set_visible(true);
+        w.set_always_on_top(true);
+        w.set_focus();
         let mut ev = document::eval(&selftest_js(&name));
         let mut failed = 0;
         loop {
@@ -100,6 +114,7 @@ fn App() -> Element {
                 Ok(v) => {
                     let ok = v["ok"].as_bool().unwrap_or(false);
                     if v["step"] == "done" {
+                        selftest_cleanup().await;
                         println!("SELFTEST {} ({} failed)", if failed == 0 { "PASS" } else { "FAIL" }, failed);
                         kill_backend();
                         std::process::exit(failed.min(1));
@@ -121,7 +136,10 @@ fn App() -> Element {
     use_resource(move || async move {
         observer.set(None);
         handle.set(None);
-        notice.set(None);
+        if !*keep_notice.peek() {
+            notice.set(None);
+        }
+        keep_notice.set(false);
         match selected() {
             None => pane.set(Pane::Idle),
             Some(key) => {
@@ -153,8 +171,31 @@ fn App() -> Element {
         let menu = Menu::new();
         let _ = menu.append_items(&[&show, &quit]);
         let ids = (show.id().clone(), quit.id().clone());
-        init_tray_icon(menu, None);
+        let icon = dioxus::desktop::trayicon::Icon::from_rgba(trayimg::render(pp_daemon::notify::TrayState::Idle), trayimg::SIZE, trayimg::SIZE).ok();
+        init_tray_icon(menu, icon);
         ids
+    });
+    // Tray icon + tooltip follow the aggregate state of all observed rooms.
+    let tray = use_tray_icon();
+    use_future(move || {
+        let tray = tray.clone();
+        async move {
+            let mut shown: Option<pp_daemon::notify::TrayState> = None;
+            loop {
+                let state = pp_daemon::notify::tray_state(&backend::all_statuses());
+                if shown != Some(state) {
+                    if let Some(t) = &tray {
+                        let rgba = trayimg::render(state);
+                        if let Ok(icon) = dioxus::desktop::trayicon::Icon::from_rgba(rgba, trayimg::SIZE, trayimg::SIZE) {
+                            let _ = t.set_icon(Some(icon));
+                        }
+                        let _ = t.set_tooltip(Some(pp_daemon::notify::tray_tooltip(state)));
+                    }
+                    shown = Some(state);
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+        }
     });
     // Dioxus registers ONE global muda menu handler (first setter wins) and it forwards tray-menu clicks as
     // `MudaMenuEvent`, so `use_tray_menu_event_handler` alone never fires. Listen on both.
@@ -264,7 +305,74 @@ fn App() -> Element {
                     });
                 }
             },
-            on_select: move |k| selected.set(Some(k)),
+            form: form(),
+            on_new_room: move |_| {
+                spawn(async move {
+                    match load_profiles().await {
+                        Ok(p) => form.set(Some(roomform::RoomForm::blank(p))),
+                        Err(e) => notice.set(Some(format!("Cannot load profiles: {e}"))),
+                    }
+                });
+            },
+            on_import: move |_| {
+                let Some(key) = selected().and_then(|k| k.strip_prefix("mirror:").map(str::to_string)) else { return };
+                spawn(async move {
+                    match (mirror_room(&key).await, load_profiles().await) {
+                        (Ok((name, room)), Ok(p)) => form.set(Some(roomform::RoomForm::from_mirror(&name, &room, p))),
+                        (Err(e), _) | (_, Err(e)) => notice.set(Some(format!("Cannot import: {e}"))),
+                    }
+                });
+            },
+            on_form: move |ev: roomform::FormEvent| form.with_mut(|f| {
+                if let Some(f) = f {
+                    f.apply(&ev)
+                }
+            }),
+            on_form_cancel: move |_| form.set(None),
+            on_form_submit: move |_| {
+                let Some(mut f) = form() else { return };
+                if f.busy {
+                    return;
+                }
+                let plan = match roomform::plan(&f, &SystemClock.uuid()) {
+                    Ok(p) => p,
+                    Err(errs) => {
+                        f.error = Some(errs.join(" • "));
+                        form.set(Some(f));
+                        return;
+                    }
+                };
+                f.busy = true;
+                form.set(Some(f));
+                spawn(async move {
+                    match create_room(&plan).await {
+                        Ok(room_id) => {
+                            form.set(None);
+                            catalog_mut.restart();
+                            keep_notice.set(true);
+                            selected.set(Some(format!("hosted:{room_id}")));
+                            notice.set(Some(format!("Created “{}”{}.", plan.name, if plan.allow_sends { " — sending is allowed in this room" } else { " — sending is OFF (tick the box or use --allow-sends to enable)" })));
+                        }
+                        Err(e) => form.with_mut(|f| {
+                            if let Some(f) = f {
+                                f.busy = false;
+                                f.error = Some(format!("Could not create the room: {e}"));
+                            }
+                        }),
+                    }
+                });
+            },
+            on_continue: move |_| {
+                if let Some(h) = handle() {
+                    spawn(async move {
+                        let _ = h.grant_rounds(observer_view::CONTINUE_BY).await;
+                    });
+                }
+            },
+            on_select: move |k| {
+                form.set(None);
+                selected.set(Some(k))
+            },
             on_arm: move |(chair, board): (String, String)| {
                 if let Some(h) = handle() {
                     spawn(async move {
@@ -386,10 +494,55 @@ fn owner_cli(args: &[String]) -> Option<i32> {
         });
     }
     let get = |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
-    if args.iter().any(|a| a == "--show-sends") {
+    if args.iter().any(|a| a == "--show-sends" || a == "--show-config") {
         let l = pp_daemon::config::load(&dir);
-        println!("data dir: {}\nsend allowlist: {:?}{}", dir.display(), l.config.send_allowlist, if l.corrupt { "  (config.json is CORRUPT — treated as empty)" } else { "" });
+        println!(
+            "data dir: {}\nsend allowlist: {:?}{}\nsoft round limit: {}\nnotifications: {}",
+            dir.display(),
+            l.config.send_allowlist,
+            if l.corrupt { "  (config.json is CORRUPT — treated as defaults)" } else { "" },
+            l.config.soft_round_limit.map(|n| n.to_string()).unwrap_or_else(|| "off (unlimited)".into()),
+            if l.config.notifications { "on" } else { "off" }
+        );
         return Some(0);
+    }
+    for (flag, what) in [("--round-limit", "round"), ("--notifications", "notif")] {
+        if let Some(i) = args.iter().position(|a| a == flag) {
+            let Some(v) = args.get(i + 1).map(String::as_str) else {
+                eprintln!("usage: pp-app {flag} <{}>", if what == "round" { "N|off" } else { "on|off" });
+                return Some(2);
+            };
+            let mut cfg = pp_daemon::config::load(&dir).config;
+            let note = format!("{flag} {v} by owner via CLI at {}", SystemClock.now_ms());
+            match (what, v) {
+                ("round", "off") => cfg.soft_round_limit = None,
+                ("round", n) => match n.parse::<u32>() {
+                    Ok(n) if n >= 1 => cfg.soft_round_limit = Some(n),
+                    _ => {
+                        eprintln!("round limit must be a whole number >= 1, or 'off'");
+                        return Some(2);
+                    }
+                },
+                ("notif", "on") => cfg.notifications = true,
+                ("notif", "off") => cfg.notifications = false,
+                _ => {
+                    eprintln!("notifications must be 'on' or 'off'");
+                    return Some(2);
+                }
+            }
+            cfg.notes.push(note.clone());
+            cfg.version = 1;
+            return Some(match cfg.save(&dir) {
+                Ok(()) => {
+                    println!("{note}\n(takes effect the next time the app starts)");
+                    0
+                }
+                Err(e) => {
+                    eprintln!("could not save config: {e}");
+                    1
+                }
+            });
+        }
     }
     let (flag, allow) = if args.iter().any(|a| a == "--allow-sends") { ("--allow-sends", true) } else if args.iter().any(|a| a == "--deny-sends") { ("--deny-sends", false) } else { return None };
     let Some(room) = get(flag) else {
@@ -416,6 +569,16 @@ fn main() {
     if let Some(code) = owner_cli(&args) {
         std::process::exit(code);
     }
+    if args.iter().any(|a| a == "--notify-test") {
+        match notifier::show("Patch Parliament — test", "If you can read this, notifications work.") {
+            Ok(()) => println!("notification sent via osascript (check the top-right of your screen / Notification Centre)"),
+            Err(e) => {
+                eprintln!("notification failed: {e}");
+                std::process::exit(1);
+            }
+        }
+        std::process::exit(0);
+    }
     if args.iter().any(|a| a == "--status") {
         print!("{}", status_report());
         std::process::exit(0);
@@ -433,6 +596,15 @@ fn main() {
         let board = args.get(i + 2).cloned().unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(m5_live(&room, &board));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--m7-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let board = args.get(i + 2).cloned().unwrap_or_default();
+        let code = rt.block_on(m7_live(&room, &board));
         kill_backend();
         drop(rt);
         std::process::exit(code);
@@ -788,6 +960,59 @@ try {{
   const stopped = await until(() => /Native Stop requested/.test($('#notice')?.textContent ?? ''), 30000);
   report('Stop reports the native result', stopped, $('#notice')?.textContent ?? 'no notice');
   report('Stop disarms continuation', await until(() => $('#arm') && !$('#pause')), $('.obs-state')?.textContent);
+
+  // ---- room creation form ----
+  function typeInput(el, text) {{
+    const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    set.call(el, text); el.dispatchEvent(new Event('input', {{bubbles: true}}));
+  }}
+  const RN = 'UI selftest room (auto-removed)';
+  $('#new-room').click();
+  report('+ New room opens the form', await until(() => $('#roomform')), '');
+  typeInput($('#rf-name'), RN);
+  $('#rf-create').click();
+  report('empty member list is rejected with a clear message', await until(() => /at least one member/.test($('#rf-error')?.textContent ?? '')), $('#rf-error')?.textContent ?? 'no error');
+  $('#rf-add').click(); $('#rf-add').click();
+  const profs = await until(() => document.querySelectorAll('.rf-profile').length === 2 && document.querySelectorAll('.rf-profile'));
+  report('Add member adds rows', profs, '');
+  $('#rf-create').click();
+  report('a member without a profile is rejected', await until(() => /pick a profile/.test($('#rf-error')?.textContent ?? '')), $('#rf-error')?.textContent ?? '');
+  pick(document.querySelectorAll('.rf-profile')[0], 'forge');
+  pick(document.querySelectorAll('.rf-profile')[1], 'scout');
+  await sleep(300);
+  const hs = [...document.querySelectorAll('.rf-handle')].map(i => i.value);
+  report('choosing a profile fills the handle', hs[0] === 'forge' && hs[1] === 'scout', hs.join(','));
+  typeInput(document.querySelectorAll('.rf-handle')[0], 'chair');
+  typeInput(document.querySelectorAll('.rf-display')[0], 'Chair (forge)');
+  report('send box is unticked by default', $('#rf-allow').checked === false, '');
+  $('#rf-allow').click();
+  report('the owner can tick it', await until(() => $('#rf-allow').checked === true), '');
+  $('#rf-create').click();
+  const made = await until(() => !$('#roomform') && [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(RN)), 40000);
+  report('Create makes the room, closes the form and lists it', made, made ? made.textContent.slice(0, 60) : ($('#rf-error')?.textContent ?? 'timeout'));
+  report('the new room is selected with compose enabled (allowed in the form)', await until(() => $('#compose') && $('#observer')), '');
+  report('Chair defaults to the member labelled chair', await until(() => $('#chair')?.value === 'm-chair'), $('#chair')?.value);
+  report('creation notice survives the selection', await until(() => /Created/.test($('#notice')?.textContent ?? '')), $('#notice')?.textContent ?? 'no notice');
+
+  // ---- import a Desktop group ----
+  const dg = await until(() => [...document.querySelectorAll('li.item')].find(l => l.textContent.includes('Patch Parliament Throwaway Room')));
+  report('the Desktop throwaway group is listed', dg, '');
+  if (dg) {{
+    dg.click();
+    report('Desktop group offers Import', await until(() => $('#import-room')), '');
+    $('#import-room').click();
+    report('Import opens the prefilled form', await until(() => $('#roomform') && /Import/.test($('#roomform h2')?.textContent ?? '')), $('#roomform h2')?.textContent ?? '');
+    report('import says history is not copied', /history is not copied/.test($('#roomform')?.textContent ?? ''), '');
+    const rows = document.querySelectorAll('.rf-member').length;
+    report('import carries the members over', rows >= 1, rows + ' members');
+    typeInput($('#rf-name'), RN + ' import');
+    $('#rf-create').click();
+    const made2 = await until(() => !$('#roomform') && [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(RN + ' import')), 40000);
+    report('importing creates a hosted room', made2, made2 ? '' : ($('#rf-error')?.textContent ?? 'timeout'));
+    report('sending stays OFF for an import unless ticked', await until(() => $('#compose-off')), '');
+  }}
+  $('#new-room').click();
+  report('Cancel closes the form', await until(() => $('#roomform')) && ($('#rf-cancel').click(), await until(() => !$('#roomform'))), '');
 }} catch (e) {{ report('script error', false, e); }}
 report('done', true);
 "#
@@ -952,4 +1177,122 @@ async fn m6_live(room: &str, board: &str) -> i32 {
     println!("M6 RESULT: {}", if ok { "PASS" } else { "FAIL" });
     shutdown_services().await;
     (!ok) as i32
+}
+
+/// Self-test cleanup: remove ONLY the rooms the UI self-test itself created (fixed id prefix), so repeated runs
+/// do not pile rooms up in your Hermes. Disbanding is permanent, hence the strict prefix.
+async fn selftest_cleanup() {
+    const PREFIX: &str = "pp-ui-selftest-room-auto-removed-";
+    let Ok(b) = backend().await else { return };
+    let rooms = b.client.groups_list().await.unwrap_or_default();
+    let mut n = 0;
+    for r in rooms.iter().filter(|r| r.room_id.starts_with(PREFIX) && r.disbanded_at.is_none()) {
+        if b.client.groups_disband(&r.room_id).await.is_ok() {
+            n += 1;
+        }
+    }
+    println!("cleanup: disbanded {n} self-test room(s)");
+}
+
+/// `pp-app --m7-live <room_id> <board>`: live SOFT ROUND LIMIT test in ONE allowlisted hosted room. Needs a
+/// throwaway PP_DATA_DIR with `--round-limit 1`. Root #1 is allowed; then one owner card (unassigned, archived at
+/// the end) is created with the link line taken from root #1 and completed: that result must be HELD by the limit
+/// (nothing sent while held, trigger kept); "Continue" must then let exactly one root out, naming the card.
+async fn m7_live(room: &str, board: &str) -> i32 {
+    if room.is_empty() || board.is_empty() {
+        eprintln!("usage: pp-app --m7-live <room_id> <board>");
+        return 2;
+    }
+    let cfg = pp_daemon::config::load(&data_dir()).config;
+    if !send_allowed(room) || cfg.soft_round_limit != Some(1) {
+        eprintln!("REFUSED: needs the room allowlisted and --round-limit 1 in this data dir. Nothing was sent.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    let request = "Patch Parliament round-limit test. Each member: reply in ONE short sentence. Chair: do not declare completion.";
+    if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
+        eprintln!("compose failed");
+        return 1;
+    }
+    let _ = h.arm(ArmRequest { chair: "m-chair".into(), board: board.into(), target: ArmTarget::LatestHuman }).await;
+    log("armed with a limit of 1 round");
+    let goal = h.snapshot().goal_id.unwrap_or_default();
+    let roots = |goal: String| async move {
+        load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l.into_iter().filter(|x| x.is_user && x.text.starts_with("Patch Parliament continuation") && x.text.contains(&goal)).map(|x| x.text).collect::<Vec<_>>()).unwrap_or_default()
+    };
+    let mut card: Option<String> = None;
+    let mut verdict = "timeout";
+    let mut held_roots = 0usize;
+    let mut after_hold = 0usize;
+    let mut granted = false;
+    let mut hold_seen_at = None::<std::time::Instant>;
+    let mut mid_hold_snapshot = None::<(bool, usize, usize)>;
+    while t0.elapsed() < Duration::from_secs(600) {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let rs = roots(goal.clone()).await;
+        let s = h.snapshot();
+        if card.is_none() && !rs.is_empty() {
+            let line = rs[0].lines().find(|l| l.starts_with("Patch-Parliament-Link:")).unwrap_or("").to_string();
+            log(&format!("root #1 posted (link line present: {})", !line.is_empty()));
+            let body = format!("Owner-approved live test card (unassigned).\n\n{line}\n");
+            let made = kanban_cli(&["--board", board, "create", "PP round-limit card (safe to archive)", "--body-file", "-", "--json"], Some(&body)).ok();
+            card = made.and_then(|o| serde_json::from_str::<serde_json::Value>(&o).ok()).and_then(|v| v.get("id").and_then(|x| x.as_str()).map(str::to_string));
+            let Some(c) = card.clone() else {
+                verdict = "card_create_failed";
+                break;
+            };
+            log(&format!("created card {c}; completing it"));
+            let _ = kanban_cli(&["--board", board, "complete", &c, "--result", "round-limit test: synthetic result"], None);
+        }
+        if s.limit_hit && hold_seen_at.is_none() {
+            hold_seen_at = Some(std::time::Instant::now());
+            held_roots = rs.len();
+            log(&format!("limit hit: rounds {} of {:?}; pending triggers {}; roots in room {}", s.rounds_used, s.rounds_cap, s.pending, rs.len()));
+        }
+        if let Some(t) = hold_seen_at {
+            if !granted && t.elapsed() > Duration::from_secs(75) {
+                after_hold = rs.len();
+                mid_hold_snapshot = Some((h.snapshot().limit_hit, h.snapshot().pending, after_hold));
+                log(&format!("after 75 s of holding: roots in room {after_hold}, still limit_hit={}, pending={}", h.snapshot().limit_hit, h.snapshot().pending));
+                let _ = h.grant_rounds(1).await;
+                granted = true;
+                log("granted +1 round");
+            }
+        }
+        if granted && rs.len() >= 2 {
+            verdict = "second_root_after_grant";
+            break;
+        }
+    }
+    let rs = roots(goal.clone()).await;
+    let named = card.as_ref().is_some_and(|c| rs.get(1).is_some_and(|t| t.contains(&format!("task {c} completed"))));
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("verdict={verdict} roots={} second root names the card={named} stop={:?}", rs.len(), stop.ok()));
+    if let Some(c) = &card {
+        match kanban_cli(&["--board", board, "archive", c], None) {
+            Ok(o) => log(&format!("archived {c}: {}", o.trim())),
+            Err(e) => log(&format!("ARCHIVE FAILED {c}: {e}")),
+        }
+    }
+    let pass = verdict == "second_root_after_grant" && held_roots == 1 && after_hold == 1 && mid_hold_snapshot.is_some_and(|(hit, pending, _)| hit && pending >= 1) && rs.len() == 2 && named;
+    println!("M7 RESULT: {}", if pass { "PASS" } else { "FAIL" });
+    shutdown_services().await;
+    (!pass) as i32
 }

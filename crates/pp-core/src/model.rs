@@ -272,6 +272,9 @@ pub struct BridgeRecord {
     pub no_change_wait: Option<NoChangeWait>,
     pub last_error: Option<String>,
     pub updated_at: i64,
+    /// Extra continuation rounds the owner granted past the soft limit (absent unless used; plugin-compatible).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounds_granted: Option<u32>,
 }
 
 /// Why the controller did not (or could not) append. Matches the plugin's `HoldReason`.
@@ -294,6 +297,7 @@ pub enum HoldReason {
     InvalidTarget,
     ArmAborted,
     TickAborted,
+    RoundLimit,
 }
 
 impl HoldReason {
@@ -315,6 +319,7 @@ impl HoldReason {
             Self::InvalidTarget => "invalid_target",
             Self::ArmAborted => "arm_aborted",
             Self::TickAborted => "tick_aborted",
+            Self::RoundLimit => "round_limit",
         }
     }
 }

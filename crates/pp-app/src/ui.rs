@@ -1,5 +1,6 @@
 use crate::markdown;
 use crate::observer_view::ObserverView;
+use crate::roomform::{FormEvent, RoomForm, Source};
 use dioxus::prelude::*;
 use pp_contracts::{GroupSource, GroupSummary, Line};
 
@@ -49,8 +50,58 @@ pub struct ViewProps {
     pub on_select: EventHandler<String>,
     pub boards: Vec<String>,
     pub on_arm: EventHandler<(String, String)>,
+    pub on_continue: EventHandler<()>,
     pub on_pause: EventHandler<()>,
     pub on_refresh: EventHandler<()>,
+    /// Open form (new room / import); replaces the transcript pane while open.
+    pub form: Option<RoomForm>,
+    pub on_new_room: EventHandler<()>,
+    pub on_import: EventHandler<()>,
+    pub on_form: EventHandler<FormEvent>,
+    pub on_form_submit: EventHandler<()>,
+    pub on_form_cancel: EventHandler<()>,
+}
+
+#[component]
+fn RoomFormView(form: RoomForm, on_form: EventHandler<FormEvent>, on_submit: EventHandler<()>, on_cancel: EventHandler<()>) -> Element {
+    let title = match &form.source {
+        Source::New => "New hosted room".to_string(),
+        Source::Import(n) => format!("Import “{n}” as a hosted room"),
+    };
+    rsx! {
+        section { class: "roomform", id: "roomform",
+            h2 { "{title}" }
+            for n in form.notes.clone() { div { class: "obs-note", "{n}" } }
+            div { class: "obs-row",
+                span { class: "k", "Room name" }
+                input { id: "rf-name", value: "{form.name}", oninput: move |e| on_form.call(FormEvent::Name(e.value())) }
+            }
+            div { class: "obs-row", span { class: "k", "Members" } span { class: "muted", "a profile, a short handle (used for @mentions) and an optional display name" } }
+            for (i, m) in form.members.clone().into_iter().enumerate() {
+                div { class: "rf-member", key: "{i}",
+                    select { class: "rf-profile", value: "{m.profile}", onchange: move |e| on_form.call(FormEvent::Profile(i, e.value())),
+                        option { value: "", selected: m.profile.is_empty(), "(choose a profile)" }
+                        for p in form.profiles.clone() {
+                            option { value: "{p.name}", selected: m.profile == p.name, "{p.name} — {p.model}" }
+                        }
+                    }
+                    input { class: "rf-handle", placeholder: "handle", value: "{m.handle}", oninput: move |e| on_form.call(FormEvent::Handle(i, e.value())) }
+                    input { class: "rf-display", placeholder: "display name", value: "{m.display}", oninput: move |e| on_form.call(FormEvent::Display(i, e.value())) }
+                    button { class: "rf-remove", onclick: move |_| on_form.call(FormEvent::Remove(i)), "Remove" }
+                }
+            }
+            div { class: "obs-actions", button { id: "rf-add", onclick: move |_| on_form.call(FormEvent::Add), "Add member" } }
+            label { class: "rf-allow",
+                input { id: "rf-allow", r#type: "checkbox", checked: form.allow_sends, onchange: move |e| on_form.call(FormEvent::Allow(e.checked())) }
+                " Allow this app to post in this room (your messages and automatic continuation rounds). Off by default; you can also allow it later with pp-app --allow-sends."
+            }
+            if let Some(err) = form.error.clone() { div { class: "err", id: "rf-error", "{err}" } }
+            div { class: "obs-actions",
+                button { id: "rf-create", disabled: form.busy, onclick: move |_| on_submit.call(()), if form.busy { "Creating…" } else { "Create room" } }
+                button { id: "rf-cancel", onclick: move |_| on_cancel.call(()), "Cancel" }
+            }
+        }
+    }
 }
 
 /// First member whose label says "chair" (explicit pick always wins; empty = no Chair).
@@ -71,6 +122,7 @@ pub fn View(props: ViewProps) -> Element {
         div { class: "shell",
             nav { class: "rail",
                 h1 { "Patch Parliament" }
+                button { id: "new-room", class: "newroom", onclick: move |_| props.on_new_room.call(()), "+ New room" }
                 match &props.rail {
                     Rail::Starting => rsx! { p { class: "muted", id: "status", "Starting Hermes…" } },
                     Rail::Failed(e) => rsx! { p { class: "err", id: "status", "Cannot reach Hermes: {e}" } },
@@ -94,6 +146,9 @@ pub fn View(props: ViewProps) -> Element {
                 }
             }
             main { class: "pane",
+                if let Some(f) = props.form.clone() {
+                    RoomFormView { form: f, on_form: props.on_form, on_submit: props.on_form_submit, on_cancel: props.on_form_cancel }
+                } else {
                 match &props.pane {
                     Pane::Idle => rsx! { p { class: "muted", "Select a group." } },
                     Pane::Loading => rsx! { p { class: "muted", "Loading…" } },
@@ -145,6 +200,7 @@ pub fn View(props: ViewProps) -> Element {
                                     if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call((chair.clone(), board.read().clone())), "Arm on latest request (read-only)" } }
                                     if o.can_pause { button { id: "pause", onclick: move |_| props.on_pause.call(()), "Pause continuation" } }
                                     button { id: "refresh", onclick: move |_| props.on_refresh.call(()), "Check now" }
+                                    if o.limit_hit { button { id: "continue-rounds", onclick: move |_| props.on_continue.call(()), "Continue +{o.continue_by} rounds" } }
                                     if o.sends_on { button { id: "stop", class: "danger", onclick: move |_| props.on_stop.call(()), "Stop discussion (native)" } }
                                 }
                                 if o.sends_on {
@@ -161,6 +217,7 @@ pub fn View(props: ViewProps) -> Element {
                         }
                         if is_mirror {
                             div { class: "banner",
+                                button { id: "import-room", class: "importbtn", onclick: move |_| props.on_import.call(()), "Import as hosted room…" }
                                 "Read-only view of a Desktop bot group (synced mirror; may lag the Desktop)."
                                 if let Some(n) = omitted { " At least {n} earlier messages are not in the mirror." }
                             }
@@ -176,6 +233,7 @@ pub fn View(props: ViewProps) -> Element {
                         }
                     },
                 }
+                }
             }
         }
     }
@@ -190,17 +248,22 @@ pub mod tests {
     }
 
     pub fn render_with(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>) -> String {
+        render_full(rail, selected, pane, observer, None)
+    }
+
+    pub fn render_full(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>) -> String {
         #[derive(Clone, Props, PartialEq)]
         struct W {
             rail: Rail,
             selected: Option<String>,
             pane: Pane,
             observer: Option<ObserverView>,
+            form: Option<RoomForm>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, boards: vec![], on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, boards: vec![], on_continue: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {} } }
         }
-        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer });
+        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form });
         vd.rebuild_in_place();
         dioxus_ssr::render(&vd)
     }
@@ -233,6 +296,8 @@ pub mod tests {
             board: None,
             link_marker: Some("Patch-Parliament-Link: {\"v\":1}".into()),
             tasks: vec!["t1 — running — <i>x</i>".into()],
+            limit_hit: false,
+            continue_by: 10,
         }
     }
 
@@ -246,6 +311,47 @@ pub mod tests {
         assert!(!h.contains("<b>x</b>") && h.contains("&#60;b&#62;x&#60;/b&#62; hostile"), "attention text must be escaped as text");
         let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(false)));
         assert!(h.contains("id=\"pause\"") && !h.contains("id=\"arm\""));
+    }
+
+    #[test]
+    fn new_room_button_is_always_there_and_import_only_for_desktop_groups() {
+        let hosted = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, None);
+        assert!(hosted.contains("id=\"new-room\"") && !hosted.contains("import-room"));
+        let mirror = render_with(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![], omitted: Some(5) }, None);
+        assert!(mirror.contains("id=\"import-room\"") && mirror.contains("Import as hosted room"));
+    }
+
+    #[test]
+    fn the_form_replaces_the_pane_lists_profiles_defaults_sends_off_and_escapes_text() {
+        use crate::roomform::{MemberRow, RoomForm};
+        use pp_hermes::groups::ProfileInfo;
+        let mut f = RoomForm::blank(vec![ProfileInfo { name: "forge".into(), display_name: "Forge".into(), model: "qwen".into() }]);
+        f.name = "<b>x</b>".into();
+        f.members = vec![MemberRow { profile: "forge".into(), handle: "chair".into(), display: "Chair".into() }];
+        f.notes = vec!["note <i>one</i>".into()];
+        f.error = Some("Member 1: pick a profile.".into());
+        let h = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![line("bob", false, "TRANSCRIPT")], omitted: None }, None, Some(f.clone()));
+        assert!(h.contains("id=\"roomform\"") && !h.contains("TRANSCRIPT"), "form replaces the transcript");
+        assert!(h.contains("forge — qwen") && h.contains("id=\"rf-create\"") && h.contains("id=\"rf-cancel\"") && h.contains("id=\"rf-add\""));
+        assert!(h.contains("id=\"rf-error\"") && h.contains("pick a profile"));
+        assert!(!h.contains("<b>x</b>") && !h.contains("<i>one</i>"), "user/room text is escaped");
+        assert!(h.contains("id=\"rf-allow\"") && !h.contains("checked"), "sending is unticked by default");
+        f.allow_sends = true;
+        let on = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f));
+        assert!(on.contains("checked"));
+        let imp = RoomForm::from_mirror("Zed", &pp_contracts::MirrorRoom { name: Some("Zed".into()), room_id: None, members: vec![], log: vec![], omitted: None }, vec![]);
+        let h = render_full(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Idle, None, Some(imp));
+        assert!(h.contains("Import “Zed” as a hosted room") && h.contains("Chat history is not copied"));
+    }
+
+    #[test]
+    fn continue_button_appears_only_when_the_limit_holds() {
+        let mut o = obs(true);
+        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o.clone()));
+        assert!(!h.contains("continue-rounds"));
+        o.limit_hit = true;
+        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+        assert!(h.contains("id=\"continue-rounds\"") && h.contains("Continue +10 rounds"));
     }
 
     #[test]

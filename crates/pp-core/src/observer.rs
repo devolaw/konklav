@@ -47,7 +47,7 @@ pub fn signature(key: &str, r: &BridgeRecord, gate_open: bool) -> String {
     boards.sort();
     let mut enrolled = r.enrolled_task_ids.clone();
     enrolled.sort();
-    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled, gate_open]).to_string()
+    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled, gate_open, r.rounds_granted]).to_string()
 }
 
 fn allows_decisions(o: Ownership) -> bool {

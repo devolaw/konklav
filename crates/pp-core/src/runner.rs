@@ -49,11 +49,30 @@ pub struct Runner<C: Clock, R: RoomPort, B: BoardPort, P: Persist> {
     board: Option<B>,
     persist: P,
     save_uncertain: bool,
+    /// Soft cap on continuation rounds per goal (None = unlimited).
+    round_limit: Option<u32>,
 }
 
 impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     pub fn new(engine: Engine<C>, binding: Binding, room: R, board: Option<B>, persist: P) -> Self {
-        Self { engine, binding, room, board, persist, save_uncertain: false }
+        Self { engine, binding, room, board, persist, save_uncertain: false, round_limit: None }
+    }
+
+    pub fn set_round_limit(&mut self, limit: Option<u32>) {
+        self.round_limit = limit;
+    }
+
+    /// (rounds used for the current goal, cap including owner grants). Cap None = unlimited.
+    pub fn rounds(&self) -> (usize, Option<u32>) {
+        let used = self.engine.rounds_used(&self.binding);
+        let granted = self.record().and_then(|r| r.rounds_granted).unwrap_or(0);
+        (used, self.round_limit.map(|l| l.saturating_add(granted)))
+    }
+
+    pub fn grant_rounds(&mut self, n: u32) {
+        let b = self.binding.clone();
+        self.engine.grant_rounds(&b, n);
+        self.save();
     }
 
     pub fn binding(&self) -> &Binding {
@@ -359,7 +378,11 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
                 tasks.push((id.clone(), t));
             }
         }
-        let ctx = DecideCtx { catchup: &catchup, driver, tasks: &tasks };
+        let rounds_left = {
+            let (used, cap) = self.rounds();
+            cap.map(|c| c.saturating_sub(used as u32))
+        };
+        let ctx = DecideCtx { catchup: &catchup, driver, tasks: &tasks, rounds_left };
         let decision = self.engine.decide(&b, &ctx);
         self.save();
         match decision {
