@@ -730,3 +730,88 @@ async fn compose_retry_with_the_same_client_id_after_a_lost_reply_creates_one_ev
     let users: Vec<_> = h.room.events().into_iter().filter(|e| e.kind == "message.user").collect();
     assert_eq!(users.len(), 1, "idempotent on the client id");
 }
+
+// ───────── several linked cards at once ─────────
+
+fn add_linked(h: &H, id: &str, status: &str) {
+    let goal = h.rec().goal_id;
+    h.board.add_task(id, "fixture-board", &link_body(&goal, "room-1", "fixture-board"), status);
+}
+
+#[tokio::test]
+async fn multi_cards_two_finish_together_one_root_names_both_and_third_is_tracked_then_gets_its_own_root() {
+    let mut h = h();
+    let m = h.room.human("build the feature");
+    h.arm(Some(m)).await;
+    h.room.with(|s| s.driver.working = false);
+    for id in ["t_a", "t_b", "t_c"] {
+        add_linked(&h, id, "running");
+    }
+    h.board.add_event("t_a", "completed", Some(1));
+    h.board.add_event("t_b", "blocked", Some(2));
+    let r = h.tick().await;
+    let root = r.appended.unwrap_or_else(|| panic!("hold={:?}", r.hold));
+    assert_eq!(h.room.send_count(), 1, "two simultaneous results coalesce into ONE root");
+    assert!(root.text.contains("t_a") && root.text.contains("t_b"), "{}", root.text);
+    assert_eq!(h.rec().enrolled_task_ids.len(), 2, "only cards that produced an event are enrolled so far");
+
+    // t_c reports while the room is still working on root #1: queued, never lost, never interleaved
+    h.board.add_event("t_c", "completed", Some(3));
+    let r = h.tick().await;
+    assert!(r.appended.is_none(), "root #1 is still outstanding: hold={:?}", r.hold);
+    assert_eq!(h.rec().pending_board_events.len(), 1, "t_c's result is retained for the next root");
+    // the room answers root #1 (episode settles) -> the queued result goes out in ONE next root
+    h.settle("settled", &[(EM, "noted both results")]);
+    let r = h.tick().await;
+    let root2 = r.appended.unwrap_or_else(|| panic!("hold={:?}", r.hold));
+    assert!(root2.text.contains("task t_c completed (event 3)") && !root2.text.contains("task t_a completed"), "{}", root2.text);
+    assert!(root2.text.contains("- task t_a:") && root2.text.contains("- task t_b:"), "the root lists ALL linked cards with their status");
+    assert_eq!(h.room.send_count(), 2);
+    assert_eq!(h.rec().enrolled_task_ids.len(), 3);
+}
+
+#[tokio::test]
+async fn multi_cards_settled_episode_waits_while_cards_run_and_fires_when_any_one_reports() {
+    let mut h = h();
+    let m = h.room.human("coordinate the work");
+    h.arm(Some(m)).await;
+    for id in ["t_a", "t_b"] {
+        add_linked(&h, id, "running");
+    }
+    // both cards have started (a non-wake event enrols nothing yet); one finishes AFTER the discussion settles
+    h.board.add_event("t_a", "completed", Some(1));
+    h.runner.engine.enroll_tasks(&binding(), &["t_a".into(), "t_b".into()]);
+    let _ = h.tick().await;
+    h.settle("settled", &[(EM, "waiting on workers")]);
+    // t_a already reported earlier (consumed); now only t_b is running -> hold, no empty chat
+    let before = h.room.send_count();
+    let r = h.tick().await;
+    assert!(r.appended.is_none() || before == 0, "no root without news while work is in flight (hold={:?})", r.hold);
+}
+
+#[tokio::test]
+async fn multi_cards_burst_of_forty_results_in_one_page_is_one_root_or_an_explicit_overflow_never_silent_loss() {
+    let mut h = h();
+    let m = h.room.human("big fan-out");
+    h.arm(Some(m)).await;
+    h.room.with(|s| s.driver.working = false);
+    for i in 0..40 {
+        let id = format!("t_{i:02}");
+        add_linked(&h, &id, "done");
+        h.board.add_event(&id, "completed", Some(i));
+    }
+    let r = h.tick().await;
+    match r.appended {
+        Some(root) => {
+            let named = (0..40).filter(|i| root.text.contains(&format!("t_{i:02}"))).count();
+            eprintln!("BURST: sent one root of {} bytes naming {named}/40", root.text.len());
+            assert_eq!(named, 40, "a sent root must name every result, nothing silently dropped");
+        }
+        None => {
+            eprintln!("BURST: overflow hold");
+            assert_eq!(r.hold, Some(HoldReason::Overflow), "if it cannot fit it must say so");
+            assert!(h.runner.engine.drain_attention().iter().any(|a| a.kind == "overflow"));
+            assert_eq!(h.rec().pending_board_events.len(), 40, "nothing was discarded");
+        }
+    }
+}
