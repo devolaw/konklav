@@ -777,6 +777,7 @@ impl<C: Clock> Engine<C> {
         let events = &ctx.catchup.events;
         let skip = events.len().saturating_sub(8);
         let facts = RootFacts {
+            link_line: Some(rec.board.as_str()).filter(|b| !b.is_empty()).map(|bd| crate::root::link_line(&rec.goal_id, &b.room_id, bd)),
             recent_room_refs: events
                 .iter()
                 .skip(skip)

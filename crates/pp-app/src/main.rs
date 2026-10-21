@@ -437,6 +437,15 @@ fn main() {
         drop(rt);
         std::process::exit(code);
     }
+    if let Some(i) = args.iter().position(|a| a == "--m6-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let board = args.get(i + 2).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m6_live(&room, &board));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
     if std::env::args().any(|a| a == "--smoke") {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(smoke());
@@ -783,4 +792,164 @@ try {{
 report('done', true);
 "#
     )
+}
+
+fn board_task_ids(board: &str) -> Vec<String> {
+    kanban_cli(&["--board", board, "list", "--json"], None)
+        .ok()
+        .and_then(|o| serde_json::from_str::<serde_json::Value>(&o).ok())
+        .and_then(|v| v.as_array().map(|a| a.iter().filter_map(|t| t.get("id").and_then(|x| x.as_str()).map(str::to_string)).collect()))
+        .unwrap_or_default()
+}
+
+/// `pp-app --m6-live <room_id> <board>`: live MULTI-card test in ONE allowlisted hosted room.
+/// The link line is taken from the ROOT TEXT the app itself posted (proving the council gets what it needs); three
+/// unassigned cards are created by this harness (owner-approved), two are completed back-to-back and one later.
+/// Expectations: root A names both results in ONE root; the late card waits for the room, then gets its own root.
+/// All test cards are archived at the end, plus any other card that appeared on the board during the run.
+async fn m6_live(room: &str, board: &str) -> i32 {
+    if room.is_empty() || board.is_empty() {
+        eprintln!("usage: pp-app --m6-live <room_id> <board>");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist. Nothing was sent.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let before_ids = board_task_ids(board);
+    log(&format!("board has {} tasks before the test", before_ids.len()));
+    let request = "Patch Parliament multi-card test. Each member: reply in ONE short sentence on what you would verify first. Do NOT create any Kanban cards for this test; the owner creates them. Chair: do not declare completion until told so.";
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
+        eprintln!("compose failed");
+        return 1;
+    }
+    let arm = h.arm(ArmRequest { chair: "m-chair".into(), board: board.into(), target: ArmTarget::LatestHuman }).await;
+    log(&format!("arm ok={:?}", arm.as_ref().map(|o| o.ok)));
+
+    // wait for root #1 to be accepted, then read the link line OUT OF THE ROOT TEXT in the room
+    let mut roots = 0usize;
+    let mut cards: Vec<String> = vec![];
+    let mut verdict = "timeout";
+    let mut phase = 0; // 0 wait root1, 1 complete A+B, 2 wait root2, 4 wait root3
+    let mut root_texts: Vec<String> = vec![];
+    while t0.elapsed() < Duration::from_secs(900) {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let s = h.snapshot();
+        let user_roots = |lines: &[pp_contracts::Line]| -> Vec<String> {
+            lines.iter().filter(|l| l.is_user && l.text.starts_with("Patch Parliament continuation")).map(|l| l.text.clone()).collect()
+        };
+        let lines = load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l).unwrap_or_default();
+        root_texts = user_roots(&lines);
+        // only count roots posted after this run started: the throwaway room holds older roots
+        let fresh: Vec<&String> = root_texts.iter().filter(|t| t.contains(&s.goal_id.clone().unwrap_or_default())).collect();
+        roots = fresh.len();
+        match phase {
+            0 if roots >= 1 => {
+                let link_line = fresh[0].lines().find(|l| l.starts_with("Patch-Parliament-Link:")).unwrap_or("").to_string();
+                log(&format!("root #1 posted; link line inside it: {}", if link_line.is_empty() { "MISSING".into() } else { link_line.clone() }));
+                if link_line.is_empty() {
+                    verdict = "no_link_line_in_root";
+                    break;
+                }
+                let body = format!("Owner-approved live multi-card test card (unassigned; nothing should run it).\n\n{link_line}\n");
+                for name in ["PP multi A", "PP multi B", "PP multi C"] {
+                    match kanban_cli(&["--board", board, "create", &format!("{name} (safe to archive)"), "--body-file", "-", "--json"], Some(&body)) {
+                        Ok(o) => {
+                            let id = serde_json::from_str::<serde_json::Value>(&o).ok().and_then(|v| v.get("id").and_then(|x| x.as_str()).map(str::to_string));
+                            if let Some(id) = id {
+                                log(&format!("created {name}: {id}"));
+                                cards.push(id);
+                            }
+                        }
+                        Err(e) => log(&format!("create failed: {e}")),
+                    }
+                }
+                if cards.len() != 3 {
+                    verdict = "card_create_failed";
+                    break;
+                }
+                phase = 1;
+            }
+            1 => {
+                log("completing A and B back-to-back (room is busy with root #1)");
+                for id in &cards[..2] {
+                    let _ = kanban_cli(&["--board", board, "complete", id, "--result", "multi-card test: synthetic result"], None);
+                }
+                phase = 2;
+            }
+            2 if roots >= 2 => {
+                log("root #2 posted");
+                // complete C right away, while the room is still busy with root #2
+                let _ = kanban_cli(&["--board", board, "complete", &cards[2], "--result", "multi-card test: synthetic result"], None);
+                log("completed C while the room works on root #2");
+                phase = 4;
+            }
+            4 if roots >= 3 => {
+                log("root #3 posted");
+                verdict = "three_roots";
+                tokio::time::sleep(Duration::from_secs(20)).await;
+                break;
+            }
+            _ => {}
+        }
+        if roots > 3 {
+            verdict = "too_many_roots";
+            break;
+        }
+    }
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("verdict={verdict} roots={roots} stop={:?}", stop.ok()));
+    // evidence from the room: which results does each root name?
+    let goal = h.snapshot().goal_id.unwrap_or_default();
+    let lines = load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l).unwrap_or_default();
+    let fresh: Vec<String> = lines.iter().filter(|l| l.is_user && l.text.starts_with("Patch Parliament continuation") && l.text.contains(&goal)).map(|l| l.text.clone()).collect();
+    let _ = root_texts;
+    let mut ok = verdict == "three_roots" && fresh.len() == 3 && cards.len() == 3;
+    for (i, t) in fresh.iter().enumerate() {
+        let milestones: Vec<&str> = t.lines().filter(|l| l.starts_with("- task ") && l.contains(" completed (event")).collect();
+        println!("root #{}: {} bytes, milestones: {:?}", i + 1, t.len(), milestones);
+    }
+    if ok {
+        let m = |i: usize, id: &str| fresh[i].lines().any(|l| l.starts_with(&format!("- task {id} completed")));
+        let r2_ok = m(1, &cards[0]) && m(1, &cards[1]) && !m(1, &cards[2]);
+        let r3_ok = m(2, &cards[2]) && !m(2, &cards[0]) && !m(2, &cards[1]);
+        println!("root #2 names A and B (and not C): {r2_ok}\nroot #3 names only C: {r3_ok}");
+        ok = r2_ok && r3_ok;
+    }
+    // cleanup: archive our cards and anything else that appeared on the board during the run
+    let after = board_task_ids(board);
+    let mut extra: Vec<String> = after.into_iter().filter(|i| !before_ids.contains(i)).collect();
+    for c in &cards {
+        if !extra.contains(c) {
+            extra.push(c.clone());
+        }
+    }
+    for id in &extra {
+        let who = if cards.contains(id) { "test card" } else { "EXTRA card created during the run (by the council?)" };
+        match kanban_cli(&["--board", board, "archive", id], None) {
+            Ok(o) => log(&format!("archived {who} {id}: {}", o.trim())),
+            Err(e) => log(&format!("ARCHIVE FAILED {id}: {e}")),
+        }
+    }
+    println!("M6 RESULT: {}", if ok { "PASS" } else { "FAIL" });
+    shutdown_services().await;
+    (!ok) as i32
 }

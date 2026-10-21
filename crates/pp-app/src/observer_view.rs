@@ -111,10 +111,7 @@ pub fn from_status(s: &Status) -> ObserverView {
         sends_on: s.sends_enabled,
         board: s.board.clone(),
         link_marker: match (&s.goal_id, &s.board, s.has_record) {
-            (Some(g), Some(b), true) => Some(format!(
-                "Patch-Parliament-Link: {{\"v\":1,\"goal_id\":\"{g}\",\"room_id\":\"{}\",\"board\":\"{b}\"}}",
-                s.room_id
-            )),
+            (Some(g), Some(b), true) => Some(pp_core::root::link_line(g, &s.room_id, b)),
             _ => None,
         },
         tasks: s

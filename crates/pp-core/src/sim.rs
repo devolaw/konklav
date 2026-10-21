@@ -284,7 +284,7 @@ impl FakeBoard {
 }
 
 pub fn link_body(goal: &str, room: &str, board: &str) -> String {
-    format!("Patch-Parliament-Link: {{\"v\":1,\"goal_id\":\"{goal}\",\"room_id\":\"{room}\",\"board\":\"{board}\"}}")
+    crate::root::link_line(goal, room, board)
 }
 
 impl BoardPort for FakeBoard {

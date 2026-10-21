@@ -89,3 +89,17 @@ Observed, not a bug: the board-result root is deliberately deferred until the ro
   whose command line never contains "serve"). `scripts-lifecycle.sh` now judges liveness by pid file, so a real running app can't
   disturb it, and has 17 checks (was 9).
 - `scripts-test-card.sh` and `docs/MANUAL_TESTS.md` added.
+
+## Follow-up: several cards at once; the root teaches the council the link line
+- **Gap fixed:** the link line used to be shown only in the UI, so cards created by the Chair/agents were never tracked. When a
+  board is selected, every root now contains the exact line (alone on its own line, single source `root::link_line`, parsed by the
+  same code that matches cards) plus one instruction: "if you create cards for this work, put this exact line in each card body;
+  cards without it are not tracked". No board selected ⇒ no such text.
+- **Multi-card behaviour (fixture tests):** results arriving together coalesce into ONE root; a result arriving while a root is
+  outstanding is queued (not lost, not interleaved) and goes out with the next root; every root lists ALL linked cards with status;
+  a 40-card burst is one ~3.5 KB root naming all 40 (hard limit 64 KB ⇒ explicit overflow hold + attention, never truncation).
+- **Live (`pp-app --m6-live pp-throwaway-hosted default`, throwaway data dir):** link line read OUT OF the posted root text;
+  harness created 3 unassigned cards with it, completed A+B back-to-back while the room was busy and C right after root #2.
+  Result: root #2 named A and B in one root (and not C); root #3 named only C. No extra cards appeared on the board; the 3 test
+  cards were archived. (First attempt failed because of the harness, not the app: the Chair never declares done, so the room never
+  went idle and the app kept sending its normal decision roots about once a minute — by design, no round cap.)

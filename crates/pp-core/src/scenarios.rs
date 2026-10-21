@@ -815,3 +815,40 @@ async fn multi_cards_burst_of_forty_results_in_one_page_is_one_root_or_an_explic
         }
     }
 }
+
+// ───────── the root teaches the council how to link its cards ─────────
+
+#[tokio::test]
+async fn root_with_a_board_carries_the_exact_link_line_and_that_line_links_a_card_the_council_creates() {
+    let mut h = h();
+    let m = h.room.human("build the feature");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "no decision")]);
+    let root = h.tick().await.appended.expect("root");
+    let goal = h.rec().goal_id;
+    let line = crate::root::link_line(&goal, "room-1", "fixture-board");
+    assert!(root.text.lines().any(|l| l == line), "the exact line stands alone on its own line:\n{}", root.text);
+    assert!(root.text.contains("put this exact line"));
+
+    // round trip: an agent copies the line from the ROOT into a card body; that card is then tracked
+    let copied = root.text.lines().find(|l| l.starts_with("Patch-Parliament-Link:")).unwrap().to_string();
+    h.board.add_task("t_by_agent", "fixture-board", &format!("Implement it.\n\n{copied}\n"), "running");
+    h.board.add_event("t_by_agent", "completed", Some(1));
+    h.settle("settled", &[(EM, "ack")]);
+    let r = h.tick().await;
+    let root2 = r.appended.unwrap_or_else(|| panic!("hold={:?}", r.hold));
+    assert!(root2.text.contains("task t_by_agent completed"), "{}", root2.text);
+    assert_eq!(h.rec().enrolled_task_ids, vec!["t_by_agent"]);
+}
+
+#[tokio::test]
+async fn root_without_a_board_has_no_link_line() {
+    let room = FakeRoom::new("room-1");
+    let runner = Runner::new(Engine::new(Store::empty(), TestClock::new()), binding(), room.clone(), None::<FakeBoard>, MemPersist::default());
+    let mut h2 = H { room, board: FakeBoard::default(), persist: MemPersist::default(), clock: TestClock::new(), runner };
+    let m = h2.room.human("plain request");
+    h2.runner.arm(CHAIR, "", Some(m)).await;
+    h2.settle("settled", &[(EM, "no decision")]);
+    let root = h2.tick().await.appended.expect("root");
+    assert!(!root.text.contains("Patch-Parliament-Link") && !root.text.contains("Kanban cards for this goal"));
+}

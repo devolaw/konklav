@@ -20,8 +20,16 @@ pub struct LinkedTask {
     pub title: String,
 }
 
+/// The exact machine line that links a Kanban card to a goal (single source: root text, UI, and the parser in engine.rs).
+pub fn link_line(goal_id: &str, room_id: &str, board: &str) -> String {
+    let q = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
+    format!("Patch-Parliament-Link: {{\"v\":1,\"goal_id\":{},\"room_id\":{},\"board\":{}}}", q(goal_id), q(room_id), q(board))
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RootFacts {
+    /// Present when a board is selected: tells the council how to link cards it creates.
+    pub link_line: Option<String>,
     pub recent_room_refs: Vec<RoomRef>,
     pub linked_tasks: Vec<LinkedTask>,
     pub latest_chair_decision_ref: Option<(i64, String)>,
@@ -87,6 +95,11 @@ pub fn build_root_text(record: &BridgeRecord, facts: &RootFacts) -> Result<Strin
         for t in &facts.linked_tasks {
             l.push(format!("- task {}: {} — {}", t.id, t.status, clip(&t.title, 120)));
         }
+        l.push(String::new());
+    }
+    if let Some(line) = &facts.link_line {
+        l.push("Kanban cards for this goal: if you create cards for this work, put this exact line, alone on its own line, in each card body. Cards without it are not tracked and their results will not be delivered here.".into());
+        l.push(line.clone());
         l.push(String::new());
     }
     if !facts.recent_room_refs.is_empty() {
@@ -195,5 +208,21 @@ mod tests {
         assert!(!t.contains("(event e4)") && t.contains("(event e5)") && t.contains("(event e12)"));
         assert!(continuation_question(RootReason::Combined, false).starts_with("Both a settled episode"));
         assert!(continuation_question(RootReason::BoardResult, true).contains("after the latest human input"));
+    }
+}
+
+#[cfg(test)]
+mod link_tests {
+    use super::*;
+    use crate::engine::parse_linkage_marker;
+
+    #[test]
+    fn link_line_round_trips_through_the_parser_and_escapes_hostile_ids() {
+        let l = link_line("g-1", "room-1", "default");
+        assert_eq!(l, r#"Patch-Parliament-Link: {"v":1,"goal_id":"g-1","room_id":"room-1","board":"default"}"#);
+        let m = parse_linkage_marker(&format!("text\n{l}\nmore")).unwrap();
+        assert_eq!((m.goal_id.as_str(), m.room_id.as_str(), m.board.as_str()), ("g-1", "room-1", "default"));
+        let evil = link_line("g\"}\nx", "r", "b\\");
+        assert_eq!(evil.lines().count(), 1, "an id can never break the single-line format");
     }
 }
