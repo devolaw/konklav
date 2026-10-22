@@ -86,36 +86,52 @@ pub struct ViewProps {
     /// Turns Hermes is holding that need the owner (with the room-log explanation).
     pub stalled: Vec<StalledView>,
     pub on_retry_task: EventHandler<String>,
+    pub on_ignore_task: EventHandler<(String, bool)>,
+    /// Result of the last retry attempt, shown inside the card.
+    pub stalled_msg: Option<String>,
 }
 
 #[component]
-fn StalledCard(stalled: Vec<StalledView>, sends_on: bool, on_retry: EventHandler<String>) -> Element {
+fn StalledCard(stalled: Vec<StalledView>, ignored: Vec<String>, sends_on: bool, msg: Option<String>, on_retry: EventHandler<String>, on_ignore: EventHandler<(String, bool)>) -> Element {
     let mut confirm = use_signal(|| None::<String>);
     rsx! {
-        if !stalled.is_empty() {
+        if !stalled.is_empty() || !ignored.is_empty() {
             section { class: "stalled", id: "stalled",
-                h3 { "Hermes is holding this room" }
+                if !stalled.is_empty() { h3 { "Hermes is holding this room" } }
                 for s in stalled.clone() {
                     div { class: "ask", key: "{s.task_id}", id: "stalled-{s.task_id}",
                         div { class: "askq", "{s.text}" }
                         if s.at > 0.0 { div { class: "muted", "since {fmt_time(s.at)}" } }
-                        if s.can_retry && sends_on {
-                            if confirm.read().as_deref() == Some(s.task_id.as_str()) {
-                                div { class: "confirm", id: "retry-confirm",
-                                    div { class: "muted", "Hermes will run that turn again from its original prompt, so the member answers what was said back then, and the council then carries on. Continue?" }
+                        if s.can_retry {
+                            div { class: "askbtns",
+                                button { class: "reply", id: "ignore", title: "The app stops waiting for this turn and goes on with the council. Nothing changes in Hermes.", onclick: { let t = s.task_id.clone(); move |_| on_ignore.call((t.clone(), true)) }, "Carry on without it" }
+                            }
+                            div { class: "muted", "The app stops waiting for this turn and sends the council its next round. Nothing is changed in Hermes; the turn stays listed there and you can hold for it again." }
+                            if sends_on {
+                                if confirm.read().as_deref() == Some(s.task_id.as_str()) {
+                                    div { class: "confirm", id: "retry-confirm",
+                                        div { class: "muted", "Hermes will run that turn again from its original prompt, so the member answers what was said back then. Hermes only lets the process that runs this room's turns do that, so it may be refused. Continue?" }
+                                        div { class: "askbtns",
+                                            button { id: "retry-yes", onclick: { let t = s.task_id.clone(); move |_| { confirm.set(None); on_retry.call(t.clone()); } }, "Ask Hermes to retry" }
+                                            button { id: "retry-no", onclick: move |_| confirm.set(None), "Cancel" }
+                                        }
+                                    }
+                                } else {
                                     div { class: "askbtns",
-                                        button { class: "reply", id: "retry-yes", onclick: { let t = s.task_id.clone(); move |_| { confirm.set(None); on_retry.call(t.clone()); } }, "Retry the turn" }
-                                        button { id: "retry-no", onclick: move |_| confirm.set(None), "Cancel" }
+                                        button { id: "retry", onclick: { let t = s.task_id.clone(); move |_| confirm.set(Some(t.clone())) }, "Or ask Hermes to retry it…" }
                                     }
                                 }
-                            } else {
-                                div { class: "askbtns",
-                                    button { class: "reply", id: "retry", onclick: { let t = s.task_id.clone(); move |_| confirm.set(Some(t.clone())) }, "Retry this turn…" }
-                                }
                             }
-                        } else if s.can_retry {
-                            div { class: "obs-note", "Retrying changes the room, so it needs sending to be allowed for it (pp-app --allow-sends <room_id>)." }
+                        } else {
+                            div { class: "muted", "Decide it in Hermes Desktop; the app keeps waiting for it." }
                         }
+                    }
+                }
+                if let Some(m) = msg.clone() { div { class: "obs-note", id: "stalled-msg", "{m}" } }
+                if !ignored.is_empty() {
+                    div { class: "muted", id: "ignored-note",
+                        "Carrying on without {ignored.len()} stalled turn(s) that Hermes still lists. "
+                        button { class: "linkbtn", id: "unignore", onclick: { let t = ignored[0].clone(); move |_| on_ignore.call((t.clone(), false)) }, "Hold for it again" }
                     }
                 }
             }
@@ -365,7 +381,7 @@ pub fn View(props: ViewProps) -> Element {
                     Pane::Loading => rsx! { p { class: "muted", "Loading…" } },
                     Pane::Failed(e) => rsx! { p { class: "err", "{e}" } },
                     Pane::Ready { lines, omitted } => rsx! {
-                        StalledCard { stalled: props.stalled.clone(), sends_on: props.observer.as_ref().is_some_and(|o| o.sends_on), on_retry: props.on_retry_task }
+                        StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: props.observer.as_ref().is_some_and(|o| o.sends_on), msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
                         if let Some(r) = props.read.clone() {
                             NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
                             StatusStrip { read: r, observer: props.observer.clone(), on_mark_read: props.on_mark_read, on_jump }
@@ -562,7 +578,7 @@ pub mod tests {
             stalled: Vec<StalledView>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, stalled_msg: None } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled });
         vd.rebuild_in_place();
@@ -602,6 +618,7 @@ pub mod tests {
             adopt_ok: true,
             armed: true,
             native_pending: vec![],
+            native_ignored: vec![],
             cards_running: 1,
             cards_total: 1,
             chair: None,
@@ -729,9 +746,10 @@ pub mod tests {
         let go = |sends_off: bool| render_all(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(sends_off)), None, Some(rv(&lines, 0)), HashMap::new(), None, st.clone());
         let on = go(false);
         assert!(on.contains("id=\"stalled\"") && on.contains("Hermes is holding this room") && on.contains("hermione&#39;s turn in round 2") || on.contains("hermione's turn in round 2"), "{on}");
-        assert!(on.contains("id=\"retry\"") && !on.contains("id=\"retry-yes\""), "the button asks first; nothing is confirmed by default");
+        assert!(on.contains("id=\"ignore\"") && on.contains("Carry on without it"), "the working option is the primary one");
+        assert!(on.contains("id=\"retry\"") && !on.contains("id=\"retry-yes\""), "retry asks first; nothing is confirmed by default");
         let off = go(true);
-        assert!(off.contains("id=\"stalled\"") && !off.contains("id=\"retry\"") && off.contains("needs sending to be allowed"));
+        assert!(off.contains("id=\"stalled\"") && !off.contains("id=\"retry\"") && off.contains("id=\"ignore\""), "ignoring is local, so it needs no send permission; retry does");
         let none = render_all(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(rv(&lines, 0)), HashMap::new(), None, vec![]);
         assert!(!none.contains("id=\"stalled\""));
     }

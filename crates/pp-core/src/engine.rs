@@ -605,6 +605,19 @@ impl<C: Clock> Engine<C> {
         });
     }
 
+    /// Owner decision: stop holding for Hermes turn `task_id` (or hold for it again when `on` is false).
+    pub fn ignore_native(&mut self, b: &Binding, task_id: &str, on: bool) -> bool {
+        let id = task_id.to_string();
+        self.update(b, |r| {
+            r.ignored_native_tasks.retain(|t| t != &id);
+            if on {
+                r.ignored_native_tasks.push(id.clone());
+            }
+            // the "waiting on Hermes" note is stale either way; the next look rewrites it
+            r.no_change_wait = None;
+        })
+    }
+
     /// Owner adopts a card by id (it has no link line). `task` and `last_event` were READ from the board by the caller;
     /// nothing is ever written to the card. An already-finished card delivers its result to the council once.
     pub fn adopt_task(&mut self, b: &Binding, task: &BoardTaskRow, last_event: Option<&BoardEventRow>) -> AdoptOutcome {
@@ -741,14 +754,16 @@ impl<C: Clock> Engine<C> {
             self.update(b, |r| r.outstanding_root = None); // the terminal was queued by catch-up
         }
 
-        // 2. Native room conditions take priority.
+        // 2. Native room conditions take priority. Pending actions the owner chose to carry on without do not block.
+        let ignored = rec.ignored_native_tasks.clone();
+        let blocking_actions = |ds: &DriverStatus| ds.pending_actions.iter().any(|a| !pending_is_ignored(a, &ignored));
         match &ctx.driver {
             DriverRead::Unreadable => return self.hold(b, Some(HoldReason::CatchingUp), "Room state unreadable — hold."),
             DriverRead::Status(ds) if ds.blocked => {
                 return self.hold(b, Some(HoldReason::NativeBlocked), "Native discussion is blocked; bridge holds (no root into a pending cancellation).")
             }
             DriverRead::Unknown => return self.hold(b, Some(HoldReason::CatchingUp), "Native driver state unknown — no automatic admission."),
-            DriverRead::Status(ds) if !ds.pending_actions.is_empty() => {
+            DriverRead::Status(ds) if blocking_actions(ds) => {
                 return self.hold(b, Some(HoldReason::PendingHuman), "Native pending actions own the next turn.")
             }
             DriverRead::Status(ds) if ds.working => {
@@ -973,4 +988,9 @@ pub fn parse_linkage_marker(body: &str) -> Option<LinkageMarker> {
         room_id: v.get("room_id")?.as_str()?.to_string(),
         board: v.get("board")?.as_str()?.to_string(),
     })
+}
+
+/// Is this Hermes pending action one the owner told the app to carry on without?
+pub fn pending_is_ignored(action: &Value, ignored: &[String]) -> bool {
+    action.get("task_id").and_then(Value::as_str).is_some_and(|t| ignored.iter().any(|i| i == t))
 }

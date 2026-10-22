@@ -69,6 +69,8 @@ pub struct Status {
     pub mentioned_cards: Vec<String>,
     /// Decisions Hermes is waiting for before this room can go on (e.g. a stalled member turn to retry).
     pub native_pending: Vec<NativePending>,
+    /// Stalled turns the owner chose to carry on without (task ids; Hermes still lists them).
+    pub native_ignored: Vec<String>,
     pub save_uncertain: bool,
     pub attention: Vec<Attention>,
     /// Bumps on every published change (cheap "did anything move" signal).
@@ -97,6 +99,7 @@ enum Cmd {
     GrantRounds(u32, oneshot::Sender<()>),
     Adopt(String, oneshot::Sender<pp_core::runner::AdoptResult>),
     RetryNative(String, oneshot::Sender<RetryNative>),
+    IgnoreNative(String, bool, oneshot::Sender<bool>),
     Refresh,
     Shutdown(oneshot::Sender<()>),
 }
@@ -131,6 +134,12 @@ impl Handle {
     pub async fn compose(&self, client_event_id: &str, text: &str) -> Result<ComposeOutcome, Gone> {
         let (t, r) = oneshot::channel();
         self.tx.send(Cmd::Compose(client_event_id.into(), text.into(), t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    /// Owner decision: carry on without stalled turn `task_id` (`on`), or hold for it again. Local state only.
+    pub async fn ignore_native(&self, task_id: &str, on: bool) -> Result<bool, Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::IgnoreNative(task_id.into(), on, t)).await.map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner confirms: ask Hermes to re-run the stalled member turn `task_id`.
@@ -230,7 +239,8 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         self.st.rounds_cap = cap;
         self.st.limit_hit = self.st.armed && self.st.last_error.as_deref().is_some_and(|e| e.starts_with("round_limit:"));
         self.st.mentioned_cards = if self.st.armed { self.runner.mentioned_cards() } else { vec![] };
-        self.st.native_pending = self.runner.native_pending().to_vec();
+        self.st.native_pending = self.runner.native_pending();
+        self.st.native_ignored = self.runner.native_ignored();
         self.st.save_uncertain = self.runner.save_uncertain();
         self.st.ownership = self.ownership;
         self.st.sends_enabled = self.sends_enabled;
@@ -312,6 +322,7 @@ where
         limit_hit: false,
         mentioned_cards: vec![],
         native_pending: vec![],
+        native_ignored: vec![],
         save_uncertain: false,
         attention: vec![],
         revision: 0,
@@ -351,6 +362,12 @@ where
                             let r = svc.runner.stop(&id).await;
                             svc.publish();
                             let _ = reply.send(r);
+                        }
+                        Cmd::IgnoreNative(id, on, reply) => {
+                            let r = svc.runner.ignore_native(&id, on);
+                            svc.publish();
+                            let _ = reply.send(r);
+                            delay = Duration::ZERO; // decide on the room again straight away
                         }
                         Cmd::RetryNative(id, reply) => {
                             let r = svc.runner.retry_native(&id).await;

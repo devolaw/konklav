@@ -84,6 +84,7 @@ pub struct Runner<C: Clock, R: RoomPort, B: BoardPort, P: Persist> {
     pub(crate) native_pending: Vec<NativePending>,
 }
 
+
 impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     pub fn new(engine: Engine<C>, binding: Binding, room: R, board: Option<B>, persist: P) -> Self {
         Self { engine, binding, room, board, persist, save_uncertain: false, round_limit: None, native_pending: vec![] }
@@ -100,8 +101,29 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         (used, self.round_limit.map(|l| l.saturating_add(granted)))
     }
 
-    pub fn native_pending(&self) -> &[NativePending] {
-        &self.native_pending
+    /// What Hermes is waiting on that still holds the room (turns the owner chose to carry on without are left out).
+    pub fn native_pending(&self) -> Vec<NativePending> {
+        let ignored = self.record().map(|r| r.ignored_native_tasks.clone()).unwrap_or_default();
+        self.native_pending.iter().filter(|p| !ignored.contains(&p.task_id)).cloned().collect()
+    }
+
+    /// Stalled turns the owner chose to carry on without (still listed by Hermes), for display and undo.
+    pub fn native_ignored(&self) -> Vec<String> {
+        let ignored = self.record().map(|r| r.ignored_native_tasks.clone()).unwrap_or_default();
+        self.native_pending.iter().filter(|p| ignored.contains(&p.task_id)).map(|p| p.task_id.clone()).collect()
+    }
+
+    /// Owner: carry on without stalled turn `task_id` (`on`), or hold for it again (`!on`). Only a turn Hermes itself lists as
+    /// waiting can be chosen. Local app state only; nothing is written to Hermes.
+    pub fn ignore_native(&mut self, task_id: &str, on: bool) -> bool {
+        let task_id = task_id.trim();
+        if on && !self.native_pending.iter().any(|p| p.task_id == task_id && p.kind == "retry") {
+            return false;
+        }
+        let b = self.binding.clone();
+        let ok = self.engine.ignore_native(&b, task_id, on);
+        self.save();
+        ok
     }
 
     /// Owner asks Hermes to re-run a stalled member turn. Only a task Hermes itself listed as waiting (kind `retry`) is sent,

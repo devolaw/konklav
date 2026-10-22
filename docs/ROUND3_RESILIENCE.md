@@ -42,3 +42,24 @@ and needs no new storage. Reasons come from the real root text (a test round-tri
 Option buttons on a "Needs you" card now show the exact text that will be posted ("Answer to lead's question ("…"): Ship Friday") with Send / Edit first / Cancel.
 The text never contains `@` (a mention would narrow Hermes' round to one member). Sending uses the same idempotent compose path as "Send as you"; only offered where
 sending is allowed for the room. Your message closes the older questions automatically.
+
+## 4. Stalled member turn (found on the real Absolute Development room)
+Hermes can set one member turn aside (`turn.deferred`, reason `member_unavailable`) and list it as a pending `retry` action. The original
+plugin rule is kept: while Hermes lists a pending action, the app sends no continuation round. A single such turn therefore silenced the app for
+hours (the council itself kept talking natively until its message cap).
+
+- The app now shows a card "Hermes is holding this room": which member, which round, the reason (read from the room log).
+- **Carry on without it** (primary): the app records the task id in its own state (`ignored_native_tasks`, absent from the file until used) and stops waiting
+  for that one turn. Nothing is written to Hermes. "Hold for it again" undoes it. Only a stalled `retry` listed by Hermes can be chosen; an approval request
+  is never skipped. A tray/notification alert fires when a pending action appears.
+- **Ask Hermes to retry** (secondary, confirmed): calls `groups.retry`. Hermes only lets the process that holds the room's driver lease do that. Measured on
+  the real room: the answer was `room driver lease is held by another generation`, nothing changed. The card says so in plain words. The turn would also
+  re-run a stale prompt, so skipping is usually better.
+- Hermes' own Stop (`groups.stop`) can cancel a deferred turn without the lease, but it also disarms the app's goal (the app treats any native Stop as the
+  owner stopping), so it is not offered as the fix.
+- Diagnostics: `pp-app --explain <room>` (run on a scratch copy of the state dir; refuses the real one and has sends off) prints why a room is quiet;
+  `--digest` now ends with the app's recent rounds and the last messages with local times.
+
+### Server leak fixed
+Stopping the app only sent SIGTERM and forgot the pid file. A server that ignored it survived (one lived 5+ hours and shared the room database). Now SIGTERM, 3 s grace,
+then SIGKILL; the pid file is kept until the process is really gone so the next start can reap it (`terminate`, tested with a process that traps TERM).

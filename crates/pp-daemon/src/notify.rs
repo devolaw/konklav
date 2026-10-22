@@ -166,6 +166,7 @@ mod tests {
             limit_hit: false,
             mentioned_cards: vec![],
             native_pending: vec![],
+            native_ignored: vec![],
             save_uncertain: false,
             attention: vec![],
             revision: 0,

@@ -30,6 +30,8 @@ pub struct ObserverView {
     pub armed: bool,
     /// What Hermes is waiting on before the room can go on: (kind, task_id).
     pub native_pending: Vec<(String, String)>,
+    /// Stalled turns the owner chose to carry on without.
+    pub native_ignored: Vec<String>,
     /// Linked cards that are not finished (todo/ready/running/…) and how many are linked at all.
     pub cards_running: usize,
     pub cards_total: usize,
@@ -166,6 +168,7 @@ pub fn from_status(s: &Status) -> ObserverView {
         adopt_ok: s.armed && s.board.is_some(),
         armed: s.armed,
         native_pending: s.native_pending.iter().map(|p| (p.kind.clone(), p.task_id.clone())).collect(),
+        native_ignored: s.native_ignored.clone(),
         cards_running: s.tasks.iter().filter(|t| t.status.as_deref().is_some_and(|st| !matches!(st, "done" | "blocked" | "archived"))).count(),
         cards_total: s.tasks.len(),
         chair: s.chair.clone(),
@@ -214,6 +217,7 @@ pub(crate) mod tests {
             limit_hit: false,
             mentioned_cards: vec![],
             native_pending: vec![],
+            native_ignored: vec![],
             save_uncertain: false,
             attention: vec![],
             revision: 1,

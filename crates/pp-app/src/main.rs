@@ -107,6 +107,7 @@ fn App() -> Element {
     let mut badge_map = use_signal(std::collections::HashMap::<String, usize>::new);
     let mut engine_banner = use_signal(|| None::<String>);
     // why Hermes set a turn aside (read from the room log once per task)
+    let mut stalled_msg = use_signal(|| None::<String>);
     let mut stalled_info = use_signal(std::collections::HashMap::<String, readview::StalledDetail>::new);
     use_future(move || async move {
         loop {
@@ -371,14 +372,27 @@ fn App() -> Element {
                 }
             },
             stalled,
+            stalled_msg: stalled_msg(),
+            on_ignore_task: move |(task_id, on): (String, bool)| {
+                let Some(h) = handle() else { return };
+                spawn(async move {
+                    stalled_msg.set(match h.ignore_native(&task_id, on).await {
+                        Ok(true) if on => Some("Carrying on without that turn — the council's next round will go out shortly.".into()),
+                        Ok(true) => Some("Holding for that turn again.".into()),
+                        Ok(false) => Some("Hermes no longer lists that turn as waiting — nothing changed.".into()),
+                        Err(_) => Some("Observation service is not running.".into()),
+                    });
+                });
+            },
             on_retry_task: move |task_id: String| {
                 let Some(h) = handle() else { return };
                 spawn(async move {
                     use pp_core::runner::RetryNative::*;
-                    notice.set(Some(match h.retry_native(&task_id).await {
+                    stalled_msg.set(Some(match h.retry_native(&task_id).await {
                         Ok(Retried) => "Retry requested — Hermes is running that turn again. The council carries on once it settles.".into(),
                         Ok(NotListed) => "Hermes no longer lists that turn as waiting — nothing was sent.".into(),
                         Ok(Disabled) => "Refused: this room is not allowed to send.".into(),
+                        Ok(Failed(m)) if m.contains("lease is held") => "Hermes refused: another Hermes process runs this room's turns, and only that process may retry one. Use \"Carry on without it\" instead.".into(),
                         Ok(Failed(m)) => format!("Hermes refused the retry: {m}"),
                         Err(_) => "Observation service is not running.".into(),
                     }));
@@ -2114,6 +2128,11 @@ async fn explain_cli(room: &str) -> i32 {
     }
     for t in &st.tasks {
         println!("  card {} [{}] {}", t.id, t.status.as_deref().unwrap_or("?"), t.title.as_deref().unwrap_or(""));
+    }
+    if let (Ok(b), Ok(task)) = (backend().await, std::env::var("PP_EXPLAIN_RETRY")) {
+        // the exact call the Retry button makes, with the raw answer (diagnostic; only meaningful for a task Hermes lists as waiting)
+        let r = b.client.call("groups.retry", serde_json::json!({"room_id": room, "task_id": task}), Duration::from_secs(30)).await;
+        println!("groups.retry -> {r:?}");
     }
     if let Ok(b) = backend().await {
         if let Ok(v) = b.client.call("groups.state", serde_json::json!({"room_id": room}), Duration::from_secs(15)).await {

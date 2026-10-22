@@ -266,6 +266,10 @@ pub struct BridgeRecord {
     /// Cards the owner adopted by id although they carry no link line. Absent from the file until used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adopted_task_ids: Vec<String>,
+    /// Hermes turns the owner chose to carry on without (a stalled turn only the room's driver process could retry).
+    /// Absent from the file until used; the app then no longer holds for these.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ignored_native_tasks: Vec<String>,
     #[serde(default)]
     pub pending_terminals: Vec<PendingTerminal>,
     #[serde(default)]
