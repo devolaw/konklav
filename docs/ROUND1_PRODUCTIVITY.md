@@ -67,3 +67,18 @@ duplicated "Absolute Development" room: a card finished at 23:03, nobody told th
   adopted card pass the same linkage check as link-line cards.
 - Code: `Engine::adopt_task`, `Runner::adopt_card` / `mentioned_cards`, `BoardPort::last_wake_event` (card events from the same
   GET), `service::Handle::adopt_card`, panel in `ui.rs`.
+
+## 5. Routing: a continuation round must reach the whole council
+Found in the duplicated "Absolute Development" room: after Track, the app's round (seq 105) was accepted, but only McGonagall
+took a turn, passed, and the round ended. Cause (verified from the state file and Hermes source, not guessed): Hermes routes the
+**first round** of a hosted-room message by the `@handles` in its text — no mention = every member, any member mention = **only
+those members** (`resolve_mentions` in `gateway/hosted_room_discussion.py`; later rounds are opt-in by member mentions). All three
+roots the app had sent there quote the owner's own words "I authorize @wizengamot-mcgonagall to route…", so each round was
+silently addressed to McGonagall alone; the Chair never got a turn. (My earlier explanation — "the Chair is only woken when
+addressed" — was incomplete: the quoted mention is what narrowed the round.)
+- Fix (`root.rs`): when the root text contains any `@mention`, a final line `Routing: @everyone — …` is appended
+  (`@everyone` is Hermes' reserved handle for the whole roster). The quotes stay verbatim; a mention-free root is unchanged.
+  Same rule covers mentions in card titles. Unit-tested.
+- Live (`pp-app --m9-live pp-throwaway-hosted`, throwaway room, 3 members): a control message that mentions only `@chair`
+  woke only `m-chair`; the continuation roots that quote that very mention (with the routing line) woke all three members.
+  Raw log from the first run: seq 377 control → only m-chair; seq 381 and 387 roots → m-chair, m-scout, m-scribe.

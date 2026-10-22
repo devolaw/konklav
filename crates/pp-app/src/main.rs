@@ -611,6 +611,14 @@ fn main() {
         drop(rt);
         std::process::exit(code);
     }
+    if let Some(i) = args.iter().position(|a| a == "--m9-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m9_live(&room));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
     if let Some(i) = args.iter().position(|a| a == "--m8-live") {
         let room = args.get(i + 1).cloned().unwrap_or_default();
         let board = args.get(i + 2).cloned().unwrap_or_default();
@@ -1438,6 +1446,125 @@ async fn m8_live(room: &str, board: &str, real_card: Option<String>) -> i32 {
     }
     let pass = real_ok && !tracked_before && !named_before && adopted && named_after && n_roots == 1 && untouched;
     println!("M8 RESULT: {}", if pass { "PASS" } else { "FAIL" });
+    shutdown_services().await;
+    (!pass) as i32
+}
+
+/// `pp-app --m9-live <room_id>`: live ROUTING test in ONE allowlisted hosted room. The owner-style request @mentions ONE
+/// member (control: Hermes must wake only that member for it). The continuation root quotes that request, so it contains the
+/// same mention; with the routing line the root must wake EVERY member. Compares who took a turn for each message.
+async fn m9_live(room: &str) -> i32 {
+    if room.is_empty() {
+        eprintln!("usage: pp-app --m9-live <room_id>");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist. Nothing was sent.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let b = match backend().await {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("backend: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let rooms = b.client.groups_list().await.unwrap_or_default();
+    let Some(r) = rooms.iter().find(|r| r.room_id == room) else {
+        eprintln!("room not found");
+        return 1;
+    };
+    let base = r.latest_seq.unwrap_or(0); // only look at events written by this run (the status has no cursor before arming)
+    let members: Vec<(String, String)> = r.members.iter().map(|m| (m.member_id.clone().unwrap_or_default(), m.handle.clone().unwrap_or_default())).collect();
+    log(&format!("members: {members:?}"));
+    let Some((first_id, first_handle)) = members.first().cloned() else { return 1 };
+    let request = format!("Patch Parliament routing test. @{first_handle} please answer in ONE short sentence; nobody creates Kanban cards; Chair: do not declare completion.");
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    let Ok(ComposeOutcome::Sent(ack)) = h.compose(&id, &request).await else {
+        eprintln!("compose failed");
+        return 1;
+    };
+    let compose_event = ack.event_id.clone();
+    let _ = h.arm(ArmRequest { chair: first_id.clone(), board: String::new(), target: ArmTarget::LatestHuman }).await;
+    log(&format!("armed; control message mentions only @{first_handle}"));
+    let goal = h.snapshot().goal_id.unwrap_or_default();
+    // who took a turn for a given discussion event (round 0)
+    let turns = |event_id: String| {
+        let client = &b.client;
+        async move {
+            let mut who: Vec<String> = vec![];
+            if let Ok(p) = client.groups_log(room, base, 200).await {
+                for e in p.events.iter().filter(|e| e.kind == "turn.settled") {
+                    let d = e.payload.get("discussion_event_id").and_then(|v| v.as_str()).unwrap_or("");
+                    let ri = e.payload.get("round_index").and_then(|v| v.as_i64()).unwrap_or(-1);
+                    if d == event_id && ri == 0 {
+                        if let Some(m) = e.payload.get("member_id").and_then(|v| v.as_str()) {
+                            if !who.contains(&m.to_string()) {
+                                who.push(m.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            who.sort();
+            who
+        }
+    };
+    let root_event = async {
+        let t = std::time::Instant::now();
+        while t.elapsed() < Duration::from_secs(420) {
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            if let Ok(p) = b.client.groups_log(room, base, 200).await {
+                if let Some(e) = p.events.iter().find(|e| e.kind == "message.user" && e.text().is_some_and(|t| t.starts_with("Patch Parliament continuation") && t.contains(&goal))) {
+                    return Some((e.event_id.clone(), e.text().unwrap_or("").to_string()));
+                }
+            }
+        }
+        None
+    }
+    .await;
+    let Some((root_id, root_text)) = root_event else {
+        log("no continuation root in time");
+        return 1;
+    };
+    let routing_line_present = root_text.contains("Routing: @everyone");
+    let quoted_mention = root_text.contains(&format!("@{first_handle}"));
+    log(&format!("root #1 posted; quotes the mention={quoted_mention}; routing line present={routing_line_present}"));
+    // let both discussions play out
+    let mut control: Vec<String> = vec![];
+    let mut root_turns: Vec<String> = vec![];
+    let t1 = std::time::Instant::now();
+    while t1.elapsed() < Duration::from_secs(360) {
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        control = turns(compose_event.clone()).await;
+        root_turns = turns(root_id.clone()).await;
+        if root_turns.len() >= members.len() {
+            break;
+        }
+    }
+    log(&format!("members that took a turn for the CONTROL message: {control:?}"));
+    log(&format!("members that took a turn for the ROOT: {root_turns:?}"));
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("stop={:?}", stop.ok()));
+    let pass = quoted_mention && routing_line_present && control == vec![first_id.clone()] && root_turns.len() == members.len();
+    println!("M9 RESULT: {}", if pass { "PASS" } else { "FAIL" });
     shutdown_services().await;
     (!pass) as i32
 }
