@@ -75,10 +75,24 @@ pub enum TrayState {
     Armed(usize),
     /// Something needs the owner (limit hit, errors, Hermes unreachable, unsaved state).
     Attention(usize),
+    /// A council member asked the owner something that is still unanswered (rooms count).
+    NeedsYou(usize),
 }
 
+/// Holds that are the normal resting state of an armed room, not problems.
+const BENIGN_HOLDS: [&str; 3] = ["no_change_wait:", "waiting_native:", "catching_up:"];
+
 pub fn needs_attention(s: &Status) -> bool {
-    s.limit_hit || s.save_uncertain || s.consecutive_failures >= 3 || (s.armed && s.last_error.is_some())
+    let real_error = s.armed && s.last_error.as_deref().is_some_and(|e| !BENIGN_HOLDS.iter().any(|b| e.starts_with(b)));
+    s.limit_hit || s.save_uncertain || s.consecutive_failures >= 3 || real_error
+}
+
+/// Like [`tray_state`], but a room with an unanswered question for the owner outranks everything else.
+pub fn tray_state_with_asks(statuses: &[Status], rooms_with_open_asks: usize) -> TrayState {
+    if rooms_with_open_asks > 0 {
+        return TrayState::NeedsYou(rooms_with_open_asks);
+    }
+    tray_state(statuses)
 }
 
 pub fn tray_state(statuses: &[Status]) -> TrayState {
@@ -98,6 +112,7 @@ pub fn tray_tooltip(s: TrayState) -> String {
     match s {
         TrayState::Idle => "Patch Parliament — idle".into(),
         TrayState::Armed(n) => format!("Patch Parliament — watching {n} room{}", if n == 1 { "" } else { "s" }),
+        TrayState::NeedsYou(n) => format!("Patch Parliament — {n} room{} waiting for your answer", if n == 1 { "" } else { "s" }),
         TrayState::Attention(n) => format!("Patch Parliament — {n} room{} need attention", if n == 1 { "" } else { "s" }),
     }
 }
@@ -127,6 +142,7 @@ mod tests {
             outstanding: None,
             target: None,
             goal_id: Some("g1".into()),
+            chair: None,
             board: None,
             tasks: vec![],
             rounds_used: 0,
@@ -214,5 +230,29 @@ mod tests {
         assert_eq!(tray_state(&[err_but_disarmed]), TrayState::Idle, "a disarmed room's old error is not an alarm");
         assert_eq!(tray_state(&[]), TrayState::Idle);
         assert!(tray_tooltip(TrayState::Attention(2)).contains("2 rooms need attention"));
+    }
+}
+
+#[cfg(test)]
+mod tray_tests {
+    use super::tests::st;
+    use super::*;
+
+    #[test]
+    fn an_unanswered_question_outranks_every_other_tray_state_and_resting_holds_are_not_problems() {
+        let mut quiet = st();
+        quiet.armed = true;
+        quiet.last_error = Some("no_change_wait: Council idle — no new decision; waiting for input or a linked result.".into());
+        assert!(!needs_attention(&quiet), "an idle council is not an attention state");
+        quiet.last_error = Some("waiting_native: the room is still working".into());
+        assert!(!needs_attention(&quiet));
+        quiet.last_error = Some("source_error: Room catch-up failed".into());
+        assert!(needs_attention(&quiet));
+        let mut limit = st();
+        limit.limit_hit = true;
+        assert_eq!(tray_state_with_asks(&[limit.clone()], 0), TrayState::Attention(1));
+        assert_eq!(tray_state_with_asks(&[limit], 2), TrayState::NeedsYou(2));
+        assert_eq!(tray_state_with_asks(&[], 0), TrayState::Idle);
+        assert!(tray_tooltip(TrayState::NeedsYou(1)).contains("1 room waiting for your answer"));
     }
 }

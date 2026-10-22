@@ -5,3 +5,4 @@ pub mod config;
 pub mod lock;
 pub mod notify;
 pub mod service;
+pub mod uistate;

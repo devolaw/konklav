@@ -60,3 +60,40 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .obs-row.adopt input { flex:1; font:inherit; padding:4px 6px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
 .adopt-chip, #adopt { font:inherit; padding:3px 10px; border-radius:6px; border:1px solid var(--acc); background:transparent; color:var(--acc); cursor:pointer; }
 #adopt:disabled { opacity:.5; cursor:default; }
+
+/* ───── reading aids: needs-you inbox, status strip, decisions, collapsed transcript ───── */
+.badge { margin-left:8px; background:#e84a4a; color:#fff; border-radius:10px; padding:0 7px; font-size:11px; font-weight:700; }
+.needsyou { border:1px solid #e84a4a; background:rgba(232,74,74,.08); border-radius:8px; padding:10px 14px; margin:0 0 10px; }
+.needsyou h3 { margin:0 0 6px; font-size:14px; color:#e84a4a; }
+.ask { padding:8px 0; border-top:1px solid var(--line); }
+.ask:first-of-type { border-top:none; }
+.askhead { font-size:12.5px; }
+.askq { font-size:14px; margin:4px 0 6px; white-space:pre-wrap; }
+.opts, .askbtns { display:flex; gap:6px; flex-wrap:wrap; margin:4px 0; }
+.needsyou button, .statusbar button, .filters button { font:inherit; font-size:12.5px; padding:3px 10px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+.needsyou .opt, .needsyou .reply { border-color:#e84a4a; color:#e84a4a; }
+.statusbar { border:1px solid var(--line); border-left-width:4px; border-radius:8px; padding:8px 14px; margin:0 0 10px; }
+.statusbar.needs { border-left-color:#e84a4a; }
+.statusbar.paused { border-left-color:#e8a23a; }
+.statusbar.working { border-left-color:#4ac883; }
+.statusbar.quiet { border-left-color:#8896ad; }
+.stat { font-weight:600; font-size:14px; }
+.stat-row { margin-top:4px; font-size:12.5px; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.stat-row .k { color:var(--mut); }
+.chip { display:inline-block; font-size:11px; font-weight:700; padding:1px 7px; border-radius:9px; border:1px solid var(--line); margin-left:6px; }
+.chip.v-green { background:#1f6f46; color:#fff; border-color:#1f6f46; }
+.chip.v-block, .chip.v-red { background:#a43232; color:#fff; border-color:#a43232; }
+.chip.v-yellow { background:#a97a16; color:#fff; border-color:#a97a16; }
+.chip.ask-chip { background:#e84a4a; color:#fff; border-color:#e84a4a; }
+.linkbtn { border:none !important; background:transparent !important; color:var(--acc) !important; text-decoration:underline; padding:0 4px !important; }
+.decisions { margin-top:6px; font-size:12.5px; }
+.decisions summary { cursor:pointer; color:var(--acc); }
+.dec { padding:3px 0; display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+.filters { display:flex; gap:6px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+.filters .fchip.on { background:var(--acc); color:var(--bg); border-color:var(--acc); }
+.msg.auto { opacity:.75; border-style:dashed; }
+.autoline { font-size:12.5px; display:flex; gap:6px; align-items:center; }
+.collapsedmsg .hl { font-weight:600; }
+.msg.asks { border-left:4px solid #e84a4a; }
+.msg.chairmsg { border-left:3px solid var(--acc); }
+.newmark { margin:-4px -4px 8px; padding:3px 8px; font-size:12px; font-weight:700; color:#fff; background:#3a6fd8; border-radius:6px; }

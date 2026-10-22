@@ -25,6 +25,9 @@ pub struct Config {
     /// macOS notifications for chair-done / attention / finished cards. Missing => on.
     #[serde(default = "default_true")]
     pub notifications: bool,
+    /// Rounds ask the council to write owner questions as `Ask-Owner:` lines and not to restate settled points. Missing => on.
+    #[serde(default = "default_true")]
+    pub ask_convention: bool,
 }
 
 fn default_round_limit() -> Option<u32> {
@@ -59,7 +62,7 @@ pub fn load(data_dir: &Path) -> Loaded {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { version: 0, send_allowlist: vec![], notes: vec![], hermes_bin: None, soft_round_limit: default_round_limit(), notifications: true }
+        Self { version: 0, send_allowlist: vec![], notes: vec![], hermes_bin: None, soft_round_limit: default_round_limit(), notifications: true, ask_convention: true }
     }
 }
 

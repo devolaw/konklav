@@ -11,6 +11,8 @@ BIN=./target/debug/pp-app
 export PP_DATA_DIR="$(mktemp -d)/pp"
 PF="$PP_DATA_DIR/hermes-serve.pid"
 alive() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null; }
+# the server gets SIGTERM and may need a moment under load: a leak is still a failure after 10 s
+gone_within() { for _ in $(seq 1 20); do alive "$1" || return 0; sleep 0.5; done; return 1; }
 srv() { head -1 "$PF" 2>/dev/null; }
 fail=0; check() { if [ "$2" = "ok" ]; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }
 ok() { [ $? = 0 ] && echo ok || echo no; }
@@ -20,7 +22,7 @@ sleep 16; S=$(srv)
 alive "$S" && [ -f "$PF" ]; check "owner running with server + pidfile" $(ok)
 $BIN --status | grep -q "RUNNING (pid $APP)"; check "--status reports the running app" $(ok)
 $BIN --status | grep -q "child of the running app"; check "--status reports the server as the app's child" $(ok)
-kill -TERM $APP; sleep 3
+kill -TERM $APP; gone_within "$S"; sleep 0.5
 ! alive "$S" && [ ! -f "$PF" ]; check "SIGTERM: no server, pidfile cleared" $(ok)
 $BIN --status | grep -q "NOT running"; check "--status reports not running after exit" $(ok)
 
@@ -41,7 +43,7 @@ alive "$AS" && [ "$(srv)" = "$AS" ]; check "first instance's server untouched by
 echo "$OUT" | grep -q "asked it to show its window"; check "second launch reached the first (raise-window request)" $(ok)
 $BIN --smoke | grep -q "ownership=Unverified"; check "diagnostic process is Unverified while owner runs" $(ok)
 alive "$AS"; check "diagnostic process did NOT kill the owner's server" $(ok)
-kill -TERM $A; sleep 3
+kill -TERM $A; gone_within "$AS"
 ! alive "$AS"; check "no server left after owner exits" $(ok)
 $BIN --smoke | grep -q "ownership=ProcessLock"; check "after owner exits, next process owns" $(ok)
 rm -rf "$(dirname "$PP_DATA_DIR")"

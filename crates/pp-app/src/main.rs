@@ -4,7 +4,10 @@ mod instance;
 mod markdown;
 mod notifier;
 mod observer_view;
+mod digestwatch;
+mod readview;
 mod roomform;
+mod uistore;
 mod trayimg;
 mod ui;
 
@@ -82,6 +85,8 @@ fn App() -> Element {
         // observation must outlive selection: re-attach to every room armed before the last exit
         if c.is_ok() {
             resume_armed().await;
+            // who is waiting for you, in every room (rail badges, tray, notifications) — read-only
+            tokio::spawn(digestwatch::run(pp_daemon::config::load(&data_dir()).config.notifications));
         }
         c
     });
@@ -96,6 +101,33 @@ fn App() -> Element {
     let mut notice = use_signal(|| None::<String>);
     // (text, client id) of a send whose reply was lost: retrying the same text reuses the id (idempotent).
     let mut pending_send = use_signal(|| None::<(String, String)>);
+    // reading aids: where you had reached when you opened this room, dismissals changed, badges from the background reader
+    let mut seen_at_open = use_signal(|| 0i64);
+    let mut ui_rev = use_signal(|| 0u32);
+    let mut badge_map = use_signal(std::collections::HashMap::<String, usize>::new);
+    use_future(move || async move {
+        loop {
+            badge_map.set(digestwatch::badges());
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
+    // "since you last looked" only advances while the window is actually showing this room
+    use_future(move || async move {
+        loop {
+            tokio::time::sleep(Duration::from_secs(6)).await;
+            let w = dioxus::desktop::window();
+            if !w.is_visible() {
+                continue;
+            }
+            if let (Some(k), Pane::Ready { lines, .. }) = (selected.peek().clone(), pane.peek().clone()) {
+                if k.starts_with("hosted:") {
+                    if let Some(seq) = pp_core::digest::dlines(&lines).iter().map(|l| l.seq).max() {
+                        uistore::mark_seen(&k, seq);
+                    }
+                }
+            }
+        }
+    });
 
     // `PP_UI_SELFTEST=<group name fragment>`: drive THIS window's real DOM (clicks/typing) and report to stdout.
     // Only meaningful with a throwaway PP_DATA_DIR whose allowlist contains the target room.
@@ -143,6 +175,7 @@ fn App() -> Element {
         match selected() {
             None => pane.set(Pane::Idle),
             Some(key) => {
+                seen_at_open.set(uistore::last_seen(&key));
                 pane.set(Pane::Loading);
                 if let Some(room) = key.strip_prefix("hosted:") {
                     show_hosted(room, pane, observer, handle).await;
@@ -182,7 +215,7 @@ fn App() -> Element {
         async move {
             let mut shown: Option<pp_daemon::notify::TrayState> = None;
             loop {
-                let state = pp_daemon::notify::tray_state(&backend::all_statuses());
+                let state = pp_daemon::notify::tray_state_with_asks(&backend::all_statuses(), digestwatch::rooms_needing_you());
                 if shown != Some(state) {
                     if let Some(t) = &tray {
                         let rgba = trayimg::render(state);
@@ -258,11 +291,52 @@ fn App() -> Element {
         }
     });
 
+    let _ = ui_rev();
+    let read = match (selected(), pane()) {
+        (Some(k), Pane::Ready { lines, .. }) => {
+            let hosted = k.starts_with("hosted:");
+            let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
+            let chair = observer().and_then(|o| o.chair);
+            let kk = k.clone();
+            Some(readview::build(&lines, chair.as_deref(), &k, hosted, seen_at_open(), now, &move |s| uistore::is_dismissed(&kk, s)))
+        }
+        _ => None,
+    };
+    let mut badges = badge_map();
+    if let (Some(k), Some(r)) = (selected(), &read) {
+        if k.starts_with("hosted:") {
+            if r.asks.is_empty() {
+                badges.remove(&k);
+            } else {
+                badges.insert(k, r.asks.len());
+            }
+        }
+    }
+
     rsx! {
         View {
             rail,
             selected: selected(),
             pane: pane(),
+            read: read.clone(),
+            badges,
+            on_reply: move |text: String| {
+                draft.set(text);
+                notice.set(Some("Reply drafted in the box below — edit it and press Send.".into()));
+                let _ = document::eval("setTimeout(() => document.getElementById('compose')?.focus(), 80);");
+            },
+            on_dismiss: move |seq: i64| {
+                if let Some(k) = selected() {
+                    uistore::dismiss(&k, seq);
+                    ui_rev += 1;
+                }
+            },
+            on_mark_read: move |_| {
+                if let (Some(k), Some(seq)) = (selected(), read.as_ref().map(|r| r.last_seq)) {
+                    uistore::mark_seen(&k, seq);
+                    seen_at_open.set(seq);
+                }
+            },
             observer: observer(),
             members,
             boards: match &*catalog.read_unchecked() { Some(Ok(c)) => c.boards.clone(), _ => vec![] },
@@ -508,16 +582,17 @@ fn owner_cli(args: &[String]) -> Option<i32> {
     if args.iter().any(|a| a == "--show-sends" || a == "--show-config") {
         let l = pp_daemon::config::load(&dir);
         println!(
-            "data dir: {}\nsend allowlist: {:?}{}\nsoft round limit: {}\nnotifications: {}",
+            "data dir: {}\nsend allowlist: {:?}{}\nsoft round limit: {}\nnotifications: {}\nask convention: {}",
             dir.display(),
             l.config.send_allowlist,
             if l.corrupt { "  (config.json is CORRUPT — treated as defaults)" } else { "" },
             l.config.soft_round_limit.map(|n| n.to_string()).unwrap_or_else(|| "off (unlimited)".into()),
-            if l.config.notifications { "on" } else { "off" }
+            if l.config.notifications { "on" } else { "off" },
+            if l.config.ask_convention { "on" } else { "off" }
         );
         return Some(0);
     }
-    for (flag, what) in [("--round-limit", "round"), ("--notifications", "notif")] {
+    for (flag, what) in [("--round-limit", "round"), ("--notifications", "notif"), ("--ask-convention", "ask")] {
         if let Some(i) = args.iter().position(|a| a == flag) {
             let Some(v) = args.get(i + 1).map(String::as_str) else {
                 eprintln!("usage: pp-app {flag} <{}>", if what == "round" { "N|off" } else { "on|off" });
@@ -534,6 +609,8 @@ fn owner_cli(args: &[String]) -> Option<i32> {
                         return Some(2);
                     }
                 },
+                ("ask", "on") => cfg.ask_convention = true,
+                ("ask", "off") => cfg.ask_convention = false,
                 ("notif", "on") => cfg.notifications = true,
                 ("notif", "off") => cfg.notifications = false,
                 _ => {
@@ -607,6 +684,22 @@ fn main() {
         let board = args.get(i + 2).cloned().unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(m5_live(&room, &board));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--digest") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(digest_cli(&room));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--m10-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m10_live(&room));
         kill_backend();
         drop(rt);
         std::process::exit(code);
@@ -973,6 +1066,29 @@ try {{
   report('Arm -> Pause button replaces Arm', armed, $('.obs-state')?.textContent);
   const marker = await until(() => $('#link-marker')?.textContent.includes('"board":"default"'));
   report('link line shows the chosen board', marker, $('#link-marker')?.textContent.slice(0, 90) ?? 'none');
+
+  // reading aids on a real transcript
+  report('status strip answers "do I need to do anything"', await until(() => $('#stat-line')?.textContent.length > 5), $('#stat-line')?.textContent ?? 'none');
+  report('filter chips are shown', !!$('#filters') && document.querySelectorAll('.fchip').length >= 4, '');
+  const autos = document.querySelectorAll('.msg.auto').length;
+  report('app rounds are collapsed to one line', document.querySelectorAll('.msg.auto .autoline').length === autos && document.querySelectorAll('.msg.auto > .body').length === 0, autos + ' app rounds');
+  const exp = document.querySelector('.expand');
+  if (exp) {{
+    const mid = exp.closest('.msg').id;
+    exp.click();
+    report('Show full message expands', !!(await until(() => document.querySelector('#' + mid + ' .collapse'))), mid);
+    const col = document.querySelector('#' + mid + ' .collapse');
+    if (col) col.click();
+    report('Collapse folds it again', !!(await until(() => document.querySelector('#' + mid + ' .expand'))), mid);
+  }}
+  const before = document.querySelectorAll('.log .msg').length;
+  [...document.querySelectorAll('.fchip')].find(b => b.textContent === 'Needs you').click();
+  await sleep(400);
+  const after = document.querySelectorAll('.log .msg').length;
+  report('Needs you filter narrows the transcript', after < before, before + ' -> ' + after);
+  [...document.querySelectorAll('.fchip')].find(b => b.textContent === 'All').click();
+  await sleep(400);
+  report('All restores it', document.querySelectorAll('.log .msg').length === before, '');
 
   // adopt a card by id (read-only lookups only: bad and unknown ids change nothing)
   report('Adopt box is offered when armed with a board', !!($('#adopt-id') && $('#adopt')), '');
@@ -1565,6 +1681,137 @@ async fn m9_live(room: &str) -> i32 {
     log(&format!("stop={:?}", stop.ok()));
     let pass = quoted_mention && routing_line_present && control == vec![first_id.clone()] && root_turns.len() == members.len();
     println!("M9 RESULT: {}", if pass { "PASS" } else { "FAIL" });
+    shutdown_services().await;
+    (!pass) as i32
+}
+
+/// `pp-app --digest <room_id>`: READ-ONLY. Prints what the reading aids would show for a hosted room.
+async fn digest_cli(room: &str) -> i32 {
+    use pp_core::digest::*;
+    if room.is_empty() {
+        eprintln!("usage: pp-app --digest <room_id>");
+        return 2;
+    }
+    let (lines, _) = match load_transcript(format!("hosted:{room}")).await {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("cannot read {room}: {e}");
+            return 1;
+        }
+    };
+    let dl = dlines(&lines);
+    let chair = chair_of(room);
+    let d = analyze(&dl, chair.as_deref());
+    println!("room {room}: {} messages, last seq {}, last human seq {}", dl.len(), d.last_seq, d.last_human_seq);
+    println!("chair: {:?}{}", d.chair, if d.chair_inferred { " (inferred from verdicts)" } else { "" });
+    println!("open asks: {}   (answered/superseded: {}, other owner tags since your last message: {})", d.open_asks.len(), d.answered_or_superseded, d.mentions.len());
+    for a in &d.open_asks {
+        println!("  ASK seq {} by {} {}{} reminders={}\n      {}", a.seq, short_author(&a.asker), if a.explicit { "[explicit] " } else { "" }, if a.options.is_empty() { String::new() } else { format!("options={:?}", a.options) }, a.reminders, a.question);
+    }
+    println!("verdicts: {}", d.verdicts.len());
+    for v in d.verdicts.iter().rev().take(5).collect::<Vec<_>>().into_iter().rev() {
+        println!("  seq {} {} — {}", v.seq, v.kind, v.headline);
+    }
+    let rows = row_metas(&dl, &d);
+    let long = rows.iter().filter(|r| r.long).count();
+    let autos = rows.iter().filter(|r| r.kind == RowKind::AutoRound).count();
+    let words: usize = rows.iter().filter(|r| r.kind == RowKind::Member).map(|r| r.words).sum();
+    println!("rows: {} total, {} app rounds collapsed to one line, {} long messages collapsed, {} council words", rows.len(), autos, long.saturating_sub(autos), words);
+    0
+}
+
+/// `pp-app --m10-live <room_id>`: live REPLY-STYLE test in ONE allowlisted hosted room. The request needs a decision only the human
+/// can make. Prints what the council did after the app's round (did anyone write an `Ask-Owner:` line, how many messages/words) and
+/// what the reading aids make of it. Deterministic check: the round carries the convention exactly when the config says so.
+/// The council's behaviour is a model's, so it is reported, not asserted.
+async fn m10_live(room: &str) -> i32 {
+    use pp_core::digest::{analyze, dlines, explicit_ask};
+    if room.is_empty() {
+        eprintln!("usage: pp-app --m10-live <room_id>");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist. Nothing was sent.");
+        return 3;
+    }
+    let want_convention = pp_daemon::config::load(&data_dir()).config.ask_convention;
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let b = match backend().await {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("backend: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let base = b.client.groups_list().await.ok().and_then(|rs| rs.into_iter().find(|r| r.room_id == room)).and_then(|r| r.latest_seq).unwrap_or(0);
+    log(&format!("reply-style convention in rounds: {}", if want_convention { "ON" } else { "OFF" }));
+    let request = "Patch Parliament reply-style test. We must choose between plan A (ship Friday) and plan B (wait for the audit). Only the human owner can choose. Each member: at most three sentences. Chair: ask the owner to choose and do not declare completion.";
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
+        eprintln!("compose failed");
+        return 1;
+    }
+    let _ = h.arm(ArmRequest { chair: "m-chair".into(), board: String::new(), target: ArmTarget::LatestHuman }).await;
+    let fetch = || async {
+        let mut all = vec![];
+        let mut since = base;
+        for _ in 0..10 {
+            let Ok(p) = b.client.groups_log(room, since, 200).await else { break };
+            let lines = pp_hermes::groups::lines_from_events(&p.events);
+            all.extend(lines);
+            if !p.has_more || p.cursor <= since {
+                break;
+            }
+            since = p.cursor;
+        }
+        all
+    };
+    let mut round_text: Option<String> = None;
+    while t0.elapsed() < Duration::from_secs(420) {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        round_text = fetch().await.into_iter().find(|l| l.is_user && l.text.starts_with("Patch Parliament continuation")).map(|l| l.text);
+        if round_text.is_some() {
+            break;
+        }
+    }
+    let Some(round) = round_text else {
+        log("no continuation round in time");
+        return 1;
+    };
+    let has = round.contains("Ask-Owner:");
+    log(&format!("round #1 posted; contains the Ask-Owner convention: {has}"));
+    tokio::time::sleep(Duration::from_secs(150)).await; // let the council answer the round
+    let lines = fetch().await;
+    let dl = dlines(&lines);
+    let d = analyze(&dl, Some("m-chair"));
+    let members: Vec<_> = lines.iter().filter(|l| !l.is_user).collect();
+    let explicit_msgs = members.iter().filter(|l| explicit_ask(&l.text).is_some()).count();
+    let words: usize = members.iter().map(|l| l.text.split_whitespace().count()).sum();
+    log(&format!("council messages since the request: {} (~{} words); with an Ask-Owner line: {}", members.len(), words, explicit_msgs));
+    for a in &d.open_asks {
+        log(&format!("reading aid sees an OPEN ASK by {}: {}{} -> {}", pp_core::digest::short_author(&a.asker), if a.explicit { "[explicit] " } else { "[inferred] " }, if a.options.is_empty() { String::new() } else { format!("options {:?} ", a.options) }, a.question));
+    }
+    log(&format!("open asks seen by the reading aids: {}", d.open_asks.len()));
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("stop={:?}", stop.ok()));
+    let pass = has == want_convention;
+    println!("M10 RESULT: {} (convention text matches the config; the council's use of it is data, shown above)", if pass { "PASS" } else { "FAIL" });
     shutdown_services().await;
     (!pass) as i32
 }

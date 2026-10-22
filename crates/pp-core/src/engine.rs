@@ -119,6 +119,8 @@ pub struct Engine<C: Clock> {
     clock: C,
     windows: HashMap<String, Vec<RoomEvent>>,
     attention: Vec<Attention>,
+    /// Roots ask the council to phrase owner questions as `Ask-Owner:` lines (see `root::ASK_CONVENTION`).
+    pub ask_convention: bool,
 }
 
 fn text_of(e: &RoomEvent) -> Option<String> {
@@ -136,7 +138,7 @@ fn disarm_name(r: Option<DisarmReason>) -> &'static str {
 
 impl<C: Clock> Engine<C> {
     pub fn new(store: Store, clock: C) -> Self {
-        Self { store, clock, windows: HashMap::new(), attention: vec![] }
+        Self { store, clock, windows: HashMap::new(), attention: vec![], ask_convention: true }
     }
 
     pub fn clock(&self) -> &C {
@@ -857,6 +859,7 @@ impl<C: Clock> Engine<C> {
         let events = &ctx.catchup.events;
         let skip = events.len().saturating_sub(8);
         let facts = RootFacts {
+            ask_convention: self.ask_convention,
             link_line: Some(rec.board.as_str()).filter(|b| !b.is_empty()).map(|bd| crate::root::link_line(&rec.goal_id, &b.room_id, bd)),
             recent_room_refs: events
                 .iter()

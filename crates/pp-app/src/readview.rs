@@ -1,0 +1,237 @@
+//! Props for the reading aids (needs-you inbox, status strip, decisions, collapsed/filtered transcript). Pure.
+use crate::observer_view::ObserverView;
+use pp_contracts::Line;
+use pp_core::digest::{analyze, dlines, first_unread_seq, row_metas, short_author, unread, Digest, RowMeta};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AskView {
+    pub seq: i64,
+    pub asker: String,
+    pub question: String,
+    pub options: Vec<String>,
+    pub waiting: String,
+    pub reminders: u32,
+    pub explicit: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VerdictView {
+    pub seq: i64,
+    pub kind: String,
+    pub detail: String,
+    pub who: String,
+    pub when: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReadView {
+    pub key: String,
+    pub hosted: bool,
+    pub rows: Vec<RowMeta>,
+    pub asks: Vec<AskView>,
+    /// Owner tagged outside any question since their last message.
+    pub mentions: usize,
+    /// Newest first, at most [`MAX_VERDICTS`].
+    pub verdicts: Vec<VerdictView>,
+    pub unread_messages: usize,
+    pub unread_words: usize,
+    /// Where the "new since you last looked" line goes.
+    pub marker_seq: Option<i64>,
+    pub last_seq: i64,
+    /// Distinct council speakers (for the hide-a-member chips).
+    pub speakers: Vec<String>,
+    pub chair: Option<String>,
+    pub chair_inferred: bool,
+    /// Seconds since the last council (non-human) message, if any.
+    pub quiet_secs: Option<i64>,
+}
+
+pub const MAX_VERDICTS: usize = 12;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Filter {
+    All,
+    Chair,
+    NeedsYou,
+    Cards,
+}
+
+/// Your own messages are always kept so the thread still reads as a conversation.
+pub fn visible(m: &RowMeta, f: Filter, hidden: &[String]) -> bool {
+    use pp_core::digest::RowKind::*;
+    if m.kind == Member && hidden.contains(&m.author) {
+        return false;
+    }
+    match f {
+        Filter::All => true,
+        Filter::Chair => m.chair || m.kind == Human,
+        Filter::NeedsYou => m.asks_you || m.mentions_you || m.kind == Human,
+        Filter::Cards => !m.cards.is_empty() || m.kind == AutoRound || m.kind == Human,
+    }
+}
+
+pub fn waiting(at: f64, now: f64) -> String {
+    let s = (now - at).max(0.0) as i64;
+    match s {
+        0..=59 => "just now".into(),
+        60..=3599 => format!("{} min", s / 60),
+        3600..=86_399 => format!("{} h {:02} min", s / 3600, (s % 3600) / 60),
+        _ => format!("{} d {} h", s / 86_400, (s % 86_400) / 3600),
+    }
+}
+
+/// `dismissed(seq)` says whether the owner dismissed that question. `last_seen` is the seq the owner had reached when
+/// they opened the room (hosted only; Desktop mirrors have unstable positions, so they get no "new" marker).
+pub fn build(lines: &[Line], chair: Option<&str>, key: &str, hosted: bool, last_seen: i64, now: f64, dismissed: &dyn Fn(i64) -> bool) -> ReadView {
+    let dl = dlines(lines);
+    let d: Digest = analyze(&dl, chair);
+    let rows = row_metas(&dl, &d);
+    let asks = d
+        .open_asks
+        .iter()
+        .filter(|a| !dismissed(a.seq))
+        .map(|a| AskView { seq: a.seq, asker: short_author(&a.asker), question: a.question.clone(), options: a.options.clone(), waiting: waiting(a.at, now), reminders: a.reminders, explicit: a.explicit })
+        .collect();
+    let verdicts = d
+        .verdicts
+        .iter()
+        .rev()
+        .take(MAX_VERDICTS)
+        .map(|v| VerdictView { seq: v.seq, kind: v.kind.clone(), detail: v.detail(), who: short_author(&v.author), when: waiting(v.at, now) })
+        .collect();
+    let mut speakers: Vec<String> = vec![];
+    for l in dl.iter().filter(|l| !l.is_user) {
+        let a = short_author(&l.author);
+        if !speakers.contains(&a) {
+            speakers.push(a);
+        }
+    }
+    let u = if hosted { unread(&dl, last_seen) } else { Default::default() };
+    ReadView {
+        key: key.to_string(),
+        hosted,
+        asks,
+        mentions: d.mentions.len(),
+        verdicts,
+        unread_messages: u.messages,
+        unread_words: u.words,
+        marker_seq: if hosted && last_seen > 0 { first_unread_seq(&dl, last_seen) } else { None },
+        last_seq: d.last_seq,
+        speakers,
+        chair: d.chair.as_deref().map(short_author),
+        chair_inferred: d.chair_inferred,
+        quiet_secs: dl.iter().rev().find(|l| !l.is_user).map(|l| (now - l.at).max(0.0) as i64),
+        rows,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    NeedsYou,
+    Paused,
+    Working,
+    Quiet,
+}
+
+/// One sentence that answers "do I need to do anything?".
+pub fn status_line(r: &ReadView, obs: Option<&ObserverView>) -> (Tone, String) {
+    let n = r.asks.len();
+    if n > 0 {
+        return (Tone::NeedsYou, format!("Waiting for you — {n} open question{}", if n == 1 { "" } else { "s" }));
+    }
+    if let Some(o) = obs {
+        if o.limit_hit {
+            return (Tone::Paused, "Paused at the round limit — press Continue to let the council go on".into());
+        }
+        if o.armed && o.cards_running > 0 {
+            return (Tone::Working, format!("Nothing needs you — the council is waiting on {} running card{}", o.cards_running, if o.cards_running == 1 { "" } else { "s" }));
+        }
+    }
+    match r.quiet_secs {
+        Some(s) if s < 180 => (Tone::Working, "Nothing needs you — the council is active".into()),
+        Some(_) => (Tone::Quiet, "Nothing needs you right now — the council is quiet".into()),
+        None => (Tone::Quiet, "No council messages yet".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn l(seq: i64, who: &str, user: bool, t: &str, at: f64) -> Line {
+        Line { id: format!("room:{seq}"), author: if user { "You".into() } else { format!("member:m-{who}") }, is_user: user, text: t.into(), at }
+    }
+
+    fn room() -> Vec<Line> {
+        vec![
+            l(1, "", true, "build it", 1000.0),
+            l(2, "lead", false, "**GREEN — go.**\n\nok", 1010.0),
+            l(3, "lead", false, "@user, **yes or no: may we ship?**", 1100.0),
+            l(4, "router", false, "@user @lead — logged.", 1110.0),
+        ]
+    }
+
+    #[test]
+    fn build_projects_asks_verdicts_unread_and_marker() {
+        let r = build(&room(), Some("m-lead"), "hosted:r", true, 2, 1100.0 + 125.0, &|_| false);
+        assert_eq!(r.asks.len(), 1);
+        assert_eq!((r.asks[0].seq, r.asks[0].asker.as_str(), r.asks[0].waiting.as_str(), r.asks[0].reminders), (3, "lead", "2 min", 1));
+        assert!(r.asks[0].question.starts_with("yes or no: may we ship?"));
+        assert_eq!(r.verdicts.len(), 1);
+        assert_eq!((r.verdicts[0].kind.as_str(), r.verdicts[0].detail.as_str()), ("GREEN", "go."));
+        assert_eq!((r.unread_messages, r.marker_seq), (2, Some(3)));
+        assert_eq!(r.speakers, vec!["lead", "router"]);
+        assert_eq!(r.chair.as_deref(), Some("lead"));
+        assert_eq!(r.rows.len(), 4);
+    }
+
+    #[test]
+    fn dismissed_asks_disappear_and_mirrors_get_no_unread_marker() {
+        let r = build(&room(), Some("m-lead"), "hosted:r", true, 0, 2000.0, &|s| s == 3);
+        assert!(r.asks.is_empty());
+        assert_eq!(r.marker_seq, None, "never opened before: no marker, everything is new");
+        assert_eq!(r.unread_messages, 3);
+        let m = build(&room(), None, "mirror:x", false, 2, 2000.0, &|_| false);
+        assert_eq!((m.unread_messages, m.marker_seq), (0, None));
+    }
+
+    #[test]
+    fn filters_keep_your_own_messages_and_hide_only_what_was_asked() {
+        let r = build(&room(), Some("m-lead"), "k", true, 0, 2000.0, &|_| false);
+        let vis = |f: Filter, hidden: &[String]| r.rows.iter().filter(|m| visible(m, f, hidden)).map(|m| m.seq).collect::<Vec<_>>();
+        assert_eq!(vis(Filter::All, &[]), vec![1, 2, 3, 4]);
+        assert_eq!(vis(Filter::Chair, &[]), vec![1, 2, 3], "the Chair's messages + yours");
+        assert_eq!(vis(Filter::NeedsYou, &[]), vec![1, 3, 4], "the open question and anything that tagged you");
+        assert_eq!(vis(Filter::Cards, &[]), vec![1]);
+        assert_eq!(vis(Filter::All, &["router".to_string()]), vec![1, 2, 3]);
+        assert_eq!(vis(Filter::All, &["You".to_string()]), vec![1, 2, 3, 4], "you cannot hide yourself");
+    }
+
+    #[test]
+    fn waiting_time_reads_naturally() {
+        assert_eq!(waiting(100.0, 130.0), "just now");
+        assert_eq!(waiting(0.0, 125.0), "2 min");
+        assert_eq!(waiting(0.0, 3600.0 * 2.0 + 600.0), "2 h 10 min");
+        assert_eq!(waiting(0.0, 86_400.0 * 3.0 + 7200.0), "3 d 2 h");
+        assert_eq!(waiting(500.0, 100.0), "just now", "clock skew never goes negative");
+    }
+
+    #[test]
+    fn the_status_line_answers_do_i_need_to_do_anything() {
+        let mut r = build(&room(), Some("m-lead"), "k", true, 0, 1200.0, &|_| false);
+        assert_eq!(status_line(&r, None), (Tone::NeedsYou, "Waiting for you — 1 open question".into()));
+        r.asks.clear();
+        assert_eq!(status_line(&r, None).0, Tone::Working, "last council message was 90 s ago");
+        let r2 = build(&room(), Some("m-lead"), "k", true, 0, 5000.0, &|s| s == 3);
+        assert_eq!(status_line(&r2, None), (Tone::Quiet, "Nothing needs you right now — the council is quiet".into()));
+        let mut o = crate::observer_view::from_status(&crate::observer_view::tests::base());
+        o.limit_hit = true;
+        assert_eq!(status_line(&r2, Some(&o)).0, Tone::Paused);
+        o.limit_hit = false;
+        o.armed = true;
+        o.cards_running = 2;
+        assert!(status_line(&r2, Some(&o)).1.contains("2 running cards"));
+        let empty = build(&[], None, "k", true, 0, 0.0, &|_| false);
+        assert_eq!(status_line(&empty, None).1, "No council messages yet");
+    }
+}

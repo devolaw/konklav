@@ -27,6 +27,12 @@ pub struct ObserverView {
     pub continue_by: u32,
     /// Armed with a board: the owner can adopt cards by id.
     pub adopt_ok: bool,
+    pub armed: bool,
+    /// Linked cards that are not finished (todo/ready/running/…) and how many are linked at all.
+    pub cards_running: usize,
+    pub cards_total: usize,
+    /// Chair bound when the goal was armed (member id).
+    pub chair: Option<String>,
     /// Card ids named in the room that are not tracked yet (one-click adopt).
     pub mentioned: Vec<String>,
 }
@@ -156,6 +162,10 @@ pub fn from_status(s: &Status) -> ObserverView {
         limit_hit: s.limit_hit,
         continue_by: CONTINUE_BY,
         adopt_ok: s.armed && s.board.is_some(),
+        armed: s.armed,
+        cards_running: s.tasks.iter().filter(|t| t.status.as_deref().is_some_and(|st| !matches!(st, "done" | "blocked" | "archived"))).count(),
+        cards_total: s.tasks.len(),
+        chair: s.chair.clone(),
         mentioned: s.mentioned_cards.clone(),
         tasks: s
             .tasks
@@ -169,12 +179,12 @@ pub fn from_status(s: &Status) -> ObserverView {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use pp_core::model::Attention;
     use pp_daemon::service::TargetView;
 
-    fn base() -> Status {
+    pub(crate) fn base() -> Status {
         Status {
             room_id: "r".into(),
             phase: Phase::Idle,
@@ -193,6 +203,7 @@ mod tests {
             outstanding: None,
             target: None,
             goal_id: None,
+            chair: None,
             board: None,
             tasks: vec![],
             rounds_used: 0,

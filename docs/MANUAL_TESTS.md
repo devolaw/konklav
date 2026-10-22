@@ -65,3 +65,12 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 - A1. Armed room with a board: type a card id in "Adopt a card" → "Now tracking …" and the card appears under Linked cards; a
   finished card's result reaches the council in the next round. The card itself is unchanged (check `hermes kanban show <id>`).
 - A2. A card id mentioned by a council member appears under "Named in the room"; Track adopts it and the suggestion disappears.
+
+## Reading aids
+- Q1. Open a busy room: the strip under the room name says whether anything needs you; app rounds are one-liners; long messages show a
+  headline with "Show full message"; the filter chips (All / Chair / Needs you / Cards) narrow the thread.
+- Q2. When a council member asks you something (Chair tagging @user with a question, or an `Ask-Owner:` line): a red "Needs you" card
+  appears, the room gets a red badge in the list, the tray dot turns red and one notification appears (also while the window is closed).
+  Reply drafts into "Send as you"; answering in the room (or Dismiss) clears it.
+- Q3. Close the app window for a while, reopen: a blue "New since you last looked" line marks where the new messages begin.
+- Q4. `pp-app --ask-convention off` then restart: rounds no longer contain the "Reply style" paragraph.

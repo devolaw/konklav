@@ -7,6 +7,7 @@ const BG: [u8; 4] = [32, 38, 56, 255];
 const DOT: [u8; 4] = [120, 200, 160, 255];
 pub const ARMED: [u8; 4] = [80, 210, 120, 255];
 pub const ATTENTION: [u8; 4] = [255, 160, 0, 255];
+pub const NEEDS_YOU: [u8; 4] = [235, 70, 70, 255];
 
 fn put(buf: &mut [u8], x: i32, y: i32, c: [u8; 4]) {
     if x >= 0 && y >= 0 && (x as u32) < SIZE && (y as u32) < SIZE {
@@ -52,6 +53,7 @@ pub fn render(state: TrayState) -> Vec<u8> {
         TrayState::Idle => None,
         TrayState::Armed(_) => Some(ARMED),
         TrayState::Attention(_) => Some(ATTENTION),
+        TrayState::NeedsYou(_) => Some(NEEDS_YOU),
     };
     if let Some(c) = colour {
         disc(&mut buf, STATUS_CENTRE.0 as f32, STATUS_CENTRE.1 as f32, 8.0, [255, 255, 255, 255]);

@@ -155,6 +155,12 @@ fn state_path(room_id: &str) -> PathBuf {
     data_dir().join("state").join(format!("{safe}.v1.json"))
 }
 
+/// The Chair bound when the room was armed (None = never armed / no Chair chosen). Reads the state file only.
+pub fn chair_of(room_id: &str) -> Option<String> {
+    let store = filestore::load(&state_path(room_id));
+    store.record(&binding_for(room_id)).map(|r| r.chair_member_id.clone()).filter(|c| !c.is_empty())
+}
+
 /// Local profiles for the member picker (read-only).
 pub async fn load_profiles() -> Result<Vec<pp_hermes::groups::ProfileInfo>, String> {
     let b = backend().await?;
@@ -210,7 +216,9 @@ pub async fn ensure_service(room_id: &str) -> Result<Handle, String> {
         Some(KanbanBoardPort::new(&b.http_base, &b.token, board)),
         FilePersist::new(&path),
     );
-    runner.set_round_limit(pp_daemon::config::load(&data_dir()).config.soft_round_limit);
+    let cfg = pp_daemon::config::load(&data_dir()).config;
+    runner.set_round_limit(cfg.soft_round_limit);
+    runner.engine.ask_convention = cfg.ask_convention;
     let h = service::spawn(runner, b.ownership);
     let existing = {
         let mut g = SERVICES.lock().unwrap();

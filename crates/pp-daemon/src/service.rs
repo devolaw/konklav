@@ -55,6 +55,8 @@ pub struct Status {
     pub outstanding: Option<(String, RootOutcome)>,
     pub target: Option<TargetView>,
     pub goal_id: Option<String>,
+    /// Chair bound when the goal was armed (member id), if any.
+    pub chair: Option<String>,
     pub board: Option<String>,
     /// Enrolled linked cards (read-only view; None title/status = unreadable).
     pub tasks: Vec<TaskView>,
@@ -198,6 +200,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
                 self.st.pending = r.pending_terminals.len() + r.pending_board_events.len();
                 self.st.outstanding = r.outstanding_root.as_ref().map(|o| (o.client_event_id.clone(), o.outcome));
                 self.st.goal_id = Some(r.goal_id.clone());
+                self.st.chair = Some(r.chair_member_id.clone()).filter(|c| !c.is_empty());
                 self.st.board = Some(r.board.clone()).filter(|b| !b.is_empty());
                 self.st.target = r.target.as_ref().map(|t| TargetView { event_id: t.original_event_id.clone(), text: t.original_text.clone(), followups: t.followup_event_ids.len() });
             }
@@ -207,6 +210,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
                 self.st.outstanding = None;
                 self.st.target = None;
                 self.st.goal_id = None;
+                self.st.chair = None;
                 self.st.board = None;
                 self.st.tasks.clear();
             }
@@ -290,6 +294,7 @@ where
         outstanding: None,
         target: None,
         goal_id: None,
+        chair: None,
         board: None,
         tasks: vec![],
         rounds_used: 0,

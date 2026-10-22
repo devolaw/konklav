@@ -1,5 +1,7 @@
 use crate::markdown;
 use crate::observer_view::ObserverView;
+use crate::readview::{status_line, visible, Filter, ReadView, Tone};
+use std::collections::HashMap;
 use crate::roomform::{FormEvent, RoomForm, Source};
 use dioxus::prelude::*;
 use pp_contracts::{GroupSource, GroupSummary, Line};
@@ -61,6 +63,117 @@ pub struct ViewProps {
     pub on_form: EventHandler<FormEvent>,
     pub on_form_submit: EventHandler<()>,
     pub on_form_cancel: EventHandler<()>,
+    /// Reading aids for the selected room (None until the transcript is loaded).
+    pub read: Option<ReadView>,
+    /// Group key -> open questions waiting for the owner (rail badges).
+    pub badges: HashMap<String, usize>,
+    /// Prefill the compose box (question reply / option click).
+    pub on_reply: EventHandler<String>,
+    pub on_dismiss: EventHandler<i64>,
+    pub on_mark_read: EventHandler<()>,
+}
+
+pub fn new_label(n: usize) -> String {
+    format!("New since you last looked ({n} message{})", if n == 1 { "" } else { "s" })
+}
+
+fn toggle(v: &mut Vec<i64>, s: i64) {
+    if let Some(p) = v.iter().position(|x| *x == s) {
+        v.remove(p);
+    } else {
+        v.push(s);
+    }
+}
+
+#[component]
+fn NeedsYou(read: ReadView, can_reply: bool, on_reply: EventHandler<String>, on_dismiss: EventHandler<i64>, on_jump: EventHandler<i64>) -> Element {
+    rsx! {
+        if !read.asks.is_empty() || read.mentions > 0 {
+            section { class: "needsyou", id: "needs-you",
+                if !read.asks.is_empty() {
+                    h3 { "Needs you ({read.asks.len()})" }
+                }
+                for a in read.asks.clone() {
+                    div { class: "ask", key: "{a.seq}", id: "ask-{a.seq}",
+                        div { class: "askhead",
+                            strong { "{a.asker}" }
+                            span { class: "muted", " asked · waiting {a.waiting}" }
+                            if a.reminders > 0 { span { class: "chip", "reminded {a.reminders}×" } }
+                            if a.explicit { span { class: "chip", "marked as a question" } }
+                        }
+                        div { class: "askq", "{a.question}" }
+                        if !a.options.is_empty() && can_reply {
+                            div { class: "opts",
+                                for o in a.options.clone() {
+                                    button { class: "opt", key: "{o}", onclick: { let o = o.clone(); move |_| on_reply.call(o.clone()) }, "{o}" }
+                                }
+                            }
+                        }
+                        div { class: "askbtns",
+                            if can_reply { button { class: "reply", onclick: { let who = a.asker.clone(); move |_| on_reply.call(format!("Re {who}: ")) }, "Reply" } }
+                            button { class: "jump", onclick: { let s = a.seq; move |_| on_jump.call(s) }, "Show message" }
+                            button { class: "dismiss", onclick: { let s = a.seq; move |_| on_dismiss.call(s) }, "Dismiss" }
+                        }
+                    }
+                }
+                if !read.asks.is_empty() && !can_reply {
+                    div { class: "obs-note", "Answering from here needs sending to be allowed for this room (pp-app --allow-sends <room_id>), or answer in the Desktop app." }
+                }
+                if read.mentions > 0 {
+                    div { class: "muted", id: "tagged", "Also tagged you {read.mentions}× without a question." }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn StatusStrip(read: ReadView, observer: Option<ObserverView>, on_mark_read: EventHandler<()>, on_jump: EventHandler<i64>) -> Element {
+    let (tone, text) = status_line(&read, observer.as_ref());
+    let tone_class = match tone {
+        Tone::NeedsYou => "needs",
+        Tone::Paused => "paused",
+        Tone::Working => "working",
+        Tone::Quiet => "quiet",
+    };
+    let latest = read.verdicts.first().cloned();
+    rsx! {
+        section { class: "statusbar {tone_class}", id: "statusbar",
+            div { class: "stat", id: "stat-line", "{text}" }
+            if let Some(v) = latest {
+                div { class: "stat-row",
+                    span { class: "k", "Chair's latest verdict" }
+                    span { class: "chip v-{v.kind.to_lowercase()}", "{v.kind}" }
+                    span { "{v.detail}" }
+                    span { class: "muted", " · {v.when} ago" }
+                    button { class: "linkbtn", onclick: { let s = v.seq; move |_| on_jump.call(s) }, "show" }
+                }
+            }
+            if let Some(c) = read.chair.clone() {
+                div { class: "stat-row muted", id: "chair-line", if read.chair_inferred { "Chair: {c} (guessed from who issues GREEN/BLOCK verdicts)" } else { "Chair: {c}" } }
+            }
+            if read.unread_messages > 0 && read.hosted {
+                div { class: "stat-row",
+                    span { class: "chip", id: "unread", "{read.unread_messages} new" }
+                    span { class: "muted", " ≈{read.unread_words} words from the council since you last looked" }
+                    button { class: "linkbtn", id: "mark-read", onclick: move |_| on_mark_read.call(()), "Mark all read" }
+                }
+            }
+            if read.verdicts.len() > 1 {
+                details { class: "decisions", id: "decisions",
+                    summary { "Chair's decisions ({read.verdicts.len()})" }
+                    for v in read.verdicts.clone() {
+                        div { class: "dec", key: "{v.seq}",
+                            span { class: "chip v-{v.kind.to_lowercase()}", "{v.kind}" }
+                            span { "{v.detail}" }
+                            span { class: "muted", " · {v.when} ago" }
+                            button { class: "linkbtn", onclick: { let s = v.seq; move |_| on_jump.call(s) }, "show" }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 #[component]
@@ -117,6 +230,20 @@ pub fn View(props: ViewProps) -> Element {
     // render: the first render happens before a room is selected, so a value computed once would stay empty.
     let mut chair_pick = use_signal(|| None::<String>);
     let mut adopt_text = use_signal(String::new);
+    let mut expanded = use_signal(Vec::<i64>::new);
+    let mut filter = use_signal(|| Filter::All);
+    let mut hidden = use_signal(Vec::<String>::new);
+    let on_jump = use_callback(move |seq: i64| {
+        expanded.with_mut(|v| {
+            if !v.contains(&seq) {
+                v.push(seq)
+            }
+        });
+        spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            let _ = document::eval(&format!("document.getElementById('m-{seq}')?.scrollIntoView({{block:'center'}});"));
+        });
+    });
     let chair = chair_pick().unwrap_or_else(|| default_chair(&props.members));
     let is_mirror = props.selected.as_deref().is_some_and(|k| k.starts_with("mirror:"));
     rsx! {
@@ -139,7 +266,9 @@ pub fn View(props: ViewProps) -> Element {
                                         let k = g.key.clone();
                                         move |_| props.on_select.call(k.clone())
                                     },
-                                    div { class: "name", "{g.name}" }
+                                    div { class: "name", "{g.name}"
+                                        if let Some(n) = props.badges.get(&g.key).copied().filter(|n| *n > 0) { span { class: "badge", title: "{n} question(s) waiting for you", "{n}" } }
+                                    }
                                     div { class: "meta", "{source_label(g.source)} · {g.members} members" }
                                 }
                             }
@@ -156,6 +285,10 @@ pub fn View(props: ViewProps) -> Element {
                     Pane::Loading => rsx! { p { class: "muted", "Loading…" } },
                     Pane::Failed(e) => rsx! { p { class: "err", "{e}" } },
                     Pane::Ready { lines, omitted } => rsx! {
+                        if let Some(r) = props.read.clone() {
+                            NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_dismiss: props.on_dismiss, on_jump }
+                            StatusStrip { read: r, observer: props.observer.clone(), on_mark_read: props.on_mark_read, on_jump }
+                        }
                         if let Some(o) = props.observer.clone() {
                             section { class: "observer", id: "observer",
                                 div { class: "obs-head",
@@ -239,12 +372,59 @@ pub fn View(props: ViewProps) -> Element {
                                 if let Some(n) = omitted { " At least {n} earlier messages are not in the mirror." }
                             }
                         }
+                        if let Some(r) = props.read.clone().filter(|r| r.rows.len() == lines.len() && !lines.is_empty()) {
+                            div { class: "filters", id: "filters",
+                                for (f, label) in [(Filter::All, "All"), (Filter::Chair, "Chair"), (Filter::NeedsYou, "Needs you"), (Filter::Cards, "Cards")] {
+                                    button { key: "{label}", class: if *filter.read() == f { "fchip on" } else { "fchip" }, onclick: move |_| filter.set(f), "{label}" }
+                                }
+                                span { class: "muted", " hide:" }
+                                for s in r.speakers.clone() {
+                                    button { key: "{s}", class: if hidden.read().contains(&s) { "fchip on" } else { "fchip" }, title: "hide / show {s}",
+                                        onclick: { let s = s.clone(); move |_| hidden.with_mut(|h| { if let Some(p) = h.iter().position(|x| *x == s) { h.remove(p); } else { h.push(s.clone()); } }) }, "{s}" }
+                                }
+                            }
+                        }
                         div { class: "log",
                             if lines.is_empty() { p { class: "muted", "No messages." } }
-                            for (i, l) in lines.iter().enumerate() {
-                                div { key: "{l.id}-{i}", class: if l.is_user { "msg user" } else { "msg" },
-                                    div { class: "who", "{l.author}" span { class: "time", " {fmt_time(l.at)} UTC" } }
-                                    div { class: "body", dangerous_inner_html: markdown::render(&l.text) }
+                            if let Some(r) = props.read.clone().filter(|r| r.rows.len() == lines.len()) {
+                                for (i, (l, m)) in lines.iter().zip(r.rows.clone().into_iter()).enumerate() {
+                                    if visible(&m, *filter.read(), &hidden.read()) {
+                                        div { key: "{l.id}-{i}", id: "m-{m.seq}",
+                                            class: format!("msg{}{}{}{}", if l.is_user { " user" } else { "" }, if m.kind == pp_core::digest::RowKind::AutoRound { " auto" } else { "" }, if m.asks_you { " asks" } else { "" }, if m.chair { " chairmsg" } else { "" }),
+                                            if r.marker_seq == Some(m.seq) { div { class: "newmark", id: "newmark", "{new_label(r.unread_messages)}" } }
+                                            if m.kind == pp_core::digest::RowKind::AutoRound {
+                                                div { class: "autoline",
+                                                    span { "{m.headline}" }
+                                                    span { class: "time", " {fmt_time(l.at)} UTC" }
+                                                    button { class: "linkbtn", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, if expanded.read().contains(&m.seq) { "hide" } else { "show" } }
+                                                }
+                                                if expanded.read().contains(&m.seq) { div { class: "body", dangerous_inner_html: markdown::render(&l.text) } }
+                                            } else {
+                                                div { class: "who", "{l.author}" span { class: "time", " {fmt_time(l.at)} UTC" }
+                                                    if let Some(v) = m.verdict.clone() { span { class: "chip v-{v.to_lowercase()}", "{v}" } }
+                                                    if m.asks_you { span { class: "chip ask-chip", "asks you" } }
+                                                    else if m.mentions_you { span { class: "chip", "tags you" } }
+                                                }
+                                                if m.long && !expanded.read().contains(&m.seq) {
+                                                    div { class: "body collapsedmsg",
+                                                        span { class: "hl", "{m.headline}" }
+                                                        span { class: "muted", " · {m.words} words" }
+                                                        button { class: "linkbtn expand", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, "Show full message" }
+                                                    }
+                                                } else {
+                                                    div { class: "body", dangerous_inner_html: markdown::render(&l.text) }
+                                                    if m.long { button { class: "linkbtn collapse", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, "Collapse" } }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                for (i, l) in lines.iter().enumerate() {
+                                    div { key: "{l.id}-{i}", class: if l.is_user { "msg user" } else { "msg" },
+                                        div { class: "who", "{l.author}" span { class: "time", " {fmt_time(l.at)} UTC" } }
+                                        div { class: "body", dangerous_inner_html: markdown::render(&l.text) }
+                                    }
                                 }
                             }
                         }
@@ -269,6 +449,10 @@ pub mod tests {
     }
 
     pub fn render_full(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>) -> String {
+        render_read(rail, selected, pane, observer, form, None, HashMap::new())
+    }
+
+    pub fn render_read(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>) -> String {
         #[derive(Clone, Props, PartialEq)]
         struct W {
             rail: Rail,
@@ -276,11 +460,13 @@ pub mod tests {
             pane: Pane,
             observer: Option<ObserverView>,
             form: Option<RoomForm>,
+            read: Option<ReadView>,
+            badges: HashMap<String, usize>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {} } }
         }
-        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form });
+        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges });
         vd.rebuild_in_place();
         dioxus_ssr::render(&vd)
     }
@@ -316,6 +502,10 @@ pub mod tests {
             limit_hit: false,
             continue_by: 10,
             adopt_ok: true,
+            armed: true,
+            cards_running: 1,
+            cards_total: 1,
+            chair: None,
             mentioned: vec!["t_5ecd3019".into()],
         }
     }
@@ -361,6 +551,97 @@ pub mod tests {
         let imp = RoomForm::from_mirror("Zed", &pp_contracts::MirrorRoom { name: Some("Zed".into()), room_id: None, members: vec![], log: vec![], omitted: None }, vec![]);
         let h = render_full(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Idle, None, Some(imp));
         assert!(h.contains("Import “Zed” as a hosted room") && h.contains("Chat history is not copied"));
+    }
+
+    // ── reading aids ──
+    fn hline(seq: i64, who: &str, user: bool, text: &str, at: f64) -> Line {
+        Line { id: format!("room:{seq}"), author: if user { "You".into() } else { format!("member:m-{who}") }, is_user: user, text: text.into(), at }
+    }
+
+    fn council() -> Vec<Line> {
+        vec![
+            hline(1, "", true, "build it", 1000.0),
+            hline(2, "lead", false, "**GREEN — go ahead with the edit.**\n\nDetails follow.", 1010.0),
+            hline(3, "scout", false, &format!("{} <script>alert(1)</script>", "long attestation text. ".repeat(60)), 1020.0),
+            hline(4, "", true, "Patch Parliament continuation — automation; host attribution may be User(user).\nPending linked-work milestones (coalesced into this one root):\n- task t_5ecd3019 completed (event 6218)\n\nQuestion", 1030.0),
+            hline(5, "lead", false, "@user, **yes or no: may the Executor edit <b>the file</b>?**", 1100.0),
+            hline(6, "scout", false, "@user @lead — logged.", 1110.0),
+        ]
+    }
+
+    fn rv(lines: &[Line], last_seen: i64) -> ReadView {
+        crate::readview::build(lines, Some("m-lead"), "hosted:a", true, last_seen, 1300.0, &|_| false)
+    }
+
+    fn page(lines: Vec<Line>, read: ReadView, o: Option<ObserverView>) -> String {
+        render_read(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, o, None, Some(read), [("hosted:a".to_string(), 2usize)].into())
+    }
+
+    #[test]
+    fn the_inbox_shows_the_question_escaped_with_reply_only_when_sending_is_allowed() {
+        let lines = council();
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false))); // sends on
+        assert!(h.contains("id=\"needs-you\"") && h.contains("Needs you (1)") && h.contains("waiting 3 min"), "{h}");
+        assert!(h.contains("yes or no: may the Executor edit") && !h.contains("<b>the file</b>"), "question text is escaped");
+        assert!(h.contains("class=\"reply\"") && h.contains("class=\"dismiss\"") && h.contains("class=\"jump\""));
+        assert!(h.contains("reminded 1×"));
+        let off = page(lines.clone(), rv(&lines, 0), Some(obs(true))); // sends off
+        assert!(off.contains("Needs you (1)") && !off.contains("class=\"reply\"") && off.contains("needs sending to be allowed"));
+        assert!(off.contains("class=\"dismiss\""), "dismissing never needs send permission");
+        let none = page(lines.clone(), crate::readview::build(&lines, Some("m-lead"), "hosted:a", true, 0, 1300.0, &|_| true), Some(obs(false)));
+        assert!(!none.contains("id=\"needs-you\"") && !none.contains("Needs you ("), "dismissed asks leave the inbox");
+    }
+
+    #[test]
+    fn an_explicit_ask_shows_options_as_one_click_replies() {
+        let lines = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(h.contains("class=\"opt\"") && h.contains("Ship Friday") && h.contains("marked as a question"));
+    }
+
+    #[test]
+    fn the_status_strip_answers_whether_you_are_needed_and_lists_decisions() {
+        let lines = council();
+        let h = page(lines.clone(), rv(&lines, 0), None);
+        assert!(h.contains("id=\"statusbar\"") && h.contains("Waiting for you — 1 open question"), "{h}");
+        assert!(h.contains("latest verdict"));
+        assert!(h.contains("v-green") && h.contains("go ahead with the edit."));
+        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let h2 = page(lines[..3].to_vec(), calm, None);
+        assert!(h2.contains("Nothing needs you right now") && !h2.contains("id=\"needs-you\""));
+    }
+
+    #[test]
+    fn long_messages_and_app_rounds_are_collapsed_and_nothing_hostile_leaks() {
+        let lines = council();
+        let h = page(lines.clone(), rv(&lines, 0), None);
+        assert!(h.contains("class=\"body collapsedmsg\"") && h.contains("Show full message") && h.contains("words"));
+        assert!(!h.contains("<script>alert(1)</script>"), "collapsed text is plain and the full text is never raw HTML");
+        assert!(h.contains("App round · t_5ecd3019 completed") && h.contains("autoline"), "the app round is one line");
+        assert!(!h.contains("Pending linked-work milestones"), "the round's full text stays hidden until expanded");
+        assert!(h.contains("id=\"m-3\"") && h.contains("id=\"m-5\""), "every message has an anchor for jump-to");
+        assert!(h.contains("asks you") && h.contains("tags you"));
+    }
+
+    #[test]
+    fn unread_marker_filters_and_rail_badge_render() {
+        let lines = council();
+        let h = page(lines.clone(), rv(&lines, 3), None);
+        assert!(h.contains("id=\"newmark\"") && h.contains("New since you last looked (2 messages)"), "first unread council message is seq 5");
+        assert!(h.contains("id=\"unread\"") && h.contains("2 new") && h.contains("id=\"mark-read\""));
+        assert!(h.contains("id=\"filters\"") && h.contains(">Needs you<") && h.contains(">Chair<") && h.contains(">Cards<") && h.contains("hide:"));
+        assert!(h.contains("class=\"badge\"") && h.contains("2 question(s) waiting for you"));
+        let fresh = page(lines.clone(), rv(&lines, 0), None);
+        assert!(!fresh.contains("id=\"newmark\""), "first visit: everything is new, so no marker line");
+    }
+
+    #[test]
+    fn a_read_view_that_does_not_match_the_lines_falls_back_to_the_plain_transcript() {
+        let lines = council();
+        let mut r = rv(&lines, 0);
+        r.rows.pop();
+        let h = page(lines, r, None);
+        assert!(h.contains("long attestation text.") && !h.contains("class=\"body collapsedmsg\""), "plain fallback (the CSS text itself mentions the class)");
     }
 
     #[test]
