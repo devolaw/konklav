@@ -11,7 +11,8 @@
 //! - A new ask by the same asker replaces their older open one (repeat). A genuine human message closes every older ask.
 //!   A Chair verdict does NOT close an ask (it often is not an answer).
 //! - **Verdict** = a Chair message opening with GREEN/BLOCK/YELLOW/RED (optionally in `**bold**`); its headline is the bold span.
-use crate::root::ROOT_HEADER;
+use crate::model::RootReason;
+use crate::root::{continuation_question, ROOT_HEADER};
 use pp_contracts::Line;
 
 /// Handles that address the human owner in a hosted room (`@user` is Hermes' own).
@@ -358,7 +359,8 @@ pub fn card_ids(text: &str) -> Vec<String> {
 }
 
 /// "App round · t_5ecd3019 completed" — the one line an automatic round is collapsed to.
-pub fn autoround_summary(text: &str) -> String {
+/// `["t_5ecd3019 completed", …]` from the round's "Pending linked-work milestones" block.
+pub fn milestone_items(text: &str) -> Vec<String> {
     let mut items: Vec<String> = vec![];
     let mut in_block = false;
     for line in text.lines() {
@@ -380,6 +382,11 @@ pub fn autoround_summary(text: &str) -> String {
             }
         }
     }
+    items
+}
+
+pub fn autoround_summary(text: &str) -> String {
+    let items = milestone_items(text);
     if items.is_empty() {
         "App round · asked the council to continue".to_string()
     } else {
@@ -445,6 +452,76 @@ pub fn first_unread_seq(lines: &[DLine], last_seen_seq: i64) -> Option<i64> {
 
 #[allow(dead_code)]
 const _: &str = ROOT_HEADER; // keep the two header definitions tied together
+
+// ───────────────────────── sent-log: what the app posted into the room, and why ─────────────────────────
+
+/// One automatic round the app posted (read back from the room log, so it is exactly what the council saw).
+#[derive(Debug, Clone, PartialEq)]
+pub struct AppRound {
+    pub seq: i64,
+    pub at: f64,
+    /// 1-based position among the app's rounds in this transcript.
+    pub n: usize,
+    pub reason: RootReason,
+    /// A sentence a person can read.
+    pub why: String,
+    /// Linked-card milestones carried by this round ("t_5ecd3019 completed").
+    pub cards: Vec<String>,
+    /// Council messages written after it, before the next app round or a message from you.
+    pub replies: usize,
+    pub repliers: Vec<String>,
+    /// Words in those replies (rough cost of the round).
+    pub reply_words: usize,
+    /// Seconds between this round and the first reply, when there was one.
+    pub first_reply_secs: Option<i64>,
+}
+
+fn reason_of(text: &str) -> Option<RootReason> {
+    let marks = [
+        (RootReason::Combined, continuation_question(RootReason::Combined, false)),
+        (RootReason::EpisodeSettledDecision, continuation_question(RootReason::EpisodeSettledDecision, false)),
+        (RootReason::EpisodeBoundedContinuation, continuation_question(RootReason::EpisodeBoundedContinuation, false)),
+        (RootReason::BoardResult, "A linked result arrived".to_string()),
+    ];
+    marks.into_iter().find(|(_, q)| text.contains(&q.chars().take(40).collect::<String>())).map(|(r, _)| r)
+}
+
+fn why_text(reason: Option<RootReason>, cards: &[String]) -> String {
+    let c = if cards.is_empty() { String::new() } else { format!(" ({})", cards.join(", ")) };
+    match reason {
+        Some(RootReason::EpisodeSettledDecision) => "The council had gone quiet without a decision, so the app asked the Chair to choose the next move.".into(),
+        Some(RootReason::EpisodeBoundedContinuation) => "The last discussion ended with the goal still open, so the app asked the council to keep going.".into(),
+        Some(RootReason::BoardResult) => format!("A linked card finished{c}, so the app told the council about the result."),
+        Some(RootReason::Combined) => format!("The council had gone quiet and a linked card finished{c}, so the app asked for the next move in one message."),
+        None => "The app asked the council to continue.".into(),
+    }
+}
+
+/// Every automatic round in the transcript, oldest first.
+pub fn app_rounds(lines: &[DLine]) -> Vec<AppRound> {
+    let mut out: Vec<AppRound> = vec![];
+    let mut cur: Option<usize> = None;
+    for l in lines {
+        if is_auto_round(l) {
+            let cards = milestone_items(&l.text);
+            let reason = reason_of(&l.text);
+            out.push(AppRound { seq: l.seq, at: l.at, n: out.len() + 1, reason: reason.unwrap_or(RootReason::EpisodeBoundedContinuation), why: why_text(reason, &cards), cards, replies: 0, repliers: vec![], reply_words: 0, first_reply_secs: None });
+            cur = Some(out.len() - 1);
+        } else if l.is_user {
+            cur = None;
+        } else if let Some(i) = cur {
+            let r = &mut out[i];
+            r.replies += 1;
+            r.reply_words += l.text.split_whitespace().count();
+            let who = short_author(&l.author);
+            if !r.repliers.contains(&who) {
+                r.repliers.push(who);
+            }
+            r.first_reply_secs.get_or_insert(((l.at - r.at).max(0.0)) as i64);
+        }
+    }
+    out
+}
 
 #[cfg(test)]
 mod tests {
@@ -649,5 +726,49 @@ mod tests {
         assert_eq!(d.open_asks.len(), 1);
         assert!(d.open_asks[0].question.contains("yes or no?"));
         let _ = row_metas(&lines, &d);
+    }
+
+    #[test]
+    fn the_sent_log_recovers_reason_cards_and_how_the_council_answered() {
+        use crate::model::RootReason::*;
+        let root = |reason: crate::model::RootReason, cards: &[&str]| {
+            let mut t = String::from("Patch Parliament continuation — automation; host attribution may be User(user).\nGoal: g.\n\n");
+            if !cards.is_empty() {
+                t.push_str("Pending linked-work milestones (coalesced into this one root):\n");
+                for c in cards {
+                    t.push_str(&format!("- task {c} (event 1)\n"));
+                }
+                t.push('\n');
+            }
+            t.push_str(&continuation_question(reason, false));
+            t
+        };
+        let l = |seq: i64, who: &str, user: bool, text: &str, at: f64| DLine { seq, author: if user { "You".into() } else { format!("member:m-{who}") }, is_user: user, text: text.into(), at };
+        let lines = vec![
+            l(1, "", true, "build it", 0.0),
+            l(2, "", true, &root(EpisodeSettledDecision, &[]), 100.0),
+            l(3, "lead", false, "one two three", 130.0),
+            l(4, "scout", false, "four five", 150.0),
+            l(5, "lead", false, "six", 160.0),
+            l(6, "", true, &root(BoardResult, &["t_aaaa1111 completed", "t_bbbb2222 blocked"]), 400.0),
+            l(7, "", true, "thanks", 500.0),
+            l(8, "scout", false, "after the human", 510.0),
+            l(9, "", true, &root(Combined, &["t_cccc3333 completed"]), 900.0),
+            l(10, "", true, &root(EpisodeBoundedContinuation, &[]), 1000.0),
+        ];
+        let r = app_rounds(&lines);
+        assert_eq!(r.len(), 4);
+        assert_eq!((r[0].n, r[0].reason, r[0].replies, r[0].reply_words, r[0].first_reply_secs), (1, EpisodeSettledDecision, 3, 6, Some(30)));
+        assert_eq!(r[0].repliers, vec!["lead", "scout"]);
+        assert!(r[0].why.contains("gone quiet") && r[0].why.contains("Chair"));
+        assert_eq!((r[1].reason, r[1].cards.clone(), r[1].replies), (BoardResult, vec!["t_aaaa1111 completed".to_string(), "t_bbbb2222 blocked".to_string()], 0), "a message from you ends the round's reply window");
+        assert!(r[1].why.contains("t_aaaa1111 completed, t_bbbb2222 blocked"));
+        assert_eq!((r[2].reason, r[2].replies, r[2].first_reply_secs), (Combined, 0, None), "a root answered by nobody before the next root");
+        assert_eq!(r[3].reason, EpisodeBoundedContinuation);
+        assert!(app_rounds(&lines[..1]).is_empty());
+        for reason in [EpisodeSettledDecision, EpisodeBoundedContinuation, BoardResult, Combined] {
+            assert_eq!(reason_of(&root(reason, &[])), Some(reason), "{reason:?} must round-trip through the real root text");
+        }
+        assert_eq!(reason_of("Patch Parliament continuation — something else"), None);
     }
 }

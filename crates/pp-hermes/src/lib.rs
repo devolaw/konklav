@@ -5,6 +5,7 @@ pub mod locate;
 pub mod room;
 pub mod rpc;
 pub mod server;
+pub mod supervisor;
 
 pub use rpc::{RpcClient, RpcError};
 pub use server::{HermesServer, ServerError};

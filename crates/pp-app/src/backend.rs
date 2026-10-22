@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::OnceCell;
 
 pub struct Backend {
-    server: HermesServer,
+    server: Arc<HermesServer>,
+    pub health: tokio::sync::watch::Receiver<pp_hermes::supervisor::Health>,
     pub client: RpcClient,
     pub http_base: String,
     pub token: String,
@@ -72,9 +73,11 @@ pub fn status_report() -> String {
     match pf.lines().next().map(str::trim).filter(|s| !s.is_empty()) {
         None => out.push_str("hermes serve (app-owned): none recorded\n"),
         Some(pid) => {
-            let ps = Command::new("ps").args(["-p", pid, "-o", "ppid=,etime="]).output().ok();
+            let ps = Command::new("ps").args(["-p", pid, "-o", "ppid=,etime=,stat="]).output().ok();
             let line = ps.as_ref().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-            if line.is_empty() {
+            if line.split_whitespace().nth(2).is_some_and(|st| st.starts_with('Z')) {
+                out.push_str(&format!("hermes serve (app-owned): pid {pid} is DEFUNCT (crashed; the running app restarts it within seconds)\n"));
+            } else if line.is_empty() {
                 out.push_str(&format!("hermes serve (app-owned): pid {pid} is NOT alive (stale pid file; cleaned on next start)\n"));
             } else {
                 let ppid = line.split_whitespace().next().unwrap_or("");
@@ -94,6 +97,20 @@ static BACKEND: OnceCell<Arc<Backend>> = OnceCell::const_new();
 static SERVICES: Mutex<Option<HashMap<String, Handle>>> = Mutex::new(None);
 
 /// Stop the app-owned `hermes serve` (statics are never dropped, so exit paths call this).
+/// Banner text while the Hermes engine is down / reconnecting / restarting (None when fine or not started yet).
+pub fn engine_banner() -> Option<String> {
+    BACKEND.get().and_then(|b| pp_hermes::supervisor::banner(&b.health.borrow()))
+}
+
+/// Pid of the app-owned Hermes (fault-injection tests only).
+pub fn server_pid() -> Option<u32> {
+    BACKEND.get().and_then(|b| b.server.child_pid())
+}
+
+pub fn engine_restarts() -> u32 {
+    BACKEND.get().map_or(0, |b| b.health.borrow().restarts)
+}
+
 pub fn kill_backend() {
     if let Some(b) = BACKEND.get() {
         b.server.kill_now();
@@ -115,11 +132,13 @@ pub async fn backend() -> Result<Arc<Backend>, String> {
             let pf = (ownership == Ownership::ProcessLock).then_some(pid_file.as_path());
             let configured = pp_daemon::config::load(&data_dir()).config.hermes_bin;
             let bin = pp_hermes::locate::resolve_from_env(configured.as_deref())?;
-            let server = HermesServer::spawn(&bin.to_string_lossy(), None, pf).await.map_err(|e| e.to_string())?;
+            let server = Arc::new(HermesServer::spawn(&bin.to_string_lossy(), None, pf).await.map_err(|e| e.to_string())?);
             server.install_signal_cleanup();
             let client = RpcClient::connect(&server.ws_url()).await.map_err(|e| e.to_string())?;
+            // only the owner supervises: a read-only diagnostic process must not respawn anything
+            let health = if ownership == Ownership::ProcessLock { pp_hermes::supervisor::supervise(server.clone(), client.clone()) } else { tokio::sync::watch::channel(pp_hermes::supervisor::Health::up()).1 };
             let (http_base, token) = (server.http_base(), server.session_token().to_string());
-            Ok::<_, String>(Arc::new(Backend { server, client, http_base, token, _lock: lock, ownership }))
+            Ok::<_, String>(Arc::new(Backend { server, health, client, http_base, token, _lock: lock, ownership }))
         })
         .await
         .cloned()

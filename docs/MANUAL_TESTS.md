@@ -74,3 +74,6 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
   Reply drafts into "Send as you"; answering in the room (or Dismiss) clears it.
 - Q3. Close the app window for a while, reopen: a blue "New since you last looked" line marks where the new messages begin.
 - Q4. `pp-app --ask-convention off` then restart: rounds no longer contain the "Reply style" paragraph.
+- Q5. With the app open, kill the app's own Hermes engine (its pid is in `hermes-serve.pid` in the data dir): a banner appears in the left column, then clears, and one notification says the engine was restarted.
+- Q6. Open a room where the app has posted rounds: status strip -> "What the app sent (N rounds)" lists time, why, cards, and how the council answered.
+- Q7. On a "Needs you" card with option buttons (an `Ask-Owner: ... | A / B` line): click an option -> the exact text appears with Send / Edit first / Cancel; Cancel sends nothing.

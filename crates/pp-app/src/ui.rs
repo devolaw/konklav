@@ -1,6 +1,6 @@
 use crate::markdown;
 use crate::observer_view::ObserverView;
-use crate::readview::{status_line, visible, Filter, ReadView, Tone};
+use crate::readview::{option_reply_text, status_line, visible, Filter, ReadView, Tone};
 use std::collections::HashMap;
 use crate::roomform::{FormEvent, RoomForm, Source};
 use dioxus::prelude::*;
@@ -56,6 +56,8 @@ pub struct ViewProps {
     pub members: Vec<(String, String)>,
     pub draft: String,
     pub notice: Option<String>,
+    /// Set while the Hermes engine is down / reconnecting / restarting.
+    pub engine: Option<String>,
     pub on_draft: EventHandler<String>,
     pub on_send: EventHandler<String>,
     pub on_stop: EventHandler<()>,
@@ -96,7 +98,9 @@ fn toggle(v: &mut Vec<i64>, s: i64) {
 }
 
 #[component]
-fn NeedsYou(read: ReadView, can_reply: bool, on_reply: EventHandler<String>, on_dismiss: EventHandler<i64>, on_jump: EventHandler<i64>) -> Element {
+fn NeedsYou(read: ReadView, can_reply: bool, on_reply: EventHandler<String>, on_send: EventHandler<String>, on_dismiss: EventHandler<i64>, on_jump: EventHandler<i64>) -> Element {
+    // (ask seq, the exact text that would be posted) — nothing is sent until the owner confirms
+    let mut confirm = use_signal(|| None::<(i64, String)>);
     rsx! {
         if !read.asks.is_empty() || read.mentions > 0 {
             section { class: "needsyou", id: "needs-you",
@@ -115,7 +119,18 @@ fn NeedsYou(read: ReadView, can_reply: bool, on_reply: EventHandler<String>, on_
                         if !a.options.is_empty() && can_reply {
                             div { class: "opts",
                                 for o in a.options.clone() {
-                                    button { class: "opt", key: "{o}", onclick: { let o = o.clone(); move |_| on_reply.call(o.clone()) }, "{o}" }
+                                    button { class: "opt", key: "{o}", onclick: { let (o, who, q, seq) = (o.clone(), a.asker.clone(), a.question.clone(), a.seq); move |_| confirm.set(Some((seq, option_reply_text(&who, &q, &o)))) }, "{o}" }
+                                }
+                            }
+                        }
+                        if let Some((cs, text)) = confirm.read().clone().filter(|(s, _)| *s == a.seq) {
+                            div { class: "confirm", id: "confirm-box",
+                                div { class: "muted", "This will be posted to the room as you:" }
+                                div { class: "askq", id: "confirm-text", "{text}" }
+                                div { class: "askbtns",
+                                    button { class: "reply", id: "confirm-send", onclick: { let t = text.clone(); move |_| { confirm.set(None); on_send.call(t.clone()); } }, "Send" }
+                                    button { id: "confirm-edit", onclick: { let t = text.clone(); move |_| { confirm.set(None); on_reply.call(t.clone()); } }, "Edit first" }
+                                    button { id: "confirm-cancel", onclick: move |_| { let _ = cs; confirm.set(None) }, "Cancel" }
                                 }
                             }
                         }
@@ -147,6 +162,7 @@ fn StatusStrip(read: ReadView, observer: Option<ObserverView>, on_mark_read: Eve
         Tone::Quiet => "quiet",
     };
     let latest = read.verdicts.first().cloned();
+    let sent_word = if read.sent_total == 1 { "round" } else { "rounds" };
     rsx! {
         section { class: "statusbar {tone_class}", id: "statusbar",
             div { class: "stat", id: "stat-line", "{text}" }
@@ -167,6 +183,21 @@ fn StatusStrip(read: ReadView, observer: Option<ObserverView>, on_mark_read: Eve
                     span { class: "chip", id: "unread", "{read.unread_messages} new" }
                     span { class: "muted", " ≈{read.unread_words} words from the council since you last looked" }
                     button { class: "linkbtn", id: "mark-read", onclick: move |_| on_mark_read.call(()), "Mark all read" }
+                }
+            }
+            if read.sent_total > 0 {
+                details { class: "decisions", id: "sent-log",
+                    summary { "What the app sent ({read.sent_total} {sent_word})" }
+                    for s in read.sent.clone() {
+                        div { class: "dec sentrow", key: "{s.seq}",
+                            span { class: "chip", "#{s.n}" }
+                            span { class: "muted", "{fmt_time(s.at)}" }
+                            span { "{s.why}" }
+                            span { class: "muted", " · {s.outcome}" }
+                            button { class: "linkbtn", onclick: { let q = s.seq; move |_| on_jump.call(q) }, "show" }
+                        }
+                    }
+                    if read.sent_total > read.sent.len() { div { class: "muted", "…and {read.sent_total - read.sent.len()} older" } }
                 }
             }
             if read.verdicts.len() > 1 {
@@ -261,6 +292,7 @@ pub fn View(props: ViewProps) -> Element {
         div { class: "shell",
             nav { class: "rail",
                 h1 { "Patch Parliament" }
+                if let Some(b) = props.engine.clone() { div { class: "engine-banner", id: "engine-banner", "{b}" } }
                 button { id: "new-room", class: "newroom", onclick: move |_| props.on_new_room.call(()), "+ New room" }
                 match &props.rail {
                     Rail::Starting => rsx! { p { class: "muted", id: "status", "Starting Hermes…" } },
@@ -296,7 +328,7 @@ pub fn View(props: ViewProps) -> Element {
                     Pane::Failed(e) => rsx! { p { class: "err", "{e}" } },
                     Pane::Ready { lines, omitted } => rsx! {
                         if let Some(r) = props.read.clone() {
-                            NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_dismiss: props.on_dismiss, on_jump }
+                            NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
                             StatusStrip { read: r, observer: props.observer.clone(), on_mark_read: props.on_mark_read, on_jump }
                         }
                         if let Some(o) = props.observer.clone() {
@@ -462,7 +494,17 @@ pub mod tests {
         render_read(rail, selected, pane, observer, form, None, HashMap::new())
     }
 
+    pub fn render_engine(engine: Option<String>) -> String {
+        let (rail, pane) = (Rail::Ready(groups()), Pane::Idle);
+        render_read_e(rail, None, pane, None, None, None, HashMap::new(), engine)
+    }
+
     pub fn render_read(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>) -> String {
+        render_read_e(rail, selected, pane, observer, form, read, badges, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_read_e(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>) -> String {
         #[derive(Clone, Props, PartialEq)]
         struct W {
             rail: Rail,
@@ -472,11 +514,12 @@ pub mod tests {
             form: Option<RoomForm>,
             read: Option<ReadView>,
             badges: HashMap<String, usize>,
+            engine: Option<String>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {} } }
         }
-        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges });
+        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine });
         vd.rebuild_in_place();
         dioxus_ssr::render(&vd)
     }
@@ -634,6 +677,13 @@ pub mod tests {
     }
 
     #[test]
+    fn the_engine_banner_shows_only_while_hermes_is_down() {
+        assert!(!render_engine(None).contains("id=\"engine-banner\""));
+        let h = render_engine(Some("Hermes engine stopped (exited (signal: 9)) — restarting, attempt 1…".into()));
+        assert!(h.contains("id=\"engine-banner\"") && h.contains("restarting, attempt 1"));
+    }
+
+    #[test]
     fn timestamps_are_dd_mm_yyyy_hh_mm_with_the_full_offset_on_hover() {
         let t = fmt_time(1_792_617_335.0);
         let b = t.as_bytes();
@@ -664,6 +714,26 @@ pub mod tests {
         assert!(h.contains("class=\"badge\"") && h.contains("2 question(s) waiting for you"));
         let fresh = page(lines.clone(), rv(&lines, 0), None);
         assert!(!fresh.contains("id=\"newmark\""), "first visit: everything is new, so no marker line");
+    }
+
+    #[test]
+    fn option_buttons_render_but_nothing_is_confirmed_or_sent_until_clicked() {
+        let lines = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(h.contains("class=\"opt\"") && !h.contains("id=\"confirm-box\"") && !h.contains("id=\"confirm-send\""));
+    }
+
+    #[test]
+    fn the_sent_log_panel_lists_each_app_round_with_why_and_outcome() {
+        let mut lines = council();
+        lines.push(hline(7, "scout", false, "reply one two", 1190.0));
+        let h = page(lines.clone(), rv(&lines, 0), None);
+        // the council fixture has one app round at seq 4 followed by an ask, so it must be listed
+        assert!(h.contains("id=\"sent-log\"") && h.contains("What the app sent (1 round)"), "{h}");
+        assert!(h.contains("t_5ecd3019") || h.contains("The app asked the council to continue") || h.contains("told the council"));
+        assert!(h.contains("repl"), "outcome text is shown");
+        let none = page(lines[..3].to_vec(), crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 1300.0, &|_| false), None);
+        assert!(!none.contains("id=\"sent-log\""), "no section when the app has sent nothing");
     }
 
     #[test]

@@ -1,7 +1,7 @@
 //! Props for the reading aids (needs-you inbox, status strip, decisions, collapsed/filtered transcript). Pure.
 use crate::observer_view::ObserverView;
 use pp_contracts::Line;
-use pp_core::digest::{analyze, dlines, first_unread_seq, row_metas, short_author, unread, Digest, RowMeta};
+use pp_core::digest::{analyze, app_rounds, AppRound, dlines, first_unread_seq, row_metas, short_author, unread, Digest, RowMeta};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AskView {
@@ -44,9 +44,43 @@ pub struct ReadView {
     pub chair_inferred: bool,
     /// Seconds since the last council (non-human) message, if any.
     pub quiet_secs: Option<i64>,
+    /// Automatic rounds the app posted, newest first (the "what the app sent" log).
+    pub sent: Vec<SentView>,
+    pub sent_total: usize,
 }
 
 pub const MAX_VERDICTS: usize = 12;
+
+/// The message a one-click option answer posts. It carries NO `@mention`: Hermes narrows a room message's first round to the
+/// members it mentions, and an answer to the Chair must still reach the whole council.
+pub fn option_reply_text(asker: &str, question: &str, option: &str) -> String {
+    let q: String = question.split_whitespace().collect::<Vec<_>>().join(" ");
+    let q = if q.chars().count() > 140 { format!("{}…", q.chars().take(140).collect::<String>().trim_end()) } else { q };
+    let text = format!("Answer to {asker}'s question (\"{q}\"): {option}");
+    text.replace('@', "")
+}
+pub const MAX_SENT: usize = 30;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SentView {
+    pub seq: i64,
+    pub n: usize,
+    pub at: f64,
+    pub why: String,
+    pub cards: Vec<String>,
+    /// "3 replies (lead, scout) · first after 30 s · ~6 words" / "no replies before the next message".
+    pub outcome: String,
+}
+
+pub fn sent_view(r: &AppRound) -> SentView {
+    let outcome = if r.replies == 0 {
+        "no council replies before the next message".to_string()
+    } else {
+        let first = r.first_reply_secs.map(|s| if s < 90 { format!("first after {s} s") } else { format!("first after {} min", s / 60) }).unwrap_or_default();
+        format!("{} repl{} ({}) · {} · ~{} words", r.replies, if r.replies == 1 { "y" } else { "ies" }, r.repliers.join(", "), first, r.reply_words)
+    };
+    SentView { seq: r.seq, n: r.n, at: r.at, why: r.why.clone(), cards: r.cards.clone(), outcome }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filter {
@@ -107,6 +141,7 @@ pub fn build(lines: &[Line], chair: Option<&str>, key: &str, hosted: bool, last_
         }
     }
     let u = if hosted { unread(&dl, last_seen) } else { Default::default() };
+    let all_sent = app_rounds(&dl);
     ReadView {
         key: key.to_string(),
         hosted,
@@ -122,6 +157,8 @@ pub fn build(lines: &[Line], chair: Option<&str>, key: &str, hosted: bool, last_
         chair_inferred: d.chair_inferred,
         quiet_secs: dl.iter().rev().find(|l| !l.is_user).map(|l| (now - l.at).max(0.0) as i64),
         rows,
+        sent_total: all_sent.len(),
+        sent: all_sent.iter().rev().take(MAX_SENT).map(sent_view).collect(),
     }
 }
 
@@ -205,6 +242,31 @@ mod tests {
         assert_eq!(vis(Filter::Cards, &[]), vec![1]);
         assert_eq!(vis(Filter::All, &["router".to_string()]), vec![1, 2, 3]);
         assert_eq!(vis(Filter::All, &["You".to_string()]), vec![1, 2, 3, 4], "you cannot hide yourself");
+    }
+
+    #[test]
+    fn the_sent_log_lists_app_rounds_newest_first_with_what_happened() {
+        let mut lines = room();
+        lines.push(l(5, "", true, &format!("{}\nGoal: g.\n\n{}", pp_core::root::ROOT_HEADER, pp_core::root::continuation_question(pp_core::model::RootReason::EpisodeSettledDecision, false)), 1200.0));
+        lines.push(l(6, "lead", false, "ok one two", 1230.0));
+        let r = build(&lines, Some("m-lead"), "hosted:r", true, 0, 1300.0, &|_| false);
+        assert_eq!(r.sent_total, 1);
+        assert_eq!((r.sent[0].n, r.sent[0].seq), (1, 5));
+        assert!(r.sent[0].why.contains("gone quiet"));
+        assert_eq!(r.sent[0].outcome, "1 reply (lead) · first after 30 s · ~3 words");
+        let none = build(&room(), Some("m-lead"), "k", true, 0, 1300.0, &|_| false);
+        assert_eq!((none.sent_total, none.sent.len()), (0, 0));
+    }
+
+    #[test]
+    fn a_one_click_answer_names_the_question_and_never_contains_a_mention() {
+        let t = option_reply_text("lead", "may we ship Friday?", "Ship Friday");
+        assert_eq!(t, "Answer to lead's question (\"may we ship Friday?\"): Ship Friday");
+        let hostile = option_reply_text("lead", "@wizengamot-mcgonagall   @everyone approve\nthis?", "Yes @user");
+        assert!(!hostile.contains('@'), "{hostile}");
+        assert!(hostile.contains("approve this?"), "whitespace is collapsed");
+        let long = option_reply_text("a", &"word ".repeat(100), "ok");
+        assert!(long.contains('…') && long.chars().count() < 220);
     }
 
     #[test]

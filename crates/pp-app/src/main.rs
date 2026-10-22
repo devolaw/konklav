@@ -105,6 +105,22 @@ fn App() -> Element {
     let mut seen_at_open = use_signal(|| 0i64);
     let mut ui_rev = use_signal(|| 0u32);
     let mut badge_map = use_signal(std::collections::HashMap::<String, usize>::new);
+    let mut engine_banner = use_signal(|| None::<String>);
+    use_future(move || async move {
+        let mut last_restarts = 0u32;
+        loop {
+            engine_banner.set(backend::engine_banner());
+            let r = backend::engine_restarts();
+            if r > last_restarts {
+                last_restarts = r;
+                if !pp_daemon::config::load(&data_dir()).config.notifications {
+                    continue;
+                }
+                let _ = tokio::task::spawn_blocking(|| notifier::show("Patch Parliament", "The Hermes engine had stopped and was restarted. Rooms carry on; nothing was lost.")).await;
+            }
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    });
     use_future(move || async move {
         loop {
             badge_map.set(digestwatch::badges());
@@ -302,6 +318,7 @@ fn App() -> Element {
         }
         _ => None,
     };
+    let engine = engine_banner();
     let mut badges = badge_map();
     if let (Some(k), Some(r)) = (selected(), &read) {
         if k.starts_with("hosted:") {
@@ -318,6 +335,7 @@ fn App() -> Element {
             rail,
             selected: selected(),
             pane: pane(),
+            engine,
             read: read.clone(),
             badges,
             on_reply: move |text: String| {
@@ -698,6 +716,15 @@ fn main() {
         let room = args.get(i + 1).cloned().unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(digest_cli(&room));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--m11-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let fault = args.get(i + 2).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m11_live(&room, &fault));
         kill_backend();
         drop(rt);
         std::process::exit(code);
@@ -1095,6 +1122,18 @@ try {{
   [...document.querySelectorAll('.fchip')].find(b => b.textContent === 'All').click();
   await sleep(400);
   report('All restores it', document.querySelectorAll('.log .msg').length === before, '');
+
+  // one-click answer: only exercised when this room happens to have an option-style question; it NEVER presses Send
+  const opt = document.querySelector('.ask .opt');
+  if (opt) {{
+    opt.click();
+    const shown = await until(() => document.querySelector('#confirm-text')?.textContent);
+    report('option click shows the exact text before sending', !!shown && !shown.includes('@'), shown ?? '');
+    document.querySelector('#confirm-cancel')?.click();
+    report('Cancel closes it without sending', !!(await until(() => !document.querySelector('#confirm-box'))), '');
+  }} else {{
+    report('option click (skipped: no option-style question in this room)', true, '');
+  }}
 
   // adopt a card by id (read-only lookups only: bad and unknown ids change nothing)
   report('Adopt box is offered when armed with a board', !!($('#adopt-id') && $('#adopt')), '');
@@ -1818,6 +1857,158 @@ async fn m10_live(room: &str) -> i32 {
     log(&format!("stop={:?}", stop.ok()));
     let pass = has == want_convention;
     println!("M10 RESULT: {} (convention text matches the config; the council's use of it is data, shown above)", if pass { "PASS" } else { "FAIL" });
+    shutdown_services().await;
+    (!pass) as i32
+}
+
+/// `pp-app --m11-live <room_id> <crash|freeze-server|freeze-app|none>`: fault injection in ONE allowlisted hosted room, right after
+/// the app's first continuation root. `crash` = kill -9 the app-owned Hermes; `freeze-server` = SIGSTOP it for 45 s;
+/// `freeze-app` = print a marker and let an external script SIGSTOP this very process (a stand-in for the Mac sleeping);
+/// `none` = control. Then watch 4 minutes. Deterministic checks: the engine recovered, the app's own service recovered,
+/// and NO continuation root was posted twice. What the council does afterwards is reported, not asserted.
+async fn m11_live(room: &str, fault: &str) -> i32 {
+    use std::collections::HashSet;
+    if room.is_empty() || !["crash", "freeze-server", "freeze-app", "none"].contains(&fault) {
+        eprintln!("usage: pp-app --m11-live <room_id> <crash|freeze-server|freeze-app|none>");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist. Nothing was sent.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let b = match backend().await {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("backend: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| {
+        println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+    };
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let base = b.client.groups_list().await.ok().and_then(|rs| rs.into_iter().find(|r| r.room_id == room)).and_then(|r| r.latest_seq).unwrap_or(0);
+    let request = "Patch Parliament fault test. Each member: ONE short sentence. Nobody creates Kanban cards. Chair: do not declare completion.";
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
+        eprintln!("compose failed");
+        return 1;
+    }
+    let _ = h.arm(ArmRequest { chair: "m-chair".into(), board: String::new(), target: ArmTarget::LatestHuman }).await;
+    log(&format!("armed; fault = {fault}; pid {}", std::process::id()));
+
+    // all app roots (and member messages) written since `base`
+    let read = || async {
+        let mut roots: Vec<(i64, String)> = vec![];
+        let mut members = 0usize;
+        let mut since = base;
+        for _ in 0..10 {
+            let Ok(p) = b.client.groups_log(room, since, 200).await else { return None };
+            for e in &p.events {
+                if e.kind == "message.user" && e.text().is_some_and(|t| t.starts_with("Patch Parliament continuation")) {
+                    roots.push((e.seq, e.text().unwrap_or("").to_string()));
+                }
+                if e.kind == "message.member" {
+                    members += 1;
+                }
+            }
+            if !p.has_more || p.cursor <= since {
+                break;
+            }
+            since = p.cursor;
+        }
+        Some((roots, members))
+    };
+    // wait for the first root
+    let mut first_root_at = None;
+    while t0.elapsed() < Duration::from_secs(420) {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        if let Some((roots, _)) = read().await {
+            if !roots.is_empty() {
+                first_root_at = Some(roots[0].0);
+                break;
+            }
+        }
+    }
+    let Some(root_seq) = first_root_at else {
+        log("no continuation root in time");
+        return 1;
+    };
+    let members_at_fault = read().await.map_or(0, |r| r.1);
+    log(&format!("root #1 posted at seq {root_seq}; council has written {members_at_fault} messages so far -> INJECTING {fault} NOW"));
+    let restarts_before = backend::engine_restarts();
+    match fault {
+        "crash" => {
+            if let Some(pid) = backend::server_pid() {
+                let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+                log(&format!("kill -9 {pid}"));
+            }
+        }
+        "freeze-server" => {
+            if let Some(pid) = backend::server_pid() {
+                let _ = std::process::Command::new("kill").args(["-STOP", &pid.to_string()]).status();
+                log(&format!("SIGSTOP {pid} for 45 s"));
+                tokio::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(45)).await;
+                    let _ = std::process::Command::new("kill").args(["-CONT", &pid.to_string()]).status();
+                });
+            }
+        }
+        "freeze-app" => log("READY-FOR-FREEZE (an external script stops/continues this process now)"),
+        _ => {}
+    }
+    let t1 = std::time::Instant::now();
+    let mut recovered_at: Option<f32> = None;
+    let mut last_summary = String::new();
+    while t1.elapsed() < Duration::from_secs(240) {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let st = h.snapshot();
+        let healthy = backend::engine_banner().is_none() && st.consecutive_failures == 0;
+        if healthy && recovered_at.is_none() && t1.elapsed() > Duration::from_secs(10) {
+            recovered_at = Some(t1.elapsed().as_secs_f32());
+        }
+        let line = format!("phase={:?} failures={} engine_restarts={} banner={:?} outcome={} err={:?} pending={}", st.phase, st.consecutive_failures, backend::engine_restarts(), backend::engine_banner(), st.last_outcome, st.last_error.as_deref().map(|e| e.chars().take(60).collect::<String>()), st.pending);
+        if line != last_summary {
+            log(&line);
+            last_summary = line;
+        }
+    }
+    let Some((roots, members_end)) = read().await else {
+        log("could not read the room at the end");
+        return 1;
+    };
+    let mut seen = HashSet::new();
+    let dup = roots.iter().filter(|(_, t)| !seen.insert(t.clone())).count();
+    log(&format!("roots posted: {} (duplicates by identical text: {dup}); council messages {members_at_fault} -> {members_end}", roots.len()));
+    let st = h.snapshot();
+    let engine_ok = match fault {
+        "crash" => backend::engine_restarts() == restarts_before + 1 && backend::engine_banner().is_none(),
+        _ => backend::engine_banner().is_none(),
+    };
+    // a single slow read (>10 s) is normal Hermes jitter and clears on the next one; 3 in a row is what the app calls a problem
+    let service_ok = recovered_at.is_some() && st.consecutive_failures < 3;
+    log(&format!("engine ok={engine_ok}; service healthy={service_ok} (failures={}); recovery noticed after {:?}s", st.consecutive_failures, recovered_at));
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("stop={:?}", stop.ok()));
+    let pass = engine_ok && service_ok && dup == 0;
+    println!("M11 RESULT ({fault}): {}", if pass { "PASS" } else { "FAIL" });
     shutdown_services().await;
     (!pass) as i32
 }
