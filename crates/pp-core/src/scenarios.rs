@@ -899,3 +899,126 @@ async fn no_limit_means_unlimited_and_limit_counts_only_this_goal() {
     h.runner.set_round_limit(Some(2));
     assert_eq!(h.runner.rounds().0, 4, "same goal: history counts");
 }
+
+// ───────── adopting a card that carries no link line ─────────
+
+const NOLINK: &str = "Assignee: sentinel\nIndependent confirmation only. (created by an agent before the link line existed)";
+
+#[tokio::test]
+async fn adopting_a_finished_card_without_a_link_line_delivers_its_result_once_and_never_edits_the_card() {
+    let mut h = h();
+    let m = h.room.human("continue the flutter work");
+    h.arm(Some(m)).await;
+    h.room.with(|s| s.driver.working = false);
+    h.board.add_task("t_5ecd3019", "fixture-board", NOLINK, "done");
+    let ev = h.board.add_event("t_5ecd3019", "completed", Some(3));
+    // without adoption the card is invisible to the app: nothing is delivered, nothing is tracked
+    assert!(h.tick().await.appended.is_none());
+    assert!(h.rec().enrolled_task_ids.is_empty());
+    // the council is waiting: simulate the idle-wait state that stalled the real room
+    h.runner.engine.store.record_mut(&binding()).unwrap().no_change_wait = Some(NoChangeWait { decision_root_signature: "x".into(), since_seq: 1 });
+
+    let r = h.runner.adopt_card("t_5ecd3019").await;
+    assert_eq!(r, AdoptResult::Adopted { title: "task t_5ecd3019".into(), status: "done".into(), delivers_result: true });
+    assert!(h.rec().no_change_wait.is_none(), "adoption ends the idle wait");
+    assert_eq!(h.rec().adopted_task_ids, vec!["t_5ecd3019"]);
+
+    let root = h.tick().await.appended.expect("the finished card's result is delivered");
+    assert_eq!(root.reason, RootReason::BoardResult);
+    assert!(root.text.contains(&format!("task t_5ecd3019 completed (event {ev})")) && root.text.contains("- task t_5ecd3019:"), "{}", root.text);
+    assert_eq!(h.room.send_count(), 1);
+    // delivered ONCE: later ticks and a restart do not repeat it
+    for _ in 0..3 {
+        let _ = h.tick().await;
+    }
+    h.reload();
+    let _ = h.tick().await;
+    assert_eq!(h.room.send_count(), 1);
+    assert!(h.rec().adopted_task_ids.contains(&"t_5ecd3019".to_string()), "adoption survives a restart");
+    // read-only: the card's body is exactly as created
+    assert_eq!(h.board.task_body("t_5ecd3019").as_deref(), Some(NOLINK));
+}
+
+#[tokio::test]
+async fn adopting_a_running_card_tracks_it_and_its_later_completion_wakes_the_council_while_unadopted_cards_stay_invisible() {
+    let mut h = h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.room.with(|s| s.driver.working = false);
+    h.board.add_task("t_aaaaaaa1", "fixture-board", NOLINK, "running");
+    h.board.add_task("t_bbbbbbb2", "fixture-board", NOLINK, "running");
+    assert!(matches!(h.runner.adopt_card("t_aaaaaaa1").await, AdoptResult::Adopted { delivers_result: false, .. }));
+    assert!(h.tick().await.appended.is_none(), "a running card alone sends nothing");
+    h.board.add_event("t_bbbbbbb2", "completed", None);
+    assert!(h.tick().await.appended.is_none(), "an unadopted card never wakes the council");
+    h.board.add_event("t_aaaaaaa1", "completed", Some(1));
+    let root = h.tick().await.appended.expect("adopted card's completion wakes it");
+    assert!(root.text.contains("t_aaaaaaa1") && !root.text.contains("task t_bbbbbbb2 completed"), "{}", root.text);
+}
+
+#[tokio::test]
+async fn adopt_refusals_are_explicit_and_change_nothing() {
+    let mut h = h();
+    // not armed yet
+    h.board.add_task("t_00000001", "fixture-board", NOLINK, "done");
+    assert!(matches!(h.runner.adopt_card("t_00000001").await, AdoptResult::Refused(m) if m.contains("Arm")));
+    let m = h.room.human("go");
+    h.arm(Some(m)).await;
+    assert_eq!(h.runner.adopt_card("not-a-card").await, AdoptResult::BadId);
+    assert_eq!(h.runner.adopt_card("t_deadbeef").await, AdoptResult::NotFound);
+    h.board.add_task("t_00000002", "other-board", NOLINK, "done");
+    // the fixture board is single-board; a card whose row says another board is refused
+    assert!(matches!(h.runner.adopt_card("t_00000002").await, AdoptResult::Refused(m) if m.contains("other-board") && m.contains("fixture-board")));
+    h.board.set_fail(true);
+    assert!(matches!(h.runner.adopt_card("t_00000001").await, AdoptResult::Unreadable(_)), "a transport failure is never 'not found'");
+    h.board.set_fail(false);
+    assert!(h.rec().enrolled_task_ids.is_empty() && h.rec().adopted_task_ids.is_empty() && h.rec().pending_board_events.is_empty());
+    // adopting twice is idempotent
+    h.board.add_event("t_00000001", "completed", Some(1));
+    assert!(matches!(h.runner.adopt_card("t_00000001").await, AdoptResult::Adopted { .. }));
+    assert_eq!(h.runner.adopt_card("t_00000001").await, AdoptResult::AlreadyTracked);
+    assert_eq!(h.rec().enrolled_task_ids.len(), 1);
+    assert_eq!(h.rec().pending_board_events.len(), 1);
+}
+
+#[tokio::test]
+async fn a_card_the_council_already_linked_is_reported_as_tracked_not_adopted() {
+    let mut h = h();
+    let m = h.room.human("go");
+    h.arm(Some(m)).await;
+    let goal = h.rec().goal_id;
+    h.board.add_task("t_11111111", "fixture-board", &link_body(&goal, "room-1", "fixture-board"), "running");
+    h.runner.engine.enroll_tasks(&binding(), &["t_11111111".into()]);
+    assert_eq!(h.runner.adopt_card("t_11111111").await, AdoptResult::AlreadyTracked);
+    assert!(h.rec().adopted_task_ids.is_empty());
+}
+
+#[tokio::test]
+async fn card_ids_named_in_room_messages_are_offered_until_they_are_tracked() {
+    let mut h = h();
+    let m = h.room.human("go");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "Waiting on t_5ecd3019 (grading) and also t_eaf90711; not t_zz, not xt_12345678, not t_123456789.")]);
+    h.room.human("ignore nothing: t_5ecd3019 again");
+    let _ = h.tick().await;
+    h.board.add_task("t_5ecd3019", "fixture-board", NOLINK, "running");
+    let seen = h.runner.mentioned_cards();
+    assert_eq!(seen, vec!["t_5ecd3019".to_string(), "t_eaf90711".to_string()], "{seen:?}");
+    let _ = h.runner.adopt_card("t_5ecd3019").await;
+    assert_eq!(h.runner.mentioned_cards(), vec!["t_eaf90711".to_string()], "adopted cards stop being suggested");
+}
+
+#[test]
+fn card_id_scanner_is_exact() {
+    assert!(is_card_id("t_5ecd3019") && !is_card_id("t_5ecd301") && !is_card_id("t_5ecd301g") && !is_card_id("T_5ecd3019") && !is_card_id("t_5ecd30190"));
+    assert_eq!(card_ids_in("`t_5ecd3019`, (t_eaf90711). t_5ecd3019 x_t_aaaaaaaa t_bbbbbbbbb"), vec!["t_5ecd3019", "t_eaf90711"]);
+    assert_eq!(card_ids_in("é t_12345678é 日t_abcdef01"), vec!["t_12345678", "t_abcdef01"], "non-ASCII neighbours are fine and never panic");
+    assert!(card_ids_in("").is_empty());
+}
+
+#[test]
+fn adopted_cards_are_absent_from_state_files_until_used() {
+    let s = Store::empty();
+    let j = s.to_json();
+    assert!(!j.contains("adopted_task_ids"));
+}

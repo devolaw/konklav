@@ -128,17 +128,7 @@ impl BoardPort for KanbanBoardPort {
 
     async fn read_task(&self, id: &str) -> Result<Option<BoardTaskRow>, PortError> {
         let board = self.need_board()?;
-        let resp = self
-            .http
-            .get(format!("{}/api/plugins/kanban/tasks/{}?board={}", self.http_base, enc(id), enc(&board)))
-            .header("X-Hermes-Session-Token", &self.token)
-            .send()
-            .await
-            .map_err(|e| PortError(e.to_string()))?;
-        if resp.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(None); // confirmed missing
-        }
-        let v: Value = resp.error_for_status().map_err(|e| PortError(e.to_string()))?.json().await.map_err(|e| PortError(e.to_string()))?;
+        let Some(v) = self.get_task_json(id, &board).await? else { return Ok(None) };
         let t = v.get("task").ok_or_else(|| PortError("task reply without task".into()))?;
         Ok(Some(BoardTaskRow {
             id: t.get("id").and_then(Value::as_str).unwrap_or(id).to_string(),
@@ -150,6 +140,44 @@ impl BoardPort for KanbanBoardPort {
             result: t.get("result").and_then(Value::as_str).map(str::to_string),
             created_at: t.get("created_at").and_then(Value::as_f64).unwrap_or(0.0),
         }))
+    }
+
+    async fn last_wake_event(&self, id: &str) -> Result<Option<BoardEventRow>, PortError> {
+        let board = self.need_board()?;
+        let Some(v) = self.get_task_json(id, &board).await? else { return Ok(None) };
+        let evs = v.get("events").and_then(Value::as_array).cloned().unwrap_or_default();
+        Ok(evs
+            .iter()
+            .filter(|e| e.get("kind").and_then(Value::as_str).is_some_and(pp_core::model::is_wake_kind))
+            .filter_map(|e| {
+                Some(BoardEventRow {
+                    id: e.get("id")?.as_i64()?,
+                    task_id: id.to_string(),
+                    run_id: e.get("run_id").and_then(Value::as_i64),
+                    kind: e.get("kind")?.as_str()?.to_string(),
+                    payload: None,
+                    created_at: e.get("created_at").and_then(Value::as_f64).unwrap_or(0.0),
+                })
+            })
+            .max_by_key(|e| e.id))
+    }
+}
+
+impl KanbanBoardPort {
+    /// `GET /tasks/{id}?board=` → JSON; `Ok(None)` = 404 (confirmed missing). Read-only.
+    async fn get_task_json(&self, id: &str, board: &str) -> Result<Option<Value>, PortError> {
+        let resp = self
+            .http
+            .get(format!("{}/api/plugins/kanban/tasks/{}?board={}", self.http_base, enc(id), enc(board)))
+            .header("X-Hermes-Session-Token", &self.token)
+            .send()
+            .await
+            .map_err(|e| PortError(e.to_string()))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        let v: Value = resp.error_for_status().map_err(|e| PortError(e.to_string()))?.json().await.map_err(|e| PortError(e.to_string()))?;
+        Ok(Some(v))
     }
 }
 
@@ -233,6 +261,24 @@ mod tests {
         assert_eq!(KanbanBoardPort::new(&nf, "t", Some("b".into())).read_task("zz").await.unwrap(), None, "404 = confirmed missing");
         let (bad, _) = serve(vec![], (500, "{}")).await;
         assert!(KanbanBoardPort::new(&bad, "t", Some("b".into())).read_task("zz").await.is_err(), "5xx is an error, never 'missing'");
+    }
+
+    #[tokio::test]
+    async fn last_wake_event_picks_the_newest_result_event_from_the_task_reply_and_ignores_the_rest() {
+        let reply = r#"{"task":{"id":"t9","status":"done"},"events":[
+            {"id":5,"task_id":"t9","run_id":1,"kind":"created","created_at":1.0},
+            {"id":9,"task_id":"t9","run_id":1,"kind":"completed","created_at":2.5},
+            {"id":7,"task_id":"t9","run_id":1,"kind":"blocked","created_at":2.0},
+            {"id":11,"task_id":"t9","run_id":null,"kind":"commented","created_at":3.0}]}"#;
+        let (base, seen) = serve(vec![], (200, reply)).await;
+        let p = KanbanBoardPort::new(&base, "t", Some("b".into()));
+        let e = p.last_wake_event("t9").await.unwrap().unwrap();
+        assert_eq!((e.id, e.kind.as_str(), e.run_id, e.task_id.as_str()), (9, "completed", Some(1), "t9"));
+        assert!(seen.lock().unwrap()[0].contains("GET /api/plugins/kanban/tasks/t9?board=b"), "read-only GET only");
+        let (none, _) = serve(vec![], (200, r#"{"task":{"id":"t9"},"events":[{"id":1,"kind":"created"}]}"#)).await;
+        assert_eq!(KanbanBoardPort::new(&none, "t", Some("b".into())).last_wake_event("t9").await.unwrap(), None);
+        let (nf, _) = serve(vec![], (404, "{}")).await;
+        assert_eq!(KanbanBoardPort::new(&nf, "t", Some("b".into())).last_wake_event("t9").await.unwrap(), None);
     }
 
     #[tokio::test]

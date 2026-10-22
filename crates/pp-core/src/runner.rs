@@ -69,6 +69,60 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         (used, self.round_limit.map(|l| l.saturating_add(granted)))
     }
 
+    /// Owner adopts card `id` into this goal. READ-ONLY on the board (the card is never edited).
+    pub async fn adopt_card(&mut self, id: &str) -> AdoptResult {
+        let id = id.trim();
+        if !is_card_id(id) {
+            return AdoptResult::BadId;
+        }
+        let b = self.binding.clone();
+        if !self.board_on() {
+            return AdoptResult::Refused("Pick a board and arm first: cards are looked up on the goal's board.".into());
+        }
+        let bd = self.board.as_ref().unwrap();
+        let task = match bd.read_task(id).await {
+            Ok(Some(t)) => t,
+            Ok(None) => return AdoptResult::NotFound,
+            Err(e) => return AdoptResult::Unreadable(e.to_string()),
+        };
+        let ev = match bd.last_wake_event(id).await {
+            Ok(e) => e,
+            Err(e) => return AdoptResult::Unreadable(e.to_string()),
+        };
+        let out = self.engine.adopt_task(&b, &task, ev.as_ref());
+        self.save();
+        match out {
+            AdoptOutcome::Adopted { delivers_result } => AdoptResult::Adopted { title: task.title, status: task.status, delivers_result },
+            AdoptOutcome::AlreadyTracked => AdoptResult::AlreadyTracked,
+            AdoptOutcome::NotArmed => AdoptResult::Refused("Arm this room first.".into()),
+            AdoptOutcome::NoBoard => AdoptResult::Refused("This goal was armed without a board: re-arm with a board.".into()),
+            AdoptOutcome::WrongBoard { card_board, goal_board } => {
+                AdoptResult::Refused(format!("That card is on board '{card_board}', but this goal watches board '{goal_board}'."))
+            }
+        }
+    }
+
+    /// Card ids written in recent room messages that are not tracked yet (newest first, at most 6). Pure text scan.
+    pub fn mentioned_cards(&self) -> Vec<String> {
+        let Some(rec) = self.record() else { return vec![] };
+        let mut out: Vec<String> = vec![];
+        for e in self.engine.window(&self.binding).iter().rev() {
+            if e.kind != "message.member" && e.kind != "message.user" {
+                continue;
+            }
+            for id in card_ids_in(e.text().unwrap_or("")).into_iter().rev() {
+                if !rec.enrolled_task_ids.contains(&id) && !out.contains(&id) {
+                    out.push(id);
+                }
+            }
+            if out.len() >= 6 {
+                break;
+            }
+        }
+        out.truncate(6);
+        out
+    }
+
     pub fn grant_rounds(&mut self, n: u32) {
         let b = self.binding.clone();
         self.engine.grant_rounds(&b, n);
@@ -405,4 +459,41 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             }
         }
     }
+}
+
+/// What adopting a card did (shown to the owner verbatim).
+#[derive(Debug, Clone, PartialEq)]
+pub enum AdoptResult {
+    Adopted { title: String, status: String, delivers_result: bool },
+    AlreadyTracked,
+    BadId,
+    NotFound,
+    Unreadable(String),
+    Refused(String),
+}
+
+/// Kanban ids look like `t_5ecd3019`.
+pub fn is_card_id(s: &str) -> bool {
+    s.len() == 10 && s.starts_with("t_") && s[2..].bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+/// Every card id in `text`, in order, de-duplicated (an id must stand alone: no letters/digits around it).
+pub fn card_ids_in(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let mut out: Vec<String> = vec![];
+    let mut i = 0;
+    while i + 10 <= b.len() {
+        if b[i] == b't' && b[i + 1] == b'_' && (i == 0 || !b[i - 1].is_ascii_alphanumeric() && b[i - 1] != b'_') {
+            let cand = &text[i..i + 10];
+            if text.is_char_boundary(i + 10) && is_card_id(cand) && b.get(i + 10).is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_') {
+                if !out.iter().any(|x| x == cand) {
+                    out.push(cand.to_string());
+                }
+                i += 10;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
 }

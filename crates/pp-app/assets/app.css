@@ -55,3 +55,8 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .roomform button { font:inherit; padding:6px 14px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; margin-right:8px; }
 #rf-create { border-color:var(--acc); background:var(--acc); color:var(--bg); }
 #rf-create:disabled { opacity:.5; }
+
+.obs-row.adopt { gap:6px; align-items:center; }
+.obs-row.adopt input { flex:1; font:inherit; padding:4px 6px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+.adopt-chip, #adopt { font:inherit; padding:3px 10px; border-radius:6px; border:1px solid var(--acc); background:transparent; color:var(--acc); cursor:pointer; }
+#adopt:disabled { opacity:.5; cursor:default; }

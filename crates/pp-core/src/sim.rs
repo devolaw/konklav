@@ -278,6 +278,9 @@ impl FakeBoard {
         s.events.push(BoardEventRow { id, task_id: task.into(), run_id: run, kind: kind.into(), payload: None, created_at: 1.0 });
         id
     }
+    pub fn task_body(&self, id: &str) -> Option<String> {
+        self.0.lock().unwrap().tasks.get(id).map(|t| t.body.clone())
+    }
     pub fn set_fail(&self, f: bool) {
         self.0.lock().unwrap().fail = f;
     }
@@ -302,5 +305,12 @@ impl BoardPort for FakeBoard {
             return Err(PortError("board reader unavailable (fixture)".into()));
         }
         Ok(s.tasks.get(id).cloned())
+    }
+    async fn last_wake_event(&self, id: &str) -> Result<Option<BoardEventRow>, PortError> {
+        let s = self.0.lock().unwrap();
+        if s.fail {
+            return Err(PortError("board reader unavailable (fixture)".into()));
+        }
+        Ok(s.events.iter().rfind(|e| e.task_id == id && crate::model::is_wake_kind(&e.kind)).cloned())
     }
 }

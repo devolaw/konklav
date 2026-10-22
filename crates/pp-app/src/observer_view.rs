@@ -25,6 +25,27 @@ pub struct ObserverView {
     pub limit_hit: bool,
     /// How many more rounds the Continue button grants (the configured limit).
     pub continue_by: u32,
+    /// Armed with a board: the owner can adopt cards by id.
+    pub adopt_ok: bool,
+    /// Card ids named in the room that are not tracked yet (one-click adopt).
+    pub mentioned: Vec<String>,
+}
+
+/// The sentence shown after the owner adopts a card.
+pub fn adopt_message(id: &str, r: &pp_core::runner::AdoptResult) -> String {
+    use pp_core::runner::AdoptResult::*;
+    match r {
+        Adopted { title, status, delivers_result } => format!(
+            "Now tracking {id} “{}” ({status}).{}",
+            clip(title, 80),
+            if *delivers_result { " Its result goes to the council in the next continuation round." } else { " Its result will be delivered when it finishes." }
+        ),
+        AlreadyTracked => format!("{id} is already tracked."),
+        BadId => format!("“{}” is not a card id (they look like t_5ecd3019).", clip(id, 40)),
+        NotFound => format!("{id} was not found on this goal's board."),
+        Unreadable(e) => format!("Could not read {id} right now ({}). Nothing was changed; try again.", clip(e, 120)),
+        Refused(m) => m.clone(),
+    }
 }
 
 /// Rounds granted by one click on Continue.
@@ -134,6 +155,8 @@ pub fn from_status(s: &Status) -> ObserverView {
         },
         limit_hit: s.limit_hit,
         continue_by: CONTINUE_BY,
+        adopt_ok: s.armed && s.board.is_some(),
+        mentioned: s.mentioned_cards.clone(),
         tasks: s
             .tasks
             .iter()
@@ -175,10 +198,38 @@ mod tests {
             rounds_used: 0,
             rounds_cap: None,
             limit_hit: false,
+            mentioned_cards: vec![],
             save_uncertain: false,
             attention: vec![],
             revision: 1,
         }
+    }
+
+    #[test]
+    fn adopt_messages_say_what_happens_and_never_claim_more() {
+        use pp_core::runner::AdoptResult::*;
+        let m = adopt_message("t_5ecd3019", &Adopted { title: "Verify <b>x</b>".into(), status: "done".into(), delivers_result: true });
+        assert!(m.contains("Now tracking t_5ecd3019") && m.contains("next continuation round"), "{m}");
+        let m = adopt_message("t_5ecd3019", &Adopted { title: "T".into(), status: "running".into(), delivers_result: false });
+        assert!(m.contains("when it finishes"));
+        assert!(adopt_message("zz", &BadId).contains("t_5ecd3019"));
+        assert!(adopt_message("t_1", &NotFound).contains("not found"));
+        assert!(adopt_message("t_1", &Unreadable("boom".into())).contains("Nothing was changed"));
+        assert_eq!(adopt_message("t_1", &Refused("Arm this room first.".into())), "Arm this room first.");
+    }
+
+    #[test]
+    fn adopt_is_offered_only_when_armed_with_a_board_and_lists_mentioned_cards() {
+        let mut s = base();
+        assert!(!from_status(&s).adopt_ok);
+        s.armed = true;
+        s.has_record = true;
+        s.board = Some("default".into());
+        s.mentioned_cards = vec!["t_5ecd3019".into()];
+        let v = from_status(&s);
+        assert!(v.adopt_ok && v.mentioned == vec!["t_5ecd3019".to_string()]);
+        s.board = None;
+        assert!(!from_status(&s).adopt_ok);
     }
 
     #[test]

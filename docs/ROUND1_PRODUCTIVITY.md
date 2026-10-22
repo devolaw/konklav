@@ -51,3 +51,19 @@ See the end of this file (filled in after the live runs).
   confirm — N1 in MANUAL_TESTS.md).
 - **Tray:** icon pixels per state unit-tested; the OS-level result is for you to eyeball (T4).
 - Unit/integration: 175+ tests, clippy clean.
+
+## 4. Adopt a card that has no link line
+Why: the app only tracks cards whose body carries the goal's link line. Cards made before arming, or by agents that ignored the
+instruction in the root, were invisible, so the council waited forever for a result that had already arrived (seen in the
+duplicated "Absolute Development" room: a card finished at 23:03, nobody told the council).
+- Observer panel, when armed with a board: **Adopt a card** (type an id like `t_5ecd3019`, "Track this card") and a **Named in the
+  room** list — card ids found in recent room messages that are not tracked yet, each with a one-click "Track".
+- Adopting is **read-only on the board** (`GET /tasks/{id}` only; the card is never edited). Refused with a clear message when not
+  armed, no board, wrong board, unknown id (404), unreadable (transport error — never reported as "not found"), or malformed id.
+  Idempotent: adopting twice, or a card the council already linked, says "already tracked".
+- If the card has already finished (done/blocked/review/… event), that result is delivered to the council in the next root
+  (once; later ticks and restarts do not repeat it) and the idle wait is ended. A running card is tracked and delivers when it finishes.
+- State: `adopted_task_ids` on the room record (absent from the file until used, so plugin-compatible). Later board events for an
+  adopted card pass the same linkage check as link-line cards.
+- Code: `Engine::adopt_task`, `Runner::adopt_card` / `mentioned_cards`, `BoardPort::last_wake_event` (card events from the same
+  GET), `service::Handle::adopt_card`, panel in `ui.rs`.

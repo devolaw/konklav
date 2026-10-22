@@ -46,6 +46,11 @@ pub trait BoardPort: Send + Sync {
     fn tail_after(&self, cursor: i64, limit: u32) -> impl Future<Output = Result<Vec<BoardEventRow>, PortError>> + Send;
     /// `Ok(None)` = confirmed missing; transport failures are `Err`.
     fn read_task(&self, id: &str) -> impl Future<Output = Result<Option<BoardTaskRow>, PortError>> + Send;
+    /// The card's most recent result-bearing event (completed/blocked/…), used when the owner adopts a card
+    /// that already finished. `Ok(None)` = none, or this port cannot tell.
+    fn last_wake_event(&self, _id: &str) -> impl Future<Output = Result<Option<BoardEventRow>, PortError>> + Send {
+        async { Ok(None) }
+    }
 }
 
 /// Durable state sink. A failed save marks the runner `save_uncertain` (callers must hold sends).

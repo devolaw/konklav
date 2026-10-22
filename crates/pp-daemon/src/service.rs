@@ -63,6 +63,8 @@ pub struct Status {
     pub rounds_cap: Option<u32>,
     /// The soft round limit is holding the next root.
     pub limit_hit: bool,
+    /// Card ids named in recent room messages that are not tracked (candidates for Adopt).
+    pub mentioned_cards: Vec<String>,
     pub save_uncertain: bool,
     pub attention: Vec<Attention>,
     /// Bumps on every published change (cheap "did anything move" signal).
@@ -89,6 +91,7 @@ enum Cmd {
     Stop(String, oneshot::Sender<StopNative>),
     Compose(String, String, oneshot::Sender<ComposeOutcome>),
     GrantRounds(u32, oneshot::Sender<()>),
+    Adopt(String, oneshot::Sender<pp_core::runner::AdoptResult>),
     Refresh,
     Shutdown(oneshot::Sender<()>),
 }
@@ -129,6 +132,12 @@ impl Handle {
     pub async fn grant_rounds(&self, n: u32) -> Result<(), Gone> {
         let (t, r) = oneshot::channel();
         self.tx.send(Cmd::GrantRounds(n, t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    /// Owner adopts a card that has no link line (read-only on the board).
+    pub async fn adopt_card(&self, id: &str) -> Result<pp_core::runner::AdoptResult, Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::Adopt(id.into(), t)).await.map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     pub async fn refresh(&self) -> Result<(), Gone> {
@@ -207,6 +216,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         self.st.rounds_used = used;
         self.st.rounds_cap = cap;
         self.st.limit_hit = self.st.armed && self.st.last_error.as_deref().is_some_and(|e| e.starts_with("round_limit:"));
+        self.st.mentioned_cards = if self.st.armed { self.runner.mentioned_cards() } else { vec![] };
         self.st.save_uncertain = self.runner.save_uncertain();
         self.st.ownership = self.ownership;
         self.st.sends_enabled = self.sends_enabled;
@@ -285,6 +295,7 @@ where
         rounds_used: 0,
         rounds_cap: None,
         limit_hit: false,
+        mentioned_cards: vec![],
         save_uncertain: false,
         attention: vec![],
         revision: 0,
@@ -335,6 +346,14 @@ where
                             svc.runner.grant_rounds(n);
                             svc.publish();
                             let _ = reply.send(());
+                            delay = Duration::ZERO;
+                        }
+                        Cmd::Adopt(id, reply) => {
+                            let r = svc.runner.adopt_card(&id).await;
+                            let linked = svc.runner.linked_tasks().await;
+                            svc.st.tasks = linked.into_iter().map(|(id, t)| TaskView { id, title: t.as_ref().map(|t| t.title.clone()), status: t.as_ref().map(|t| t.status.clone()) }).collect();
+                            svc.publish();
+                            let _ = reply.send(r);
                             delay = Duration::ZERO;
                         }
                         Cmd::Refresh => delay = Duration::ZERO,
@@ -627,6 +646,51 @@ mod board_tests {
         .expect("linked task shown");
         assert_eq!(s.tasks.len(), 1, "unrelated card is never enrolled or shown");
         assert_eq!((s.tasks[0].id.as_str(), s.tasks[0].status.as_deref()), ("t_linked", Some("running")));
+        h.shutdown().await;
+    }
+}
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+    use pp_core::engine::Engine;
+    use pp_core::runner::AdoptResult;
+    use pp_core::sim::*;
+    use pp_core::store::Store;
+
+    #[tokio::test(start_paused = true)]
+    async fn adopting_through_the_service_shows_the_card_and_suggests_mentioned_ids_until_adopted() {
+        let room = FakeRoom::new("room-1");
+        let board = FakeBoard::default();
+        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), Some(board.clone()), MemPersist::default());
+        let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
+        let m = room.human("build X");
+        h.arm(ArmRequest { chair: "c".into(), board: "fixture-board".into(), target: ArmTarget::Event(m) }).await.unwrap();
+        room.settle("settled", &[("mbpeer0000000000000001", "Waiting for t_5ecd3019 to finish grading.")]);
+        board.add_task("t_5ecd3019", "fixture-board", "no link line", "running");
+        h.refresh().await.unwrap();
+        let mut rx = h.status.clone();
+        let s = tokio::time::timeout(Duration::from_secs(600), async {
+            loop {
+                {
+                    let s = rx.borrow_and_update();
+                    if !s.mentioned_cards.is_empty() {
+                        return s.clone();
+                    }
+                }
+                rx.changed().await.unwrap();
+            }
+        })
+        .await
+        .expect("mentioned card suggested");
+        assert_eq!(s.mentioned_cards, vec!["t_5ecd3019".to_string()]);
+        assert!(s.tasks.is_empty());
+        let r = h.adopt_card("t_5ecd3019").await.unwrap();
+        assert!(matches!(r, AdoptResult::Adopted { ref status, delivers_result: false, .. } if status == "running"), "{r:?}");
+        let s = h.snapshot();
+        assert_eq!(s.tasks.len(), 1);
+        assert!(s.mentioned_cards.is_empty(), "no longer suggested once tracked");
+        assert_eq!(h.adopt_card("t_5ecd3019").await.unwrap(), AdoptResult::AlreadyTracked);
         h.shutdown().await;
     }
 }

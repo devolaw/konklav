@@ -132,6 +132,7 @@ mod tests {
             rounds_used: 0,
             rounds_cap: None,
             limit_hit: false,
+            mentioned_cards: vec![],
             save_uncertain: false,
             attention: vec![],
             revision: 0,

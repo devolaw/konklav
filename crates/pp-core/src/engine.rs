@@ -104,6 +104,16 @@ pub struct LaterLog {
     pub complete: bool,
 }
 
+/// Result of [`Engine::adopt_task`] (the runner adds the read failures).
+#[derive(Debug, Clone, PartialEq)]
+pub enum AdoptOutcome {
+    Adopted { delivers_result: bool },
+    AlreadyTracked,
+    NotArmed,
+    NoBoard,
+    WrongBoard { card_board: String, goal_board: String },
+}
+
 pub struct Engine<C: Clock> {
     pub store: Store,
     clock: C,
@@ -363,9 +373,10 @@ impl<C: Clock> Engine<C> {
             };
             let marker = parse_linkage_marker(&task.body);
             let linked = task.board == rec.board
-                && marker.as_ref().is_some_and(|m| {
-                    m.board == rec.board && m.goal_id == rec.goal_id && m.room_id == b.room_id
-                });
+                && (rec.adopted_task_ids.contains(&ev.task_id)
+                    || marker.as_ref().is_some_and(|m| {
+                        m.board == rec.board && m.goal_id == rec.goal_id && m.room_id == b.room_id
+                    }));
             cursor = ev.id;
             if !linked {
                 continue;
@@ -590,6 +601,46 @@ impl<C: Clock> Engine<C> {
                 r.last_error = None;
             }
         });
+    }
+
+    /// Owner adopts a card by id (it has no link line). `task` and `last_event` were READ from the board by the caller;
+    /// nothing is ever written to the card. An already-finished card delivers its result to the council once.
+    pub fn adopt_task(&mut self, b: &Binding, task: &BoardTaskRow, last_event: Option<&BoardEventRow>) -> AdoptOutcome {
+        let Some(rec) = self.store.record(b).cloned() else { return AdoptOutcome::NotArmed };
+        if !rec.armed {
+            return AdoptOutcome::NotArmed;
+        }
+        if rec.board.is_empty() {
+            return AdoptOutcome::NoBoard;
+        }
+        if task.board != rec.board {
+            return AdoptOutcome::WrongBoard { card_board: task.board.clone(), goal_board: rec.board };
+        }
+        if rec.enrolled_task_ids.contains(&task.id) {
+            return AdoptOutcome::AlreadyTracked;
+        }
+        let pending = last_event.filter(|e| is_wake_kind(&e.kind) && e.task_id == task.id).map(|e| PendingBoardEvent {
+            id: e.id,
+            task_id: e.task_id.clone(),
+            run_id: e.run_id,
+            kind: e.kind.clone(),
+            created_at: e.created_at,
+        });
+        let delivers = pending.is_some();
+        let id = task.id.clone();
+        self.update(b, |r| {
+            r.adopted_task_ids.push(id.clone());
+            r.enrolled_task_ids.push(id.clone());
+            if let Some(p) = pending {
+                // events at or before this id are already history for this card; later ones are fresh
+                r.enrolled_from.get_or_insert_with(BTreeMap::new).insert(id.clone(), p.id);
+                if !r.pending_board_events.iter().any(|x| x.id == p.id) {
+                    r.pending_board_events.push(p);
+                }
+                r.no_change_wait = None;
+            }
+        });
+        AdoptOutcome::Adopted { delivers_result: delivers }
     }
 
     pub fn enroll_tasks(&mut self, b: &Binding, ids: &[String]) {

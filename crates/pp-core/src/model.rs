@@ -263,6 +263,9 @@ pub struct BridgeRecord {
     pub enrolled_task_ids: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enrolled_from: Option<BTreeMap<String, i64>>,
+    /// Cards the owner adopted by id although they carry no link line. Absent from the file until used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub adopted_task_ids: Vec<String>,
     #[serde(default)]
     pub pending_terminals: Vec<PendingTerminal>,
     #[serde(default)]

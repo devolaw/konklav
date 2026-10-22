@@ -62,3 +62,6 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
   Desktop group is unchanged.
 - R3. Round limit: `pp-app --round-limit 3`, arm a chatty room: after 3 roots the headline says "Paused at the round limit";
   "Continue +10 rounds" resumes.
+- A1. Armed room with a board: type a card id in "Adopt a card" → "Now tracking …" and the card appears under Linked cards; a
+  finished card's result reaches the council in the next round. The card itself is unchanged (check `hermes kanban show <id>`).
+- A2. A card id mentioned by a council member appears under "Named in the room"; Track adopts it and the suggestion disappears.

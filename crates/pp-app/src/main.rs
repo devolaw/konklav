@@ -362,6 +362,17 @@ fn App() -> Element {
                     }
                 });
             },
+            on_adopt: move |id: String| {
+                if let Some(h) = handle() {
+                    spawn(async move {
+                        let id = id.trim().to_string();
+                        match h.adopt_card(&id).await {
+                            Ok(r) => notice.set(Some(observer_view::adopt_message(&id, &r))),
+                            Err(_) => notice.set(Some("The observation service is not running.".into())),
+                        }
+                    });
+                }
+            },
             on_continue: move |_| {
                 if let Some(h) = handle() {
                     spawn(async move {
@@ -596,6 +607,16 @@ fn main() {
         let board = args.get(i + 2).cloned().unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(m5_live(&room, &board));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--m8-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let board = args.get(i + 2).cloned().unwrap_or_default();
+        let real_card = args.get(i + 3).cloned();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m8_live(&room, &board, real_card));
         kill_backend();
         drop(rt);
         std::process::exit(code);
@@ -945,6 +966,20 @@ try {{
   const marker = await until(() => $('#link-marker')?.textContent.includes('"board":"default"'));
   report('link line shows the chosen board', marker, $('#link-marker')?.textContent.slice(0, 90) ?? 'none');
 
+  // adopt a card by id (read-only lookups only: bad and unknown ids change nothing)
+  report('Adopt box is offered when armed with a board', !!($('#adopt-id') && $('#adopt')), '');
+  report('Track is disabled while the box is empty', $('#adopt').disabled === true, '');
+  typeInput($('#adopt-id'), 'nonsense');
+  await sleep(200);
+  report('Track enables once something is typed', await until(() => $('#adopt') && !$('#adopt').disabled), '');
+  $('#adopt').click();
+  report('a non-card id is explained, not sent', await until(() => /not a card id/.test($('#notice')?.textContent ?? '')), $('#notice')?.textContent ?? 'no notice');
+  typeInput($('#adopt-id'), 't_deadbeef');
+  await sleep(200);
+  $('#adopt').click();
+  report('an unknown card id says not found', await until(() => /was not found on this goal/.test($('#notice')?.textContent ?? ''), 20000), $('#notice')?.textContent ?? 'no notice');
+  report('nothing was adopted', !document.querySelector('.obs-card') || !/deadbeef/.test(document.querySelector('.obs-card').textContent), '');
+
   // check now: must not break the panel
   $('#refresh').click();
   await sleep(1500);
@@ -1293,6 +1328,116 @@ async fn m7_live(room: &str, board: &str) -> i32 {
     }
     let pass = verdict == "second_root_after_grant" && held_roots == 1 && after_hold == 1 && mid_hold_snapshot.is_some_and(|(hit, pending, _)| hit && pending >= 1) && rs.len() == 2 && named;
     println!("M7 RESULT: {}", if pass { "PASS" } else { "FAIL" });
+    shutdown_services().await;
+    (!pass) as i32
+}
+
+/// `pp-app --m8-live <room_id> <board> [real_card_id]`: live ADOPT-A-CARD test in ONE allowlisted hosted room.
+/// (a) optional READ-ONLY look at a real card (`last_wake_event`, nothing adopted); (b) compose + arm; (c) after root #1,
+/// create ONE unassigned card WITHOUT the link line and complete it; (d) prove the app ignores it, then adopt it and expect
+/// a root that names it; (e) pause, stop, archive the card.
+async fn m8_live(room: &str, board: &str, real_card: Option<String>) -> i32 {
+    use pp_core::ports::BoardPort;
+    if room.is_empty() || board.is_empty() {
+        eprintln!("usage: pp-app --m8-live <room_id> <board> [real_card_id]");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist. Nothing was sent.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let mut real_ok = true;
+    if let Some(card) = real_card {
+        let b = match backend().await {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("backend: {e}");
+                return 1;
+            }
+        };
+        let port = pp_hermes::kanban::KanbanBoardPort::new(&b.http_base, &b.token, Some(board.to_string()));
+        let t = port.read_task(&card).await;
+        let e = port.last_wake_event(&card).await;
+        log(&format!("READ-ONLY real card {card}: task={:?} last_wake_event={:?}", t.as_ref().map(|t| t.as_ref().map(|t| (t.status.clone(), t.title.chars().take(50).collect::<String>()))), e.as_ref().map(|e| e.as_ref().map(|e| (e.id, e.kind.clone())))));
+        real_ok = matches!((&t, &e), (Ok(Some(t)), Ok(Some(e))) if t.status == "done" && e.kind == "completed");
+        log(&format!("real card is done with a completed event: {real_ok}"));
+    }
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    let request = "Patch Parliament adopt-card test. Each member: reply in ONE short sentence. Do NOT create Kanban cards. Chair: do not declare completion.";
+    if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
+        eprintln!("compose failed");
+        return 1;
+    }
+    let _ = h.arm(ArmRequest { chair: "m-chair".into(), board: board.into(), target: ArmTarget::LatestHuman }).await;
+    log("armed");
+    let goal = h.snapshot().goal_id.unwrap_or_default();
+    let roots = |goal: String| async move {
+        load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l.into_iter().filter(|x| x.is_user && x.text.starts_with("Patch Parliament continuation") && x.text.contains(&goal)).map(|x| x.text).collect::<Vec<_>>()).unwrap_or_default()
+    };
+    // wait for root #1
+    while t0.elapsed() < Duration::from_secs(300) && roots(goal.clone()).await.is_empty() {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+    }
+    let first = roots(goal.clone()).await;
+    if first.is_empty() {
+        log("no root #1 in time");
+        return 1;
+    }
+    log("root #1 posted");
+    let made = kanban_cli(&["--board", board, "create", "PP adopt-test card (safe to archive)", "--body-file", "-", "--json"], Some("Owner-approved live test card (unassigned). Deliberately has NO link line.\n")).ok();
+    let Some(card) = made.and_then(|o| serde_json::from_str::<serde_json::Value>(&o).ok()).and_then(|v| v.get("id").and_then(|x| x.as_str()).map(str::to_string)) else {
+        log("card create failed");
+        return 1;
+    };
+    let _ = kanban_cli(&["--board", board, "complete", &card, "--result", "adopt test: synthetic result"], None);
+    log(&format!("created + completed {card} (no link line)"));
+    // (d1) invisible: 40 s later no root names it and nothing is tracked
+    tokio::time::sleep(Duration::from_secs(40)).await;
+    let named_before = roots(goal.clone()).await.iter().any(|t| t.contains(&card));
+    let tracked_before = h.snapshot().tasks.iter().any(|t| t.id == card);
+    log(&format!("before adopt: tracked={tracked_before} named_in_a_root={named_before}"));
+    // (d2) adopt
+    let r = h.adopt_card(&card).await;
+    log(&format!("adopt -> {r:?}"));
+    let adopted = matches!(&r, Ok(pp_core::runner::AdoptResult::Adopted { delivers_result: true, .. }));
+    let mut named_after = false;
+    let t1 = std::time::Instant::now();
+    while t1.elapsed() < Duration::from_secs(420) {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        if roots(goal.clone()).await.iter().any(|t| t.contains(&format!("task {card} completed"))) {
+            named_after = true;
+            break;
+        }
+    }
+    let n_roots = roots(goal.clone()).await.iter().filter(|t| t.contains(&format!("task {card} completed"))).count();
+    log(&format!("after adopt: a root names the completion={named_after} (count {n_roots}); tracked now={}", h.snapshot().tasks.iter().any(|t| t.id == card)));
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    let body_after = kanban_cli(&["--board", board, "show", &card], None).unwrap_or_default();
+    let untouched = !body_after.contains("Patch-Parliament-Link");
+    log(&format!("card body still has no link line (never edited): {untouched}; stop={:?}", stop.ok()));
+    match kanban_cli(&["--board", board, "archive", &card], None) {
+        Ok(o) => log(&format!("archived {card}: {}", o.trim())),
+        Err(e) => log(&format!("ARCHIVE FAILED {card}: {e}")),
+    }
+    let pass = real_ok && !tracked_before && !named_before && adopted && named_after && n_roots == 1 && untouched;
+    println!("M8 RESULT: {}", if pass { "PASS" } else { "FAIL" });
     shutdown_services().await;
     (!pass) as i32
 }

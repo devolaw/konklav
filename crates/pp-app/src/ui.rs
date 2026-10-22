@@ -51,6 +51,7 @@ pub struct ViewProps {
     pub boards: Vec<String>,
     pub on_arm: EventHandler<(String, String)>,
     pub on_continue: EventHandler<()>,
+    pub on_adopt: EventHandler<String>,
     pub on_pause: EventHandler<()>,
     pub on_refresh: EventHandler<()>,
     /// Open form (new room / import); replaces the transcript pane while open.
@@ -115,6 +116,7 @@ pub fn View(props: ViewProps) -> Element {
     // The user's explicit pick (None = never touched). The default is derived from the CURRENT members on every
     // render: the first render happens before a room is selected, so a value computed once would stay empty.
     let mut chair_pick = use_signal(|| None::<String>);
+    let mut adopt_text = use_signal(String::new);
     let chair = chair_pick().unwrap_or_else(|| default_chair(&props.members));
     let is_mirror = props.selected.as_deref().is_some_and(|k| k.starts_with("mirror:"));
     rsx! {
@@ -192,6 +194,21 @@ pub fn View(props: ViewProps) -> Element {
                                     div { class: "obs-row", span { class: "k", "Link line" } code { id: "link-marker", "{m}" } }
                                     div { class: "obs-note", "Put this line in a Kanban card's body to link the card to this goal; the card then appears below and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board." }
                                 }
+                                if o.adopt_ok {
+                                    div { class: "obs-row adopt",
+                                        span { class: "k", "Adopt a card" }
+                                        input { id: "adopt-id", placeholder: "t_5ecd3019", value: "{adopt_text}", oninput: move |e| adopt_text.set(e.value()) }
+                                        button { id: "adopt", disabled: adopt_text.read().trim().is_empty(), onclick: move |_| { props.on_adopt.call(adopt_text.read().clone()); adopt_text.set(String::new()); }, "Track this card" }
+                                    }
+                                    div { class: "obs-note", "Cards without the link line (made before arming, or by an agent that ignored it) are invisible to the app. Adopting one starts tracking it and, if it already finished, delivers its result to the council. The card itself is never edited." }
+                                    for id in o.mentioned.clone() {
+                                        div { class: "obs-row", key: "{id}",
+                                            span { class: "k", "Named in the room" }
+                                            code { "{id}" }
+                                            button { class: "adopt-chip", onclick: { let id = id.clone(); move |_| props.on_adopt.call(id.clone()) }, "Track" }
+                                        }
+                                    }
+                                }
                                 if !o.tasks.is_empty() {
                                     div { class: "obs-row", span { class: "k", "Linked cards" } }
                                     for t in o.tasks.clone() { div { class: "obs-card", "{t}" } }
@@ -261,7 +278,7 @@ pub mod tests {
             form: Option<RoomForm>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, boards: vec![], on_continue: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {} } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form });
         vd.rebuild_in_place();
@@ -298,6 +315,8 @@ pub mod tests {
             tasks: vec!["t1 — running — <i>x</i>".into()],
             limit_hit: false,
             continue_by: 10,
+            adopt_ok: true,
+            mentioned: vec!["t_5ecd3019".into()],
         }
     }
 
@@ -342,6 +361,18 @@ pub mod tests {
         let imp = RoomForm::from_mirror("Zed", &pp_contracts::MirrorRoom { name: Some("Zed".into()), room_id: None, members: vec![], log: vec![], omitted: None }, vec![]);
         let h = render_full(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Idle, None, Some(imp));
         assert!(h.contains("Import “Zed” as a hosted room") && h.contains("Chat history is not copied"));
+    }
+
+    #[test]
+    fn adopt_box_and_mentioned_cards_render_only_when_allowed() {
+        let mut o = obs(true);
+        o.adopt_ok = true;
+        o.mentioned = vec!["t_5ecd3019".into()];
+        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o.clone()));
+        assert!(h.contains("id=\"adopt-id\"") && h.contains("id=\"adopt\"") && h.contains("Named in the room") && h.contains("t_5ecd3019") && h.contains("never edited"));
+        o.adopt_ok = false;
+        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+        assert!(!h.contains("adopt-id") && !h.contains("Named in the room"));
     }
 
     #[test]
