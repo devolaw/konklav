@@ -688,6 +688,12 @@ fn main() {
         drop(rt);
         std::process::exit(code);
     }
+    if let Some(i) = args.iter().position(|a| a == "--fmt-time") {
+        // diagnostic: how a unix timestamp is shown in this device's time zone (TZ env respected)
+        let t: f64 = args.get(i + 1).and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        println!("{}  [{}]", ui::fmt_time(t), ui::fmt_time_full(t));
+        std::process::exit(0);
+    }
     if let Some(i) = args.iter().position(|a| a == "--digest") {
         let room = args.get(i + 1).cloned().unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();

@@ -96,4 +96,4 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .collapsedmsg .hl { font-weight:600; }
 .msg.asks { border-left:4px solid #e84a4a; }
 .msg.chairmsg { border-left:3px solid var(--acc); }
-.newmark { margin:-4px -4px 8px; padding:3px 8px; font-size:12px; font-weight:700; color:#fff; background:#3a6fd8; border-radius:6px; }
+.newmark { margin:8px -4px -4px; padding:3px 8px; font-size:12px; font-weight:700; color:#fff; background:#3a6fd8; border-radius:6px; }

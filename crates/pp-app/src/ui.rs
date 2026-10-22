@@ -15,9 +15,19 @@ pub fn source_label(s: GroupSource) -> &'static str {
     }
 }
 
+/// `DD-MM-YYYY HH:MM` in the DEVICE's time zone (daylight saving applied for that date).
 pub fn fmt_time(secs: f64) -> String {
-    let s = secs as i64;
-    format!("{:02}:{:02}", (s / 3600) % 24, (s / 60) % 60)
+    use chrono::TimeZone;
+    match chrono::Local.timestamp_opt(secs as i64, 0).single() {
+        Some(t) => t.format("%d-%m-%Y %H:%M").to_string(),
+        None => "—".into(),
+    }
+}
+
+/// Same instant with the UTC offset, for a hover tooltip.
+pub fn fmt_time_full(secs: f64) -> String {
+    use chrono::TimeZone;
+    chrono::Local.timestamp_opt(secs as i64, 0).single().map(|t| t.format("%d-%m-%Y %H:%M:%S %:z").to_string()).unwrap_or_default()
 }
 
 /// What the transcript pane shows. Pure data so it can be rendered (and tested) without Hermes.
@@ -74,7 +84,7 @@ pub struct ViewProps {
 }
 
 pub fn new_label(n: usize) -> String {
-    format!("New since you last looked ({n} message{})", if n == 1 { "" } else { "s" })
+    format!("↑ New since you last looked ({n} message{})", if n == 1 { "" } else { "s" })
 }
 
 fn toggle(v: &mut Vec<i64>, s: i64) {
@@ -387,20 +397,19 @@ pub fn View(props: ViewProps) -> Element {
                         div { class: "log",
                             if lines.is_empty() { p { class: "muted", "No messages." } }
                             if let Some(r) = props.read.clone().filter(|r| r.rows.len() == lines.len()) {
-                                for (i, (l, m)) in lines.iter().zip(r.rows.clone().into_iter()).enumerate() {
+                                for (i, (l, m)) in lines.iter().zip(r.rows.clone().into_iter()).enumerate().rev() {
                                     if visible(&m, *filter.read(), &hidden.read()) {
                                         div { key: "{l.id}-{i}", id: "m-{m.seq}",
                                             class: format!("msg{}{}{}{}", if l.is_user { " user" } else { "" }, if m.kind == pp_core::digest::RowKind::AutoRound { " auto" } else { "" }, if m.asks_you { " asks" } else { "" }, if m.chair { " chairmsg" } else { "" }),
-                                            if r.marker_seq == Some(m.seq) { div { class: "newmark", id: "newmark", "{new_label(r.unread_messages)}" } }
                                             if m.kind == pp_core::digest::RowKind::AutoRound {
                                                 div { class: "autoline",
                                                     span { "{m.headline}" }
-                                                    span { class: "time", " {fmt_time(l.at)} UTC" }
+                                                    span { class: "time", title: "{fmt_time_full(l.at)}", " {fmt_time(l.at)}" }
                                                     button { class: "linkbtn", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, if expanded.read().contains(&m.seq) { "hide" } else { "show" } }
                                                 }
                                                 if expanded.read().contains(&m.seq) { div { class: "body", dangerous_inner_html: markdown::render(&l.text) } }
                                             } else {
-                                                div { class: "who", "{l.author}" span { class: "time", " {fmt_time(l.at)} UTC" }
+                                                div { class: "who", "{l.author}" span { class: "time", title: "{fmt_time_full(l.at)}", " {fmt_time(l.at)}" }
                                                     if let Some(v) = m.verdict.clone() { span { class: "chip v-{v.to_lowercase()}", "{v}" } }
                                                     if m.asks_you { span { class: "chip ask-chip", "asks you" } }
                                                     else if m.mentions_you { span { class: "chip", "tags you" } }
@@ -416,13 +425,14 @@ pub fn View(props: ViewProps) -> Element {
                                                     if m.long { button { class: "linkbtn collapse", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, "Collapse" } }
                                                 }
                                             }
+                                            if r.marker_seq == Some(m.seq) { div { class: "newmark", id: "newmark", "{new_label(r.unread_messages)}" } }
                                         }
                                     }
                                 }
                             } else {
-                                for (i, l) in lines.iter().enumerate() {
+                                for (i, l) in lines.iter().enumerate().rev() {
                                     div { key: "{l.id}-{i}", class: if l.is_user { "msg user" } else { "msg" },
-                                        div { class: "who", "{l.author}" span { class: "time", " {fmt_time(l.at)} UTC" } }
+                                        div { class: "who", "{l.author}" span { class: "time", title: "{fmt_time_full(l.at)}", " {fmt_time(l.at)}" } }
                                         div { class: "body", dangerous_inner_html: markdown::render(&l.text) }
                                     }
                                 }
@@ -624,6 +634,27 @@ pub mod tests {
     }
 
     #[test]
+    fn timestamps_are_dd_mm_yyyy_hh_mm_with_the_full_offset_on_hover() {
+        let t = fmt_time(1_792_617_335.0);
+        let b = t.as_bytes();
+        assert!(t.len() == 16 && b[2] == b'-' && b[5] == b'-' && b[10] == b' ' && b[13] == b':', "{t}");
+        assert!(fmt_time_full(1_792_617_335.0).len() >= 22, "{}", fmt_time_full(1_792_617_335.0));
+        assert_eq!(fmt_time(f64::MAX), "—", "out-of-range never panics");
+    }
+
+    #[test]
+    fn the_transcript_is_newest_first_and_the_unread_line_sits_under_the_oldest_unread_message() {
+        let lines = council();
+        let h = page(lines.clone(), rv(&lines, 3), None);
+        let pos = |id: &str| h.find(&format!("id=\"m-{id}\"")).unwrap_or_else(|| panic!("m-{id} missing"));
+        assert!(pos("6") < pos("5") && pos("5") < pos("3") && pos("3") < pos("2") && pos("2") < pos("1"), "newest message first");
+        let mark = h.find("id=\"newmark\"").unwrap();
+        assert!(pos("5") < mark && mark < pos("3"), "marker is under the oldest unread (5) and above the already-read (3)");
+        let plain = render(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![line("a", false, "FIRST"), line("b", false, "SECOND")], omitted: None });
+        assert!(plain.find("SECOND").unwrap() < plain.find("FIRST").unwrap(), "the fallback list is newest-first too");
+    }
+
+    #[test]
     fn unread_marker_filters_and_rail_badge_render() {
         let lines = council();
         let h = page(lines.clone(), rv(&lines, 3), None);
@@ -723,7 +754,7 @@ pub mod tests {
         assert!(h.contains("Read-only view of a Desktop bot group"));
         assert!(h.contains("At least 5 earlier messages"));
         assert!(h.contains("<strong>there</strong>"));
-        assert!(h.contains("14:05 UTC"));
+        assert!(h.contains(&fmt_time(3_600.0 * 14.0 + 300.0)) && !h.contains(" UTC\""), "device-local DD-MM-YYYY HH:MM, no UTC label");
         assert!(h.contains("class=\"msg user\""));
     }
 

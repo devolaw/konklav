@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 dioxus = { version = "0.7", features = ["desktop"] }
 pp-contracts = { path = "../pp-contracts" }
 pp-hermes = { path = "../pp-hermes" }
