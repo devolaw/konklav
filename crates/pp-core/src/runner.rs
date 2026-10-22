@@ -42,6 +42,35 @@ const BOARD_PAGES: usize = 50;
 const ROOM_PAGE: u32 = 100;
 const TAIL_PAGES: usize = 1000;
 
+/// A decision Hermes is waiting for before the room can go on (from `driver_status.pending_actions`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct NativePending {
+    /// `retry` = a deferred / indeterminate member turn; anything else is shown but not actionable here.
+    pub kind: String,
+    pub task_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RetryNative {
+    /// Hermes accepted the retry; the turn runs again.
+    Retried,
+    /// Hermes no longer lists that task as waiting (nothing was sent).
+    NotListed,
+    /// Sends are not enabled for this room (nothing was sent).
+    Disabled,
+    Failed(String),
+}
+
+pub fn parse_pending(actions: &[serde_json::Value]) -> Vec<NativePending> {
+    actions
+        .iter()
+        .map(|a| NativePending {
+            kind: a.get("kind").and_then(|v| v.as_str()).unwrap_or("unknown").to_string(),
+            task_id: a.get("task_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+        })
+        .collect()
+}
+
 pub struct Runner<C: Clock, R: RoomPort, B: BoardPort, P: Persist> {
     pub engine: Engine<C>,
     binding: Binding,
@@ -51,11 +80,13 @@ pub struct Runner<C: Clock, R: RoomPort, B: BoardPort, P: Persist> {
     save_uncertain: bool,
     /// Soft cap on continuation rounds per goal (None = unlimited).
     round_limit: Option<u32>,
+    /// What Hermes reported as waiting at the last successful room-status read.
+    pub(crate) native_pending: Vec<NativePending>,
 }
 
 impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     pub fn new(engine: Engine<C>, binding: Binding, room: R, board: Option<B>, persist: P) -> Self {
-        Self { engine, binding, room, board, persist, save_uncertain: false, round_limit: None }
+        Self { engine, binding, room, board, persist, save_uncertain: false, round_limit: None, native_pending: vec![] }
     }
 
     pub fn set_round_limit(&mut self, limit: Option<u32>) {
@@ -67,6 +98,33 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         let used = self.engine.rounds_used(&self.binding);
         let granted = self.record().and_then(|r| r.rounds_granted).unwrap_or(0);
         (used, self.round_limit.map(|l| l.saturating_add(granted)))
+    }
+
+    pub fn native_pending(&self) -> &[NativePending] {
+        &self.native_pending
+    }
+
+    /// Owner asks Hermes to re-run a stalled member turn. Only a task Hermes itself listed as waiting (kind `retry`) is sent,
+    /// and only where sends are enabled for the room.
+    pub async fn retry_native(&mut self, task_id: &str) -> RetryNative {
+        let task_id = task_id.trim();
+        if !self.room.sends_enabled() {
+            return RetryNative::Disabled;
+        }
+        // re-read first: the list may be stale (Hermes or someone else may already have resolved it)
+        if let Ok(st) = self.room.read_room_status().await {
+            self.native_pending = parse_pending(&st.driver_status.map(|d| d.pending_actions).unwrap_or_default());
+        }
+        if !self.native_pending.iter().any(|p| p.kind == "retry" && p.task_id == task_id) {
+            return RetryNative::NotListed;
+        }
+        match self.room.retry_task(task_id).await {
+            Ok(()) => {
+                self.native_pending.retain(|p| p.task_id != task_id);
+                RetryNative::Retried
+            }
+            Err(e) => RetryNative::Failed(e.0),
+        }
     }
 
     /// Owner adopts card `id` into this goal. READ-ONLY on the board (the card is never edited).

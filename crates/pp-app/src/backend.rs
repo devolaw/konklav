@@ -107,6 +107,25 @@ pub fn server_pid() -> Option<u32> {
     BACKEND.get().and_then(|b| b.server.child_pid())
 }
 
+/// Why Hermes set a turn aside, from the room log (read-only; None if the event is out of reach or the read fails).
+pub async fn load_stalled(room_id: &str, task_id: &str) -> Option<crate::readview::StalledDetail> {
+    let b = backend().await.ok()?;
+    let latest = b.client.groups_list().await.ok()?.into_iter().find(|r| r.room_id == room_id).and_then(|r| r.latest_seq).unwrap_or(0);
+    let mut since = (latest - 600).max(0);
+    let mut found = None;
+    for _ in 0..8 {
+        let p = b.client.groups_log(room_id, since, 200).await.ok()?;
+        if let Some(d) = crate::readview::find_stalled(&p.events, task_id) {
+            found = Some(d);
+        }
+        if !p.has_more || p.cursor <= since {
+            break;
+        }
+        since = p.cursor;
+    }
+    found
+}
+
 pub fn engine_restarts() -> u32 {
     BACKEND.get().map_or(0, |b| b.health.borrow().restarts)
 }

@@ -28,6 +28,8 @@ pub struct ObserverView {
     /// Armed with a board: the owner can adopt cards by id.
     pub adopt_ok: bool,
     pub armed: bool,
+    /// What Hermes is waiting on before the room can go on: (kind, task_id).
+    pub native_pending: Vec<(String, String)>,
     /// Linked cards that are not finished (todo/ready/running/…) and how many are linked at all.
     pub cards_running: usize,
     pub cards_total: usize,
@@ -163,6 +165,7 @@ pub fn from_status(s: &Status) -> ObserverView {
         continue_by: CONTINUE_BY,
         adopt_ok: s.armed && s.board.is_some(),
         armed: s.armed,
+        native_pending: s.native_pending.iter().map(|p| (p.kind.clone(), p.task_id.clone())).collect(),
         cards_running: s.tasks.iter().filter(|t| t.status.as_deref().is_some_and(|st| !matches!(st, "done" | "blocked" | "archived"))).count(),
         cards_total: s.tasks.len(),
         chair: s.chair.clone(),
@@ -210,6 +213,7 @@ pub(crate) mod tests {
             rounds_cap: None,
             limit_hit: false,
             mentioned_cards: vec![],
+            native_pending: vec![],
             save_uncertain: false,
             attention: vec![],
             revision: 1,

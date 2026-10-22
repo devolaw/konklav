@@ -54,6 +54,22 @@ pub fn transitions(room_name: &str, prev: &Status, next: &Status) -> Vec<Note> {
         }
     }
 
+    // Hermes is waiting for the owner before the room can go on (a stalled member turn to retry, an approval…)
+    for p in &next.native_pending {
+        if !prev.native_pending.contains(p) {
+            out.push(Note {
+                key: format!("native:{}:{}", p.kind, p.task_id),
+                kind: None,
+                title: title.clone(),
+                body: if p.kind == "retry" {
+                    "A member's turn stalled. The discussion cannot go on until you retry it (open the room in Patch Parliament).".into()
+                } else {
+                    format!("Hermes is waiting for your decision ({}). Open the room in Patch Parliament.", p.kind)
+                },
+            });
+        }
+    }
+
     // New attention rows (holds, errors, limits). The Chair-done row is covered above.
     for a in &next.attention {
         if prev.attention.contains(a) || a.kind == "chair_fulfilled" {
@@ -84,7 +100,7 @@ const BENIGN_HOLDS: [&str; 3] = ["no_change_wait:", "waiting_native:", "catching
 
 pub fn needs_attention(s: &Status) -> bool {
     let real_error = s.armed && s.last_error.as_deref().is_some_and(|e| !BENIGN_HOLDS.iter().any(|b| e.starts_with(b)));
-    s.limit_hit || s.save_uncertain || s.consecutive_failures >= 3 || real_error
+    s.limit_hit || !s.native_pending.is_empty() || s.save_uncertain || s.consecutive_failures >= 3 || real_error
 }
 
 /// Like [`tray_state`], but a room with an unanswered question for the owner outranks everything else.
@@ -149,6 +165,7 @@ mod tests {
             rounds_cap: None,
             limit_hit: false,
             mentioned_cards: vec![],
+            native_pending: vec![],
             save_uncertain: false,
             attention: vec![],
             revision: 0,
@@ -237,6 +254,21 @@ mod tests {
 mod tray_tests {
     use super::tests::st;
     use super::*;
+
+    #[test]
+    fn a_stalled_turn_notifies_once_and_turns_the_tray_to_attention() {
+        use pp_core::runner::NativePending;
+        let prev = st();
+        let mut next = st();
+        next.native_pending = vec![NativePending { kind: "retry".into(), task_id: "dtask:abc".into() }];
+        let notes = transitions("Absolute Development", &prev, &next);
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].key, "native:retry:dtask:abc");
+        assert!(notes[0].body.contains("stalled") && notes[0].title.contains("Absolute Development"));
+        assert!(transitions("r", &next, &next).is_empty(), "still pending: no repeat");
+        assert!(needs_attention(&next) && !needs_attention(&prev));
+        assert_eq!(tray_state(&[next]), TrayState::Attention(1));
+    }
 
     #[test]
     fn an_unanswered_question_outranks_every_other_tray_state_and_resting_holds_are_not_problems() {

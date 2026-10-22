@@ -61,6 +61,8 @@ pub struct RoomState {
     pub fail_status: bool,
     pub reads: usize,
     pub stop_calls: usize,
+    pub retry_calls: Vec<String>,
+    pub fail_retry: bool,
     pub authority: RoomAuthority,
 }
 
@@ -81,6 +83,8 @@ impl FakeRoom {
             fail_status: false,
             reads: 0,
             stop_calls: 0,
+            retry_calls: vec![],
+            fail_retry: false,
             authority: RoomAuthority { gateway_id: "gw-1".into(), epoch: 1 },
         })))
     }
@@ -240,6 +244,19 @@ impl RoomPort for FakeRoom {
             return Err(SendError::Uncertain("reply lost (fixture)".into()));
         }
         Ok(SendAck { event_id: ev.event_id, seq: ev.seq })
+    }
+
+    async fn retry_task(&self, task_id: &str) -> Result<(), PortError> {
+        let mut s = self.0.lock().unwrap();
+        if !s.allow_live_sends {
+            return Err(PortError("sends are not enabled for this room".into()));
+        }
+        if s.fail_retry {
+            return Err(PortError("retry refused (fixture)".into()));
+        }
+        s.retry_calls.push(task_id.into());
+        s.driver.pending_actions.retain(|a| a.get("task_id").and_then(|v| v.as_str()) != Some(task_id));
+        Ok(())
     }
 
     async fn stop_discussion(&self, _cancel_id: &str) -> Result<i64, PortError> {

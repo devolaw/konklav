@@ -28,6 +28,40 @@ fn lstart(pid: u32) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
+/// Is `pid` a live process (a defunct zombie does not count)?
+pub fn process_alive(pid: u32) -> bool {
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .map(|o| {
+            let s = String::from_utf8_lossy(&o.stdout);
+            let st = s.trim();
+            !st.is_empty() && !st.starts_with('Z')
+        })
+        .unwrap_or(false)
+}
+
+/// Ask `pid` to stop (SIGTERM), wait up to `grace`, then force it (SIGKILL). Returns true once it is gone.
+/// A server that ignores SIGTERM used to survive the app and keep working on the shared room database.
+pub fn terminate(pid: u32, grace: Duration) -> bool {
+    let sig = |s: &str| {
+        let _ = std::process::Command::new("kill").args([s, &pid.to_string()]).status();
+    };
+    sig("-TERM");
+    let deadline = std::time::Instant::now() + grace;
+    while std::time::Instant::now() < deadline {
+        if !process_alive(pid) {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    sig("-KILL");
+    std::thread::sleep(Duration::from_millis(300));
+    !process_alive(pid)
+}
+
+const STOP_GRACE: Duration = Duration::from_secs(3);
+
 /// Remember the child so a crashed/killed app can reap it next start.
 pub fn record_pid(pid_file: &Path, pid: u32) {
     if let Some(ls) = lstart(pid) {
@@ -47,8 +81,7 @@ pub fn reap_stale(pid_file: &Path) -> bool {
         let _ = std::fs::remove_file(pid_file);
         return false;
     };
-    let killed = lstart(pid).as_deref() == Some(ls)
-        && std::process::Command::new("kill").arg(pid.to_string()).status().map(|s| s.success()).unwrap_or(false);
+    let killed = lstart(pid).as_deref() == Some(ls) && terminate(pid, STOP_GRACE);
     let _ = std::fs::remove_file(pid_file);
     killed
 }
@@ -171,10 +204,10 @@ impl HermesServer {
     /// Synchronous best-effort stop (for exit paths that cannot await and never run destructors,
     /// e.g. statics + `process::exit`).
     pub fn kill_now(&self) {
-        if let Some(pid) = *self.pid.lock().unwrap() {
-            let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
-        }
-        if let Some(pf) = &self.pid_file {
+        let pid = *self.pid.lock().unwrap();
+        // keep the pid file when the server could not be stopped, so the next start can still find and reap it
+        let gone = pid.is_none_or(|pid| terminate(pid, STOP_GRACE));
+        if let (true, Some(pf)) = (gone, &self.pid_file) {
             let _ = std::fs::remove_file(pf);
         }
     }
@@ -188,10 +221,8 @@ impl HermesServer {
             let (Ok(mut t), Ok(mut i)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else { return };
             tokio::select! { _ = t.recv() => {}, _ = i.recv() => {} }
             let pid = *pid_cell.lock().unwrap();
-            if let Some(pid) = pid {
-                let _ = std::process::Command::new("kill").arg(pid.to_string()).status();
-            }
-            if let Some(pf) = pf {
+            let gone = pid.is_none_or(|pid| terminate(pid, STOP_GRACE));
+            if let (true, Some(pf)) = (gone, pf) {
                 let _ = std::fs::remove_file(pf);
             }
             std::process::exit(143);
@@ -222,5 +253,40 @@ mod tests {
         assert!(!reap_stale(&pf));
         assert!(c.try_wait().unwrap().is_none(), "unrelated process must survive");
         let _ = c.kill();
+    }
+
+    #[test]
+    fn terminate_force_kills_a_process_that_ignores_sigterm_and_a_polite_one_stops_fast() {
+        let mut stubborn = std::process::Command::new("sh").args(["-c", "trap '' TERM; while :; do sleep 1; done"]).spawn().unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        let pid = stubborn.id();
+        assert!(process_alive(pid));
+        let t = std::time::Instant::now();
+        assert!(terminate(pid, Duration::from_millis(800)), "SIGKILL must follow when SIGTERM is ignored");
+        assert!(t.elapsed() < Duration::from_secs(4));
+        let _ = stubborn.wait();
+        assert!(!process_alive(pid));
+        let mut polite = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+        let t = std::time::Instant::now();
+        assert!(terminate(polite.id(), Duration::from_secs(3)));
+        assert!(t.elapsed() < Duration::from_secs(2), "no needless waiting");
+        let _ = polite.wait();
+        assert!(!process_alive(u32::MAX - 5), "an unknown pid is not alive");
+    }
+
+    #[test]
+    fn reap_stale_also_removes_a_server_that_ignores_sigterm() {
+        let mut c = std::process::Command::new("sh").args(["-c", "trap '' TERM; while :; do sleep 1; done"]).spawn().unwrap();
+        let pid = c.id();
+        std::thread::sleep(Duration::from_millis(300));
+        let pf = std::env::temp_dir().join(format!("pp-reap-stubborn-{pid}.pid"));
+        record_pid(&pf, pid);
+        assert!(reap_stale(&pf));
+        assert!(!process_alive(pid) || {
+            std::thread::sleep(Duration::from_millis(500));
+            !process_alive(pid)
+        });
+        assert!(!pf.exists());
+        let _ = c.wait();
     }
 }

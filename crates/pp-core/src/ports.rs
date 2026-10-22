@@ -31,6 +31,8 @@ pub trait RoomPort: Send + Sync {
     /// Must refuse with `SendError::Disabled` BEFORE any network call while the gate is closed.
     fn append_root(&self, intent: &crate::model::RootIntent) -> impl Future<Output = Result<SendAck, SendError>> + Send;
     fn stop_discussion(&self, cancel_id: &str) -> impl Future<Output = Result<i64, PortError>> + Send;
+    /// Ask Hermes to re-run one deferred / indeterminate member turn (`groups.retry`) — an explicit owner action. Same gate as sends.
+    fn retry_task(&self, task_id: &str) -> impl Future<Output = Result<(), PortError>> + Send;
     /// Ordinary human participation (compose door): one `groups.send` with payload exactly
     /// `{text, thread_id}`; `client_event_id` is the idempotent retry key. Same gate as `append_root`.
     fn append_user(&self, client_event_id: &str, text: &str) -> impl Future<Output = Result<SendAck, SendError>> + Send;

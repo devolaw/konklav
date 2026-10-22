@@ -106,6 +106,24 @@ fn App() -> Element {
     let mut ui_rev = use_signal(|| 0u32);
     let mut badge_map = use_signal(std::collections::HashMap::<String, usize>::new);
     let mut engine_banner = use_signal(|| None::<String>);
+    // why Hermes set a turn aside (read from the room log once per task)
+    let mut stalled_info = use_signal(std::collections::HashMap::<String, readview::StalledDetail>::new);
+    use_future(move || async move {
+        loop {
+            let pend = observer.peek().as_ref().map(|o| o.native_pending.clone()).unwrap_or_default();
+            if let Some(room) = selected.peek().clone().and_then(|k| k.strip_prefix("hosted:").map(str::to_string)) {
+                for (kind, tid) in pend.iter().filter(|(k, _)| k == "retry") {
+                    let _ = kind;
+                    if !stalled_info.peek().contains_key(tid) {
+                        if let Some(d) = backend::load_stalled(&room, tid).await {
+                            stalled_info.write().insert(tid.clone(), d);
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+    });
     use_future(move || async move {
         let mut last_restarts = 0u32;
         loop {
@@ -319,6 +337,9 @@ fn App() -> Element {
         _ => None,
     };
     let engine = engine_banner();
+    let stalled: Vec<readview::StalledView> = observer()
+        .map(|o| o.native_pending.iter().map(|(kind, tid)| readview::stalled_view(kind, tid, stalled_info.read().get(tid))).collect())
+        .unwrap_or_default();
     let mut badges = badge_map();
     if let (Some(k), Some(r)) = (selected(), &read) {
         if k.starts_with("hosted:") {
@@ -348,6 +369,20 @@ fn App() -> Element {
                     uistore::dismiss(&k, seq);
                     ui_rev += 1;
                 }
+            },
+            stalled,
+            on_retry_task: move |task_id: String| {
+                let Some(h) = handle() else { return };
+                spawn(async move {
+                    use pp_core::runner::RetryNative::*;
+                    notice.set(Some(match h.retry_native(&task_id).await {
+                        Ok(Retried) => "Retry requested — Hermes is running that turn again. The council carries on once it settles.".into(),
+                        Ok(NotListed) => "Hermes no longer lists that turn as waiting — nothing was sent.".into(),
+                        Ok(Disabled) => "Refused: this room is not allowed to send.".into(),
+                        Ok(Failed(m)) => format!("Hermes refused the retry: {m}"),
+                        Err(_) => "Observation service is not running.".into(),
+                    }));
+                });
             },
             on_mark_read: move |_| {
                 if let (Some(k), Some(seq)) = (selected(), read.as_ref().map(|r| r.last_seq)) {
@@ -712,10 +747,26 @@ fn main() {
         println!("{}  [{}]", ui::fmt_time(t), ui::fmt_time_full(t));
         std::process::exit(0);
     }
+    if let Some(i) = args.iter().position(|a| a == "--explain") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(explain_cli(&room));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
     if let Some(i) = args.iter().position(|a| a == "--digest") {
         let room = args.get(i + 1).cloned().unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(digest_cli(&room));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--m12-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m12_live(&room));
         kill_backend();
         drop(rt);
         std::process::exit(code);
@@ -1762,6 +1813,15 @@ async fn digest_cli(room: &str) -> i32 {
     let autos = rows.iter().filter(|r| r.kind == RowKind::AutoRound).count();
     let words: usize = rows.iter().filter(|r| r.kind == RowKind::Member).map(|r| r.words).sum();
     println!("rows: {} total, {} app rounds collapsed to one line, {} long messages collapsed, {} council words", rows.len(), autos, long.saturating_sub(autos), words);
+    println!("app rounds sent: {}", app_rounds(&dl).len());
+    for r in app_rounds(&dl).iter().rev().take(6).collect::<Vec<_>>().into_iter().rev() {
+        println!("  #{} seq {} {} — {} | {} repl{}", r.n, r.seq, ui::fmt_time(r.at), r.why, r.replies, if r.replies == 1 { "y" } else { "ies" });
+    }
+    println!("last messages:");
+    for (l, m) in dl.iter().zip(rows.iter()).rev().take(14).collect::<Vec<_>>().into_iter().rev() {
+        let who = if l.is_user { "YOU/app".to_string() } else { short_author(&l.author) };
+        println!("  seq {:>4} {} {:<22} {}", l.seq, ui::fmt_time(l.at), who, m.headline.chars().take(110).collect::<String>());
+    }
     0
 }
 
@@ -2009,6 +2069,203 @@ async fn m11_live(room: &str, fault: &str) -> i32 {
     log(&format!("stop={:?}", stop.ok()));
     let pass = engine_ok && service_ok && dup == 0;
     println!("M11 RESULT ({fault}): {}", if pass { "PASS" } else { "FAIL" });
+    shutdown_services().await;
+    (!pass) as i32
+}
+
+/// `pp-app --explain <room_id>`: why is this room quiet? Runs the real observer on a COPY of the room's state and prints its verdict.
+/// Refuses to run against the real data dir and never has sends enabled (the copy's allowlist is empty), so it cannot post or
+/// change the real state. Use: `PP_DATA_DIR=$(mktemp -d)/pp; mkdir -p $PP_DATA_DIR/state; cp <real>/state/<room>.v1.json $PP_DATA_DIR/state/`.
+async fn explain_cli(room: &str) -> i32 {
+    if room.is_empty() {
+        eprintln!("usage: PP_DATA_DIR=<copy dir> pp-app --explain <room_id>");
+        return 2;
+    }
+    if std::env::var_os("PP_DATA_DIR").is_none() {
+        eprintln!("REFUSED: set PP_DATA_DIR to a scratch copy (see the doc comment); this command never runs against the real data dir.");
+        return 3;
+    }
+    if send_allowed(room) {
+        eprintln!("REFUSED: this data dir allows sends to {room}; --explain must be read-only.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(30), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let st = h.snapshot();
+    let v = observer_view::from_status(&st);
+    println!("headline: {}", v.headline);
+    println!("activity: {}", v.activity);
+    println!("hold: {:?}", v.hold);
+    println!("outcome: {}  phase: {:?}  failures: {}  sends_enabled: {}", st.last_outcome, st.phase, st.consecutive_failures, st.sends_enabled);
+    println!("last_error: {:?}", st.last_error);
+    println!("pending triggers: {}  outstanding: {:?}", st.pending, st.outstanding);
+    println!("rounds_used: {} cap {:?} limit_hit {}", st.rounds_used, st.rounds_cap, st.limit_hit);
+    println!("attention: {:?}", st.attention);
+    for (k, val) in &v.facts {
+        println!("  {k}: {val}");
+    }
+    for t in &st.tasks {
+        println!("  card {} [{}] {}", t.id, t.status.as_deref().unwrap_or("?"), t.title.as_deref().unwrap_or(""));
+    }
+    if let Ok(b) = backend().await {
+        if let Ok(v) = b.client.call("groups.state", serde_json::json!({"room_id": room}), Duration::from_secs(15)).await {
+            if let Ok(l) = b.client.call("groups.log", serde_json::json!({"room_id": room, "since_seq": std::env::var("PP_EXPLAIN_SINCE").ok().and_then(|v| v.parse::<i64>().ok()).unwrap_or(329), "limit": 500}), Duration::from_secs(15)).await {
+                for e in l.get("events").and_then(|e| e.as_array()).cloned().unwrap_or_default() {
+                    let kind = e.get("kind").and_then(|k| k.as_str()).unwrap_or("?");
+                    let find = std::env::var("PP_EXPLAIN_FIND").ok();
+                    let raw = serde_json::to_string(&e).unwrap_or_default();
+                    if find.as_deref().is_some_and(|f| !raw.contains(f)) {
+                        continue;
+                    }
+                    if find.is_none() && (kind == "message.member" || kind == "message.user") {
+                        continue;
+                    }
+                    println!("event seq {} {} {}", e.get("seq").and_then(|v| v.as_i64()).unwrap_or(0), kind, serde_json::to_string(e.get("payload").unwrap_or(&serde_json::Value::Null)).unwrap_or_default().chars().take(700).collect::<String>());
+                }
+            }
+            println!("native groups.state: {}", serde_json::to_string(&v).unwrap_or_default().chars().take(3500).collect::<String>());
+        }
+    }
+    shutdown_services().await;
+    0
+}
+
+/// `pp-app --m12-live <room_id>`: reproduce a STALLED TURN in ONE allowlisted hosted room and prove the app finds and clears it.
+/// A council turn is started, Hermes is killed (-9) while it runs, the supervisor restarts it, and the new server fences the
+/// abandoned turn (Hermes marks it indeterminate, then deferred). The app must (1) show it as a pending decision with the member
+/// and reason, (2) hold meanwhile, (3) retry it on one explicit call and see the room go on.
+async fn m12_live(room: &str) -> i32 {
+    if room.is_empty() {
+        eprintln!("usage: pp-app --m12-live <room_id>");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist. Nothing was sent.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let b = match backend().await {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("backend: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| {
+        println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+    };
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let native = || async {
+        b.client.call("groups.state", serde_json::json!({"room_id": room}), Duration::from_secs(10)).await.ok().and_then(|v| v.get("driver_status").cloned())
+    };
+    let request = "Patch Parliament stalled-turn test. Each member: write TWO paragraphs about the history of tea, then one short sentence. Nobody creates Kanban cards. Chair: do not declare completion.";
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
+        eprintln!("compose failed");
+        return 1;
+    }
+    let _ = h.arm(ArmRequest { chair: "m-chair".into(), board: String::new(), target: ArmTarget::LatestHuman }).await;
+    log("composed + armed; waiting for a council turn to be RUNNING");
+    // 1. wait for a running turn, then kill Hermes under it
+    let mut killed = false;
+    while t0.elapsed() < Duration::from_secs(150) {
+        if let Some(ds) = native().await {
+            let running = ds.pointer("/counts/running").and_then(|v| v.as_i64()).unwrap_or(0);
+            if running > 0 || ds.get("working").and_then(|v| v.as_bool()) == Some(true) {
+                if let Some(pid) = backend::server_pid() {
+                    let _ = std::process::Command::new("kill").args(["-9", &pid.to_string()]).status();
+                    log(&format!("a turn is running (counts {}) -> kill -9 {pid}", ds.get("counts").map(|c| c.to_string()).unwrap_or_default()));
+                    killed = true;
+                }
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(700)).await;
+    }
+    if !killed {
+        log("never saw a running turn; nothing injected");
+        return 1;
+    }
+    // 2. wait for the app to report the stalled turn
+    let mut task: Option<String> = None;
+    let tw = std::time::Instant::now();
+    let mut last = String::new();
+    while tw.elapsed() < Duration::from_secs(240) {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        let st = h.snapshot();
+        let line = format!("engine_restarts={} banner={:?} outcome={} pending_native={:?}", backend::engine_restarts(), backend::engine_banner(), st.last_outcome, st.native_pending);
+        if line != last {
+            log(&line);
+            last = line;
+        }
+        if let Some(p) = st.native_pending.iter().find(|p| p.kind == "retry") {
+            task = Some(p.task_id.clone());
+            break;
+        }
+    }
+    let Some(task) = task else {
+        log("the app never reported a stalled turn (Hermes may have recovered the task by itself)");
+        let _ = h.pause().await;
+        println!("M12 RESULT: INCONCLUSIVE (no stall was produced)");
+        shutdown_services().await;
+        return 4;
+    };
+    let view = observer_view::from_status(&h.snapshot());
+    log(&format!("STALLED turn reported: {task}; observer hold = {:?}; native_pending in view = {:?}", view.hold, view.native_pending));
+    let detail = backend::load_stalled(room, &task).await;
+    log(&format!("detail from the room log: {detail:?}"));
+    let card = readview::stalled_view("retry", &task, detail.as_ref());
+    log(&format!("card text: {}", card.text));
+    let sent_before = h.snapshot().rounds_used;
+    // a wrong id must not send anything
+    let wrong = h.retry_native("dtask:does-not-exist").await;
+    log(&format!("retry of an unknown task -> {wrong:?}"));
+    // 3. the explicit retry
+    let r = h.retry_native(&task).await;
+    log(&format!("retry -> {r:?}"));
+    let mut cleared = false;
+    let t3 = std::time::Instant::now();
+    while t3.elapsed() < Duration::from_secs(180) {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        let st = h.snapshot();
+        let ds = native().await;
+        let counts = ds.as_ref().and_then(|d| d.get("counts")).map(|c| c.to_string()).unwrap_or_default();
+        let pend = ds.as_ref().and_then(|d| d.get("pending_actions")).and_then(|p| p.as_array()).map_or(0, |a| a.len());
+        log(&format!("hermes pending_actions={pend} counts={counts}; app native_pending={} outcome={}", st.native_pending.len(), st.last_outcome));
+        if pend == 0 && st.native_pending.is_empty() && ds.as_ref().and_then(|d| d.get("working")).and_then(|v| v.as_bool()) == Some(false) {
+            cleared = true;
+            break;
+        }
+    }
+    let _ = sent_before;
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("stop={:?}", stop.ok()));
+    let pass = matches!(r, Ok(pp_core::runner::RetryNative::Retried)) && matches!(wrong, Ok(pp_core::runner::RetryNative::NotListed)) && cleared && detail.is_some();
+    println!("M12 RESULT: {} (stall found, detail found={}, retry accepted={}, room cleared={})", if pass { "PASS" } else { "FAIL" }, detail.is_some(), matches!(r, Ok(pp_core::runner::RetryNative::Retried)), cleared);
     shutdown_services().await;
     (!pass) as i32
 }

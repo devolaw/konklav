@@ -97,3 +97,9 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .msg.asks { border-left:4px solid #e84a4a; }
 .msg.chairmsg { border-left:3px solid var(--acc); }
 .newmark { margin:8px -4px -4px; padding:3px 8px; font-size:12px; font-weight:700; color:#fff; background:#3a6fd8; border-radius:6px; }
+
+/* stalled turn card */
+.stalled { border:1px solid #e8a23a; background:rgba(232,162,58,.10); border-radius:8px; padding:10px 14px; margin:0 0 10px; }
+.stalled h3 { margin:0 0 6px; font-size:14px; color:#c47d0e; }
+.stalled button { font:inherit; font-size:12.5px; padding:3px 10px; border-radius:6px; border:1px solid #e8a23a; background:var(--bg); color:var(--fg); cursor:pointer; }
+.engine-banner { background:#a43232; color:#fff; font-size:12px; padding:6px 10px; border-radius:6px; margin:6px 0; }

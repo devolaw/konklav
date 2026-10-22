@@ -1,6 +1,6 @@
 //! Props for the reading aids (needs-you inbox, status strip, decisions, collapsed/filtered transcript). Pure.
 use crate::observer_view::ObserverView;
-use pp_contracts::Line;
+use pp_contracts::{Line, RoomEvent};
 use pp_core::digest::{analyze, app_rounds, AppRound, dlines, first_unread_seq, row_metas, short_author, unread, Digest, RowMeta};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -50,6 +50,56 @@ pub struct ReadView {
 }
 
 pub const MAX_VERDICTS: usize = 12;
+
+/// What the room log says about a stalled turn (`turn.deferred` / `turn.indeterminate` for that task).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StalledDetail {
+    pub member: String,
+    pub reason: String,
+    pub round: i64,
+    pub at: f64,
+}
+
+/// A stalled turn as the card shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StalledView {
+    pub task_id: String,
+    pub kind: String,
+    pub text: String,
+    /// "13:55 → 22-10-2026 13:56" style age is added by the UI from `at`; 0 = unknown.
+    pub at: f64,
+    pub can_retry: bool,
+}
+
+pub fn reason_label(code: &str) -> String {
+    match code {
+        "member_unavailable" => "the member could not be reached or Hermes lost track of the running turn".to_string(),
+        "" => "no reason given".to_string(),
+        other => other.replace('_', " "),
+    }
+}
+
+/// Newest `turn.deferred` / `turn.indeterminate` event for `task_id` in `events`.
+pub fn find_stalled(events: &[RoomEvent], task_id: &str) -> Option<StalledDetail> {
+    events
+        .iter()
+        .rfind(|e| (e.kind == "turn.deferred" || e.kind == "turn.indeterminate") && e.payload.get("task_id").and_then(|v| v.as_str()) == Some(task_id))
+        .map(|e| StalledDetail {
+            member: e.payload.get("member_id").and_then(|v| v.as_str()).map(pp_core::digest::short_author).unwrap_or_else(|| "a member".into()),
+            reason: e.payload.get("reason").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            round: e.payload.get("round_index").and_then(|v| v.as_i64()).unwrap_or(-1),
+            at: e.created_at,
+        })
+}
+
+pub fn stalled_view(kind: &str, task_id: &str, detail: Option<&StalledDetail>) -> StalledView {
+    let text = match (kind, detail) {
+        ("retry", Some(d)) => format!("{}'s turn{} was set aside by Hermes — {}. The discussion waits until it is retried.", d.member, if d.round >= 0 { format!(" in round {}", d.round + 1) } else { String::new() }, reason_label(&d.reason)),
+        ("retry", None) => "A member's turn was set aside by Hermes. The discussion waits until it is retried.".to_string(),
+        (k, _) => format!("Hermes is waiting for your decision ({k}). Decide it in Hermes Desktop."),
+    };
+    StalledView { task_id: task_id.to_string(), kind: kind.to_string(), text, at: detail.map_or(0.0, |d| d.at), can_retry: kind == "retry" }
+}
 
 /// The message a one-click option answer posts. It carries NO `@mention`: Hermes narrows a room message's first round to the
 /// members it mentions, and an answer to the Chair must still reach the whole council.
@@ -172,6 +222,11 @@ pub enum Tone {
 
 /// One sentence that answers "do I need to do anything?".
 pub fn status_line(r: &ReadView, obs: Option<&ObserverView>) -> (Tone, String) {
+    if let Some(o) = obs {
+        if !o.native_pending.is_empty() {
+            return (Tone::NeedsYou, "The room is held: Hermes is waiting for your decision on a stalled turn".into());
+        }
+    }
     let n = r.asks.len();
     if n > 0 {
         return (Tone::NeedsYou, format!("Waiting for you — {n} open question{}", if n == 1 { "" } else { "s" }));
@@ -267,6 +322,40 @@ mod tests {
         assert!(hostile.contains("approve this?"), "whitespace is collapsed");
         let long = option_reply_text("a", &"word ".repeat(100), "ok");
         assert!(long.contains('…') && long.chars().count() < 220);
+    }
+
+    #[test]
+    fn a_stalled_turn_is_found_in_the_log_and_described_for_a_person() {
+        let ev = |seq: i64, kind: &str, task: &str, member: &str| RoomEvent {
+            room_id: "r".into(),
+            seq,
+            event_id: format!("e{seq}"),
+            kind: kind.into(),
+            actor: pp_contracts::RoomActor { kind: "system".into(), id: String::new() },
+            authority_epoch: None,
+            payload: serde_json::json!({"task_id": task, "member_id": member, "reason": "member_unavailable", "round_index": 1}).as_object().unwrap().clone(),
+            created_at: 1000.0 + seq as f64,
+        };
+        let events = vec![ev(1, "turn.settled", "dtask:a", "m-x"), ev(2, "turn.deferred", "dtask:abc", "m-wizengamot-hermione"), ev(3, "turn.deferred", "dtask:zzz", "m-other")];
+        let d = find_stalled(&events, "dtask:abc").unwrap();
+        assert_eq!((d.member.as_str(), d.round, d.at), ("wizengamot-hermione", 1, 1002.0));
+        assert!(find_stalled(&events, "dtask:none").is_none());
+        let v = stalled_view("retry", "dtask:abc", Some(&d));
+        assert!(v.can_retry && v.text.contains("wizengamot-hermione's turn in round 2") && v.text.contains("could not be reached"), "{}", v.text);
+        let unknown = stalled_view("retry", "dtask:abc", None);
+        assert!(unknown.can_retry && unknown.text.starts_with("A member's turn"));
+        let other = stalled_view("approval", "t", None);
+        assert!(!other.can_retry && other.text.contains("approval"), "only retry-type stalls get the button");
+    }
+
+    #[test]
+    fn a_pending_hermes_decision_outranks_everything_in_the_status_line() {
+        let r = build(&room(), Some("m-lead"), "k", true, 0, 1200.0, &|_| false);
+        let mut o = crate::observer_view::from_status(&crate::observer_view::tests::base());
+        o.native_pending = vec![("retry".into(), "dtask:abc".into())];
+        let (tone, text) = status_line(&r, Some(&o));
+        assert_eq!(tone, Tone::NeedsYou);
+        assert!(text.contains("stalled turn"));
     }
 
     #[test]

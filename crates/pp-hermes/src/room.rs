@@ -80,6 +80,14 @@ impl RoomPort for HostedRoomPort {
         Ok(SendAck { event_id: event_id.into(), seq })
     }
 
+    async fn retry_task(&self, task_id: &str) -> Result<(), PortError> {
+        if !self.allow_live_sends {
+            return Err(PortError("sends are not enabled for this room".into()));
+        }
+        self.client.call("groups.retry", json!({"room_id": self.room_id, "task_id": task_id}), SEND_T).await.map_err(pe)?;
+        Ok(())
+    }
+
     async fn stop_discussion(&self, cancel_id: &str) -> Result<i64, PortError> {
         let v = self.client.call("groups.stop", json!({"room_id": self.room_id, "cancel_id": cancel_id}), READ_T).await.map_err(pe)?;
         Ok(v.get("cancelled").and_then(Value::as_i64).unwrap_or(0))

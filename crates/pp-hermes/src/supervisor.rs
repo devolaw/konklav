@@ -176,6 +176,17 @@ asyncio.run(main())
         sh
     }
 
+    /// The fake server accepts TCP slightly before it can complete a websocket handshake when the machine is busy.
+    async fn connect_patiently(url: &str) -> RpcClient {
+        for _ in 0..20 {
+            if let Ok(c) = RpcClient::connect(url).await {
+                return c;
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        panic!("fake server never accepted a websocket");
+    }
+
     fn pid_of(s: &HermesServer) -> u32 {
         s.child_pid().expect("running")
     }
@@ -184,7 +195,7 @@ asyncio.run(main())
     async fn a_killed_server_is_detected_restarted_on_the_same_port_and_the_same_client_works_again() {
         let bin = fake_hermes();
         let server = Arc::new(HermesServer::spawn(&bin.to_string_lossy(), None, None).await.expect("fake server up"));
-        let client = RpcClient::connect(&server.ws_url()).await.unwrap();
+        let client = connect_patiently(&server.ws_url()).await;
         assert_eq!(client.call("ping", serde_json::json!({}), Duration::from_secs(3)).await.unwrap(), "pong");
         let (port, first_pid) = (server.port, pid_of(&server));
         let mut health = supervise(server.clone(), client.clone());
@@ -218,7 +229,7 @@ asyncio.run(main())
     async fn closed_connection_with_a_live_process_is_just_reconnected_without_a_restart() {
         let bin = fake_hermes();
         let server = Arc::new(HermesServer::spawn(&bin.to_string_lossy(), None, None).await.unwrap());
-        let client = RpcClient::connect(&server.ws_url()).await.unwrap();
+        let client = connect_patiently(&server.ws_url()).await;
         let pid = pid_of(&server);
         // drop only the websocket side
         client.reconnect(&server.ws_url()).await.unwrap();

@@ -76,6 +76,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         let board = self.catch_up_board().await;
         let status = self.room().read_room_status().await;
         let Ok(st) = status else { return ObserveOutcome::Incomplete };
+        self.native_pending = parse_pending(&st.driver_status.as_ref().map(|d| d.pending_actions.clone()).unwrap_or_default());
         let Some(rec) = self.engine.record(&b).cloned() else { return ObserveOutcome::Quiet };
 
         let key = observation_key(&b, "local", &st.room.authority_gateway_id, st.room.authority_epoch, &rec.board, &rec.goal_id);
@@ -242,6 +243,49 @@ mod tests {
         assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::WaitingNative);
         room.with(|s| s.driver.working = false);
         assert!(matches!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Decided(_)));
+    }
+
+    #[tokio::test]
+    async fn a_stalled_member_turn_is_reported_and_one_confirmed_retry_lets_the_room_go_on() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "x")]);
+        room.with(|s| s.driver.pending_actions = vec![json!({"kind": "retry", "task_id": "dtask:abc"})]);
+        // Hermes lists a deferred turn: the app holds (no root into it) and says what is waiting
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::WaitingNative);
+        assert_eq!(r.native_pending(), &[NativePending { kind: "retry".into(), task_id: "dtask:abc".into() }]);
+        assert_eq!(room.send_count(), 0);
+        // only what Hermes listed can be retried; nothing is sent for anything else
+        assert_eq!(r.retry_native("dtask:other").await, RetryNative::NotListed);
+        assert!(room.with(|s| s.retry_calls.is_empty()));
+        // a refused retry reports the reason and keeps the list
+        room.with(|s| s.fail_retry = true);
+        assert_eq!(r.retry_native("dtask:abc").await, RetryNative::Failed("retry refused (fixture)".into()));
+        room.with(|s| s.fail_retry = false);
+        // the real one
+        assert_eq!(r.retry_native("dtask:abc").await, RetryNative::Retried);
+        assert_eq!(room.with(|s| s.retry_calls.clone()), vec!["dtask:abc".to_string()]);
+        assert!(r.native_pending().is_empty());
+        // Hermes now lists nothing waiting, so the held work (the settled episode) is decided on the next look
+        assert!(matches!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Decided(_)));
+        // a second click on the same task is harmless
+        assert_eq!(r.retry_native("dtask:abc").await, RetryNative::NotListed);
+        assert_eq!(room.with(|s| s.retry_calls.len()), 1);
+    }
+
+    #[tokio::test]
+    async fn retry_is_refused_before_any_call_where_sends_are_not_enabled() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.with(|s| {
+            s.allow_live_sends = false;
+            s.driver.pending_actions = vec![json!({"kind": "retry", "task_id": "dtask:abc"})];
+        });
+        r.observe(Ownership::ProcessLock, false).await;
+        assert_eq!(r.retry_native("dtask:abc").await, RetryNative::Disabled);
+        assert!(room.with(|s| s.retry_calls.is_empty()));
     }
 
     #[tokio::test]

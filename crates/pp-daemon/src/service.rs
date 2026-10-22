@@ -5,7 +5,7 @@ use pp_contracts::RoomEvent;
 use pp_core::model::*;
 use pp_core::observer::{next_delay_ms, ObserveOutcome};
 use pp_core::ports::{BoardPort, Persist, RoomPort};
-use pp_core::runner::{ComposeOutcome, Runner, StopNative};
+use pp_core::runner::{ComposeOutcome, NativePending, RetryNative, Runner, StopNative};
 use serde::Serialize;
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, watch};
@@ -67,6 +67,8 @@ pub struct Status {
     pub limit_hit: bool,
     /// Card ids named in recent room messages that are not tracked (candidates for Adopt).
     pub mentioned_cards: Vec<String>,
+    /// Decisions Hermes is waiting for before this room can go on (e.g. a stalled member turn to retry).
+    pub native_pending: Vec<NativePending>,
     pub save_uncertain: bool,
     pub attention: Vec<Attention>,
     /// Bumps on every published change (cheap "did anything move" signal).
@@ -94,6 +96,7 @@ enum Cmd {
     Compose(String, String, oneshot::Sender<ComposeOutcome>),
     GrantRounds(u32, oneshot::Sender<()>),
     Adopt(String, oneshot::Sender<pp_core::runner::AdoptResult>),
+    RetryNative(String, oneshot::Sender<RetryNative>),
     Refresh,
     Shutdown(oneshot::Sender<()>),
 }
@@ -128,6 +131,12 @@ impl Handle {
     pub async fn compose(&self, client_event_id: &str, text: &str) -> Result<ComposeOutcome, Gone> {
         let (t, r) = oneshot::channel();
         self.tx.send(Cmd::Compose(client_event_id.into(), text.into(), t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    /// Owner confirms: ask Hermes to re-run the stalled member turn `task_id`.
+    pub async fn retry_native(&self, task_id: &str) -> Result<RetryNative, Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::RetryNative(task_id.into(), t)).await.map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner allows `n` more continuation rounds past the soft limit.
@@ -221,6 +230,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         self.st.rounds_cap = cap;
         self.st.limit_hit = self.st.armed && self.st.last_error.as_deref().is_some_and(|e| e.starts_with("round_limit:"));
         self.st.mentioned_cards = if self.st.armed { self.runner.mentioned_cards() } else { vec![] };
+        self.st.native_pending = self.runner.native_pending().to_vec();
         self.st.save_uncertain = self.runner.save_uncertain();
         self.st.ownership = self.ownership;
         self.st.sends_enabled = self.sends_enabled;
@@ -301,6 +311,7 @@ where
         rounds_cap: None,
         limit_hit: false,
         mentioned_cards: vec![],
+        native_pending: vec![],
         save_uncertain: false,
         attention: vec![],
         revision: 0,
@@ -340,6 +351,12 @@ where
                             let r = svc.runner.stop(&id).await;
                             svc.publish();
                             let _ = reply.send(r);
+                        }
+                        Cmd::RetryNative(id, reply) => {
+                            let r = svc.runner.retry_native(&id).await;
+                            svc.publish();
+                            let _ = reply.send(r);
+                            delay = Duration::ZERO; // look at the room again straight away
                         }
                         Cmd::Compose(id, text, reply) => {
                             let r = svc.runner.compose(&id, &text).await;

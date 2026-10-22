@@ -1,6 +1,6 @@
 use crate::markdown;
 use crate::observer_view::ObserverView;
-use crate::readview::{option_reply_text, status_line, visible, Filter, ReadView, Tone};
+use crate::readview::{option_reply_text, StalledView, status_line, visible, Filter, ReadView, Tone};
 use std::collections::HashMap;
 use crate::roomform::{FormEvent, RoomForm, Source};
 use dioxus::prelude::*;
@@ -83,6 +83,44 @@ pub struct ViewProps {
     pub on_reply: EventHandler<String>,
     pub on_dismiss: EventHandler<i64>,
     pub on_mark_read: EventHandler<()>,
+    /// Turns Hermes is holding that need the owner (with the room-log explanation).
+    pub stalled: Vec<StalledView>,
+    pub on_retry_task: EventHandler<String>,
+}
+
+#[component]
+fn StalledCard(stalled: Vec<StalledView>, sends_on: bool, on_retry: EventHandler<String>) -> Element {
+    let mut confirm = use_signal(|| None::<String>);
+    rsx! {
+        if !stalled.is_empty() {
+            section { class: "stalled", id: "stalled",
+                h3 { "Hermes is holding this room" }
+                for s in stalled.clone() {
+                    div { class: "ask", key: "{s.task_id}", id: "stalled-{s.task_id}",
+                        div { class: "askq", "{s.text}" }
+                        if s.at > 0.0 { div { class: "muted", "since {fmt_time(s.at)}" } }
+                        if s.can_retry && sends_on {
+                            if confirm.read().as_deref() == Some(s.task_id.as_str()) {
+                                div { class: "confirm", id: "retry-confirm",
+                                    div { class: "muted", "Hermes will run that turn again from its original prompt, so the member answers what was said back then, and the council then carries on. Continue?" }
+                                    div { class: "askbtns",
+                                        button { class: "reply", id: "retry-yes", onclick: { let t = s.task_id.clone(); move |_| { confirm.set(None); on_retry.call(t.clone()); } }, "Retry the turn" }
+                                        button { id: "retry-no", onclick: move |_| confirm.set(None), "Cancel" }
+                                    }
+                                }
+                            } else {
+                                div { class: "askbtns",
+                                    button { class: "reply", id: "retry", onclick: { let t = s.task_id.clone(); move |_| confirm.set(Some(t.clone())) }, "Retry this turn…" }
+                                }
+                            }
+                        } else if s.can_retry {
+                            div { class: "obs-note", "Retrying changes the room, so it needs sending to be allowed for it (pp-app --allow-sends <room_id>)." }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 pub fn new_label(n: usize) -> String {
@@ -327,6 +365,7 @@ pub fn View(props: ViewProps) -> Element {
                     Pane::Loading => rsx! { p { class: "muted", "Loading…" } },
                     Pane::Failed(e) => rsx! { p { class: "err", "{e}" } },
                     Pane::Ready { lines, omitted } => rsx! {
+                        StalledCard { stalled: props.stalled.clone(), sends_on: props.observer.as_ref().is_some_and(|o| o.sends_on), on_retry: props.on_retry_task }
                         if let Some(r) = props.read.clone() {
                             NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
                             StatusStrip { read: r, observer: props.observer.clone(), on_mark_read: props.on_mark_read, on_jump }
@@ -505,6 +544,11 @@ pub mod tests {
 
     #[allow(clippy::too_many_arguments)]
     pub fn render_read_e(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>) -> String {
+        render_all(rail, selected, pane, observer, form, read, badges, engine, vec![])
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_all(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>, stalled: Vec<StalledView>) -> String {
         #[derive(Clone, Props, PartialEq)]
         struct W {
             rail: Rail,
@@ -515,11 +559,12 @@ pub mod tests {
             read: Option<ReadView>,
             badges: HashMap<String, usize>,
             engine: Option<String>,
+            stalled: Vec<StalledView>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {} } }
         }
-        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine });
+        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled });
         vd.rebuild_in_place();
         dioxus_ssr::render(&vd)
     }
@@ -556,6 +601,7 @@ pub mod tests {
             continue_by: 10,
             adopt_ok: true,
             armed: true,
+            native_pending: vec![],
             cards_running: 1,
             cards_total: 1,
             chair: None,
@@ -674,6 +720,20 @@ pub mod tests {
         assert!(!h.contains("Pending linked-work milestones"), "the round's full text stays hidden until expanded");
         assert!(h.contains("id=\"m-3\"") && h.contains("id=\"m-5\""), "every message has an anchor for jump-to");
         assert!(h.contains("asks you") && h.contains("tags you"));
+    }
+
+    #[test]
+    fn a_stalled_turn_card_explains_it_and_offers_a_retry_only_where_sending_is_allowed() {
+        let lines = council();
+        let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
+        let go = |sends_off: bool| render_all(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(sends_off)), None, Some(rv(&lines, 0)), HashMap::new(), None, st.clone());
+        let on = go(false);
+        assert!(on.contains("id=\"stalled\"") && on.contains("Hermes is holding this room") && on.contains("hermione&#39;s turn in round 2") || on.contains("hermione's turn in round 2"), "{on}");
+        assert!(on.contains("id=\"retry\"") && !on.contains("id=\"retry-yes\""), "the button asks first; nothing is confirmed by default");
+        let off = go(true);
+        assert!(off.contains("id=\"stalled\"") && !off.contains("id=\"retry\"") && off.contains("needs sending to be allowed"));
+        let none = render_all(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(rv(&lines, 0)), HashMap::new(), None, vec![]);
+        assert!(!none.contains("id=\"stalled\""));
     }
 
     #[test]
