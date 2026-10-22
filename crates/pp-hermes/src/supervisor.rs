@@ -53,6 +53,9 @@ pub fn supervise(server: Arc<HermesServer>, client: RpcClient) -> watch::Receive
         let mut attempt = 0u32;
         loop {
             tokio::time::sleep(TICK).await;
+            if server.is_stopping() {
+                return; // the app is quitting: never replace a server we are stopping
+            }
             let dead = server.exited();
             if dead.is_none() && client.is_open() {
                 reconnect_fails = 0;
@@ -71,6 +74,9 @@ pub fn supervise(server: Arc<HermesServer>, client: RpcClient) -> watch::Receive
                 let _ = tx.send(h.clone());
                 if attempt > 1 {
                     tokio::time::sleep(backoff(attempt)).await;
+                }
+                if server.is_stopping() {
+                    return;
                 }
                 if server.restart().await.is_err() {
                     continue;
@@ -240,5 +246,21 @@ asyncio.run(main())
         assert_eq!(pid_of(&server), pid, "a healthy server is left alone");
         assert_eq!(health.borrow().state, State::Up);
         server.kill_now();
+    }
+
+    #[tokio::test]
+    async fn once_shutdown_begins_the_supervisor_never_starts_a_replacement() {
+        let bin = fake_hermes();
+        let server = Arc::new(HermesServer::spawn(&bin.to_string_lossy(), None, None).await.unwrap());
+        let client = connect_patiently(&server.ws_url()).await;
+        let first = pid_of(&server);
+        let health = supervise(server.clone(), client);
+        // the app starts quitting: the server is stopped and must stay stopped, even though a supervisor tick is due
+        server.kill_now();
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        assert_eq!(health.borrow().restarts, 0, "no restart while shutting down");
+        assert!(!crate::server::process_alive(first));
+        assert!(server.restart().await.is_err(), "restart refuses after shutdown began");
+        assert!(server.child_pid().is_none() || server.child_pid() == Some(first), "no new process was started");
     }
 }

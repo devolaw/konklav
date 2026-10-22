@@ -1,5 +1,5 @@
 use rand::Rng;
-use std::{net::TcpListener, path::{Path, PathBuf}, process::Stdio, sync::{Arc, Mutex}, time::Duration};
+use std::{net::TcpListener, path::{Path, PathBuf}, process::Stdio, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::Duration};
 use tokio::process::{Child, Command};
 
 #[derive(Debug, thiserror::Error)]
@@ -20,6 +20,8 @@ pub struct HermesServer {
     pid_file: Option<PathBuf>,
     bin: String,
     profile: Option<String>,
+    /// Set the moment the app starts shutting the server down: nothing may start a replacement after that.
+    stopping: Arc<AtomicBool>,
 }
 
 fn lstart(pid: u32) -> Option<String> {
@@ -110,6 +112,7 @@ impl HermesServer {
             pid_file: pid_file.map(Path::to_path_buf),
             bin: hermes_bin.to_string(),
             profile: profile.map(str::to_string),
+            stopping: Arc::new(AtomicBool::new(false)),
         };
         s.launch()?;
         s.wait_ready(Duration::from_secs(60)).await?;
@@ -117,7 +120,14 @@ impl HermesServer {
     }
 
     /// Start a child on OUR port with OUR token (a restart keeps both, so every client/port that captured them stays valid).
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::SeqCst)
+    }
+
     fn launch(&self) -> std::io::Result<()> {
+        if self.is_stopping() {
+            return Err(std::io::Error::other("server is shutting down"));
+        }
         let mut cmd = Command::new(&self.bin);
         if let Some(p) = &self.profile {
             cmd.args(["--profile", p]);
@@ -135,6 +145,13 @@ impl HermesServer {
         }
         *self.pid.lock().unwrap() = pid;
         *self.child.lock().unwrap() = Some(child);
+        // shutdown began while we were spawning: do not leave this one behind
+        if self.is_stopping() {
+            if let Some(pid) = pid {
+                terminate(pid, STOP_GRACE);
+            }
+            return Err(std::io::Error::other("server is shutting down"));
+        }
         Ok(())
     }
 
@@ -192,6 +209,7 @@ impl HermesServer {
     }
 
     pub async fn shutdown(self) {
+        self.stopping.store(true, Ordering::SeqCst);
         let child = self.child.lock().unwrap().take();
         if let Some(mut c) = child {
             let _ = c.kill().await;
@@ -204,6 +222,7 @@ impl HermesServer {
     /// Synchronous best-effort stop (for exit paths that cannot await and never run destructors,
     /// e.g. statics + `process::exit`).
     pub fn kill_now(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
         let pid = *self.pid.lock().unwrap();
         // keep the pid file when the server could not be stopped, so the next start can still find and reap it
         let gone = pid.is_none_or(|pid| terminate(pid, STOP_GRACE));
@@ -215,11 +234,12 @@ impl HermesServer {
     /// On SIGINT/SIGTERM kill the child, clear the pid file, then exit. `kill_on_drop` alone does
     /// not run when the app is signalled.
     pub fn install_signal_cleanup(&self) {
-        let (pid_cell, pf) = (self.pid.clone(), self.pid_file.clone());
+        let (pid_cell, pf, stopping) = (self.pid.clone(), self.pid_file.clone(), self.stopping.clone());
         tokio::spawn(async move {
             use tokio::signal::unix::{signal, SignalKind};
             let (Ok(mut t), Ok(mut i)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else { return };
             tokio::select! { _ = t.recv() => {}, _ = i.recv() => {} }
+            stopping.store(true, Ordering::SeqCst);
             let pid = *pid_cell.lock().unwrap();
             let gone = pid.is_none_or(|pid| terminate(pid, STOP_GRACE));
             if let (true, Some(pf)) = (gone, pf) {
