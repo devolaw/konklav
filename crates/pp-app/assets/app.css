@@ -103,3 +103,16 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .stalled h3 { margin:0 0 6px; font-size:14px; color:#c47d0e; }
 .stalled button { font:inherit; font-size:12.5px; padding:3px 10px; border-radius:6px; border:1px solid #e8a23a; background:var(--bg); color:var(--fg); cursor:pointer; }
 .engine-banner { background:#a43232; color:#fff; font-size:12px; padding:6px 10px; border-radius:6px; margin:6px 0; }
+
+/* summary page: the Chair's briefing, the page bar, and the way into the full chat */
+.pagebar { margin: 0 0 10px; display:flex; gap:8px; }
+.pagebar button { font:inherit; font-size:12.5px; padding:3px 10px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+.briefing { border:1px solid var(--line); border-left:4px solid var(--acc); border-radius:8px; padding:10px 14px; margin:0 0 10px; }
+.briefing h3 { margin:0 0 6px; font-size:14px; }
+.briefing .btext { font-size:15px; line-height:1.45; margin:0 0 6px; }
+.briefing .bpoints { margin:4px 0 8px; padding-left:18px; }
+.briefing .bpoints li { margin:2px 0; }
+.briefing .bpoints .k { font-weight:700; margin-right:6px; }
+.briefing .chip.warn { background:#a97a16; color:#fff; border-color:#a97a16; }
+.briefing button { font:inherit; font-size:12.5px; padding:3px 10px; border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--fg); cursor:pointer; }
+.briefing button.linkbtn { border:none; background:none; color:var(--acc); padding:0 4px; }

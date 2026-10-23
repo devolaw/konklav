@@ -121,6 +121,8 @@ pub struct Engine<C: Clock> {
     attention: Vec<Attention>,
     /// Roots ask the council to phrase owner questions as `Ask-Owner:` lines (see `root::ASK_CONVENTION`).
     pub ask_convention: bool,
+    /// Roots carry the `Briefing:` convention for the Chair (see `root::BRIEFING_CONVENTION`).
+    pub briefing_convention: bool,
 }
 
 fn text_of(e: &RoomEvent) -> Option<String> {
@@ -138,7 +140,7 @@ fn disarm_name(r: Option<DisarmReason>) -> &'static str {
 
 impl<C: Clock> Engine<C> {
     pub fn new(store: Store, clock: C) -> Self {
-        Self { store, clock, windows: HashMap::new(), attention: vec![], ask_convention: true }
+        Self { store, clock, windows: HashMap::new(), attention: vec![], ask_convention: true, briefing_convention: true }
     }
 
     pub fn clock(&self) -> &C {
@@ -246,6 +248,7 @@ impl<C: Clock> Engine<C> {
             }
             for ev in &read.events {
                 if ev.kind == "message.user"
+                    && !crate::done::is_app_request(ev)
                     && !r.issued_native_event_ids.iter().any(|i| i == &ev.event_id)
                     && ev.seq > r.latest_human_seq
                 {
@@ -286,7 +289,9 @@ impl<C: Clock> Engine<C> {
                             m.kind == "message.member"
                                 && m.payload.get("discussion_event_id").and_then(Value::as_str) == disc
                         });
-                        if !r.pending_terminals.iter().any(|t| t.event_id == ev.event_id) {
+                        // The end of the Chair's one-off briefing is not the council's boundary: it must not trigger a round.
+                        let app_request = disc.is_some_and(|d| win.iter().any(|m| m.event_id == d && crate::done::is_app_request(m)));
+                        if !app_request && !r.pending_terminals.iter().any(|t| t.event_id == ev.event_id) {
                             r.pending_terminals.push(PendingTerminal {
                                 seq: ev.seq,
                                 event_id: ev.event_id.clone(),
@@ -501,7 +506,7 @@ impl<C: Clock> Engine<C> {
             let mut fu_texts: Vec<TargetTextRef> = vec![];
             let mut max_seq = t.seq;
             for ev in &l.events {
-                if ev.seq <= t.seq || ev.kind != "message.user" || issued.contains(&ev.event_id) {
+                if ev.seq <= t.seq || ev.kind != "message.user" || issued.contains(&ev.event_id) || crate::done::is_app_request(ev) {
                     continue;
                 }
                 if fu_ids.contains(&ev.event_id) {
@@ -875,6 +880,7 @@ impl<C: Clock> Engine<C> {
         let skip = events.len().saturating_sub(8);
         let facts = RootFacts {
             ask_convention: self.ask_convention,
+            briefing_convention: self.briefing_convention,
             link_line: Some(rec.board.as_str()).filter(|b| !b.is_empty()).map(|bd| crate::root::link_line(&rec.goal_id, &b.room_id, bd)),
             recent_room_refs: events
                 .iter()

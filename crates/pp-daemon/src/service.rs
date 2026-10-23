@@ -96,6 +96,7 @@ enum Cmd {
     Pause(oneshot::Sender<()>),
     Stop(String, oneshot::Sender<StopNative>),
     Compose(String, String, oneshot::Sender<ComposeOutcome>),
+    RequestBriefing(String, String, oneshot::Sender<ComposeOutcome>),
     GrantRounds(u32, oneshot::Sender<()>),
     Adopt(String, oneshot::Sender<pp_core::runner::AdoptResult>),
     RetryNative(String, oneshot::Sender<RetryNative>),
@@ -134,6 +135,12 @@ impl Handle {
     pub async fn compose(&self, client_event_id: &str, text: &str) -> Result<ComposeOutcome, Gone> {
         let (t, r) = oneshot::channel();
         self.tx.send(Cmd::Compose(client_event_id.into(), text.into(), t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    /// Ask the Chair (by room handle) for a plain-language briefing now. The app's own side request, not owner input for the goal.
+    pub async fn request_briefing(&self, client_event_id: &str, chair_handle: &str) -> Result<ComposeOutcome, Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::RequestBriefing(client_event_id.into(), chair_handle.into(), t)).await.map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner decision: carry on without stalled turn `task_id` (`on`), or hold for it again. Local state only.
@@ -380,6 +387,12 @@ where
                             svc.publish();
                             let _ = reply.send(r);
                             delay = Duration::ZERO; // the new human input may change the picture
+                        }
+                        Cmd::RequestBriefing(id, handle, reply) => {
+                            let r = svc.runner.request_briefing(&id, &handle).await;
+                            svc.publish();
+                            let _ = reply.send(r);
+                            delay = Duration::ZERO;
                         }
                         Cmd::GrantRounds(n, reply) => {
                             svc.runner.grant_rounds(n);

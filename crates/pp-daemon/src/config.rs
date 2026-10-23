@@ -28,6 +28,9 @@ pub struct Config {
     /// Rounds ask the council to write owner questions as `Ask-Owner:` lines and not to restate settled points. Missing => on.
     #[serde(default = "default_true")]
     pub ask_convention: bool,
+    /// Rounds ask the Chair to write a plain-language `Briefing:` block at milestones. Missing => on.
+    #[serde(default = "default_true")]
+    pub briefing_convention: bool,
 }
 
 fn default_round_limit() -> Option<u32> {
@@ -62,7 +65,7 @@ pub fn load(data_dir: &Path) -> Loaded {
 
 impl Default for Config {
     fn default() -> Self {
-        Self { version: 0, send_allowlist: vec![], notes: vec![], hermes_bin: None, soft_round_limit: default_round_limit(), notifications: true, ask_convention: true }
+        Self { version: 0, send_allowlist: vec![], notes: vec![], hermes_bin: None, soft_round_limit: default_round_limit(), notifications: true, ask_convention: true, briefing_convention: true }
     }
 }
 

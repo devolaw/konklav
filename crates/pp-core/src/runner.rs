@@ -327,7 +327,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         if !tail.complete {
             return None;
         }
-        tail.events.into_iter().rfind(|e| e.kind == "message.user" && !issued.contains(&e.event_id))
+        tail.events.into_iter().rfind(|e| e.kind == "message.user" && !issued.contains(&e.event_id) && !crate::done::is_app_request(e))
     }
 
     fn board_on(&self) -> bool {
@@ -441,6 +441,27 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         }
         match self.room.append_user(client_event_id, text).await {
             Ok(ack) => {
+                let _ = self.catch_up().await;
+                ComposeOutcome::Sent(ack)
+            }
+            Err(SendError::Disabled) => ComposeOutcome::Disabled,
+            Err(SendError::Uncertain(m)) => ComposeOutcome::Uncertain(m),
+        }
+    }
+
+    /// Ask the Chair, and only the Chair, for a plain-language `Briefing:` now. It is posted as the owner (the only seam Hermes
+    /// offers) but is the app's own side request: its event is recorded as app-issued and its header marks it everywhere, so it is
+    /// never a target, a follow-up, a trigger or a continuation round, and it does not use up the round allowance.
+    pub async fn request_briefing(&mut self, client_event_id: &str, chair_handle: &str) -> ComposeOutcome {
+        if chair_handle.trim().trim_start_matches('@').is_empty() {
+            return ComposeOutcome::Rejected("the Chair's handle is not known".into());
+        }
+        let text = crate::root::briefing_request_text(chair_handle);
+        let b = self.binding.clone();
+        match self.room.append_user(client_event_id, &text).await {
+            Ok(ack) => {
+                self.engine.store.record_issued(&b, &ack.event_id);
+                self.save();
                 let _ = self.catch_up().await;
                 ComposeOutcome::Sent(ack)
             }

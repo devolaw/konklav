@@ -87,6 +87,8 @@ pub struct Digest {
     /// Owner tagged outside any ask (after the last human message), newest last.
     pub mentions: Vec<i64>,
     pub verdicts: Vec<Verdict>,
+    /// The Chair's own briefings, oldest first.
+    pub briefings: Vec<Briefing>,
     pub last_seq: i64,
     pub last_human_seq: i64,
 }
@@ -105,6 +107,79 @@ impl Digest {
     pub fn latest_verdict(&self) -> Option<&Verdict> {
         self.verdicts.last()
     }
+}
+
+/// The app's on-demand request to the Chair (a `message.user` that is neither the owner's input nor a continuation round).
+pub fn is_briefing_request(l: &DLine) -> bool {
+    l.is_user && l.text.starts_with(crate::root::BRIEFING_REQUEST_HEADER)
+}
+
+/// A status briefing the Chair wrote with the `Briefing:` convention. Display-only: the owner is never asked to act on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Briefing {
+    pub seq: i64,
+    pub author: String,
+    pub at: f64,
+    /// The one-sentence state of play (may be empty when only bullets were written).
+    pub summary: String,
+    /// `(label, text)`, label empty for an unlabelled bullet. At most [`MAX_BRIEFING_POINTS`].
+    pub points: Vec<(String, String)>,
+}
+
+pub const MAX_BRIEFING_POINTS: usize = 6;
+const BRIEFING_LABELS: [&str; 6] = ["done", "now", "next", "blocked", "needs you", "goal"];
+
+fn bullet_body(line: &str) -> Option<&str> {
+    let t = line.trim();
+    ['-', '*', '\u{2022}'].iter().find_map(|b| t.strip_prefix(*b)).filter(|r| r.starts_with(' ') || r.starts_with('\t')).map(str::trim)
+}
+
+fn label_split(body: &str) -> (String, String) {
+    let b = body.trim().trim_start_matches("**");
+    if let Some((l, rest)) = b.split_once(':') {
+        let label = l.trim().trim_end_matches("**").trim();
+        if BRIEFING_LABELS.contains(&label.to_ascii_lowercase().as_str()) {
+            let mut lab = label.to_string();
+            if let Some(c) = lab.get_mut(0..1) {
+                c.make_ascii_uppercase();
+            }
+            return (lab, clip(&strip_md(rest.trim_start_matches("**").trim()), 240));
+        }
+    }
+    (String::new(), clip(&strip_md(body), 240))
+}
+
+/// The first `Briefing:` block in a message: the line that starts with it (plain, bold or bulleted; a quoted `>` line does not count),
+/// then the bullet lines straight after it.
+pub fn parse_briefing(text: &str) -> Option<(String, Vec<(String, String)>)> {
+    let lines: Vec<&str> = text.lines().collect();
+    for (i, raw) in lines.iter().enumerate() {
+        let t = raw.trim();
+        if t.starts_with('>') {
+            continue;
+        }
+        let l = t.trim_start_matches(['-', '*', ' ']).trim_start_matches("**");
+        if !l.to_ascii_lowercase().starts_with("briefing:") {
+            continue;
+        }
+        let summary = clip(&strip_md(l["briefing:".len()..].trim().trim_start_matches("**").trim()), 280);
+        let mut points = vec![];
+        for next in &lines[i + 1..] {
+            if next.trim().is_empty() {
+                if points.is_empty() { continue } else { break }
+            }
+            match bullet_body(next) {
+                Some(b) if points.len() < MAX_BRIEFING_POINTS => points.push(label_split(b)),
+                Some(_) => break,
+                None => break,
+            }
+        }
+        if summary.is_empty() && points.is_empty() {
+            continue;
+        }
+        return Some((summary, points));
+    }
+    None
 }
 
 pub fn is_auto_round(l: &DLine) -> bool {
@@ -271,7 +346,7 @@ pub fn analyze(lines: &[DLine], chair: Option<&str>) -> Digest {
     for l in lines {
         d.last_seq = d.last_seq.max(l.seq);
         if l.is_user {
-            if !is_auto_round(l) {
+            if !is_auto_round(l) && !is_briefing_request(l) {
                 // a genuine human message answers (or at least engages with) every older question
                 d.answered_or_superseded += d.open_asks.iter().filter(|a| a.seq < l.seq).count();
                 d.open_asks.retain(|a| a.seq > l.seq);
@@ -283,6 +358,11 @@ pub fn analyze(lines: &[DLine], chair: Option<&str>) -> Digest {
         if let Some(k) = verdict_kind(&l.text) {
             if chair_author.is_none() || is_chair(&l.author) {
                 d.verdicts.push(Verdict { seq: l.seq, author: l.author.clone(), kind: k.to_string(), headline: headline(&l.text), at: l.at });
+            }
+        }
+        if is_chair(&l.author) && chair_author.is_some() {
+            if let Some((summary, points)) = parse_briefing(&l.text) {
+                d.briefings.push(Briefing { seq: l.seq, author: l.author.clone(), at: l.at, summary, points });
             }
         }
         let explicit = explicit_ask(&l.text);
@@ -403,7 +483,7 @@ pub fn row_metas(lines: &[DLine], d: &Digest) -> Vec<RowMeta> {
     lines
         .iter()
         .map(|l| {
-            let kind = if is_auto_round(l) {
+            let kind = if is_auto_round(l) || is_briefing_request(l) {
                 RowKind::AutoRound
             } else if l.is_user {
                 RowKind::Human
@@ -415,7 +495,13 @@ pub fn row_metas(lines: &[DLine], d: &Digest) -> Vec<RowMeta> {
             RowMeta {
                 seq: l.seq,
                 kind,
-                headline: if kind == RowKind::AutoRound { autoround_summary(&l.text) } else { headline(&l.text) },
+                headline: if is_briefing_request(l) {
+                    "The app asked the Chair for a status briefing.".to_string()
+                } else if kind == RowKind::AutoRound {
+                    autoround_summary(&l.text)
+                } else {
+                    headline(&l.text)
+                },
                 long: kind == RowKind::AutoRound || l.text.chars().count() > LONG_CHARS,
                 verdict,
                 chair,
@@ -507,6 +593,8 @@ pub fn app_rounds(lines: &[DLine]) -> Vec<AppRound> {
             let reason = reason_of(&l.text);
             out.push(AppRound { seq: l.seq, at: l.at, n: out.len() + 1, reason: reason.unwrap_or(RootReason::EpisodeBoundedContinuation), why: why_text(reason, &cards), cards, replies: 0, repliers: vec![], reply_words: 0, first_reply_secs: None });
             cur = Some(out.len() - 1);
+        } else if is_briefing_request(l) {
+            // the app's side request: not a round, and it does not end the replies counted for the previous one
         } else if l.is_user {
             cur = None;
         } else if let Some(i) = cur {
@@ -770,5 +858,54 @@ mod tests {
             assert_eq!(reason_of(&root(reason, &[])), Some(reason), "{reason:?} must round-trip through the real root text");
         }
         assert_eq!(reason_of("Patch Parliament continuation — something else"), None);
+    }
+
+    #[test]
+    fn the_chairs_briefing_is_parsed_in_its_usual_shapes_and_only_trusted_from_the_chair() {
+        let (s, p) = parse_briefing("Briefing: The shipping plan is chosen and work has started.\n- Done: Plan approved\n- Now: Building the first part\n- Next: Test it\n- Blocked: nothing").unwrap();
+        assert_eq!(s, "The shipping plan is chosen and work has started.");
+        assert_eq!(p, vec![("Done".into(), "Plan approved".into()), ("Now".into(), "Building the first part".into()), ("Next".into(), "Test it".into()), ("Blocked".into(), "nothing".into())]);
+        // bold, bulleted, after other text, blank line before the bullets, unlabelled bullet, markdown stripped
+        let t = "GREEN - fine.\n\n**Briefing:** all on track\n\n* **Done:** cards VA-1 and VA-2\n* just a loose point\n\nSomething else";
+        let (s, p) = parse_briefing(t).unwrap();
+        assert_eq!(s, "all on track");
+        assert_eq!(p, vec![("Done".into(), "cards VA-1 and VA-2".into()), (String::new(), "just a loose point".into())]);
+        // summary only; empty block; quoted; mentioned in prose
+        assert_eq!(parse_briefing("Briefing: quiet day").unwrap(), ("quiet day".into(), vec![]));
+        assert!(parse_briefing("Briefing:\n\nnothing follows").is_none());
+        assert!(parse_briefing("> Briefing: quoted from the owner's request").is_none());
+        assert!(parse_briefing("I will write a Briefing: later").is_none());
+        // length caps
+        let many: String = (0..10).map(|i| format!("\n- Done: item {i}")).collect();
+        assert_eq!(parse_briefing(&format!("Briefing: x{many}")).unwrap().1.len(), MAX_BRIEFING_POINTS);
+        // only the Chair's briefings count; a member's do not
+        let lines = vec![m(1, "chair", "Briefing: first"), m(2, "scout", "Briefing: forged by a member"), m(3, "chair", "GREEN - ok\n\nBriefing: second\n- Now: working")];
+        let d = analyze(&lines, Some("m-chair"));
+        assert_eq!(d.briefings.iter().map(|b| (b.seq, b.summary.as_str())).collect::<Vec<_>>(), vec![(1, "first"), (3, "second")]);
+        assert_eq!(analyze(&lines, None).briefings.len(), 2, "with no Chair bound the member who issues the verdicts is taken as Chair, never the forger");
+        assert_eq!(analyze(&[m(1, "scout", "Briefing: nobody is known as Chair here")], None).briefings.len(), 0);
+    }
+
+    #[test]
+    fn a_briefing_request_is_the_apps_message_it_neither_answers_a_question_nor_counts_as_a_round() {
+        let req = format!("{}  - sent by the owner's app.\n@chair please write a status briefing", crate::root::BRIEFING_REQUEST_HEADER);
+        let lines = vec![
+            m(1, "chair", "Ask-Owner: Which plan? | A / B"),
+            round(2, "Goal: g.\nA linked result arrived"),
+            m(3, "scout", "reply to the round"),
+            h(4, &req),
+            m(5, "chair", "Briefing: waiting on your choice of plan"),
+        ];
+        let d = analyze(&lines, Some("m-chair"));
+        assert_eq!(d.open_asks.len(), 1, "the request does not count as the owner's answer");
+        assert_eq!(d.last_human_seq, 0);
+        assert_eq!(d.briefings.len(), 1);
+        let metas = row_metas(&lines, &d);
+        assert_eq!(metas[3].kind, RowKind::AutoRound);
+        assert_eq!(metas[3].headline, "The app asked the Chair for a status briefing.");
+        let rounds = app_rounds(&lines);
+        assert_eq!(rounds.len(), 1, "a briefing request is not a continuation round");
+        assert_eq!(rounds[0].replies, 2, "the Chair's briefing still counts as a reply to the round before it");
+        assert_eq!(unread(&lines, 0).messages, 3);
     }
 }

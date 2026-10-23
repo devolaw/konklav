@@ -1,0 +1,45 @@
+# Round 4 — the summary page (the full chat moves out of the way)
+
+Most of the time the owner does not need the council's chat. The main page of a room is now **Where things stand**; the full chat is one
+button away ("Full transcript"), as its own page, with all the earlier aids (collapse, filters, new marker, per-member hide).
+
+## What the main page shows
+1. A held room (stalled turn) — unchanged.
+2. **Needs you** — open questions with Reply / option buttons — unchanged.
+3. **Where things stand** — the Chair's own plain-language summary (below), its age, how many council messages came after it,
+   "may be out of date" when a newer decision/question exists, earlier summaries in a collapsed list, and the manual button.
+   With no Chair summary yet it shows what the app itself knows (latest decision, open questions, cards, quiet time) and says so.
+4. The status strip, the observer panel and the compose box, as before.
+
+## How the Chair writes the summary (app level, not a profile change)
+Every continuation round the app sends carries one paragraph (`root::BRIEFING_CONVENTION`, on by default;
+`pp-app --briefing-convention on|off`): when something meaningful changed the Chair — and only the Chair — writes one block
+
+    Briefing: <one plain sentence on where things stand>
+    - Done: …
+    - Now: …
+    - Next: …
+    - Blocked: …
+
+in everyday words, at most 80 words. The app reads the Chair's blocks from the transcript (`digest::parse_briefing`); a member's, a quoted
+`>` line or a mention in prose is ignored, and the text is shown as plain text (never rendered as HTML).
+It is display-only: **what needs you is still decided by `Ask-Owner:` / tags / stalled-turn rules, never by the summary.**
+It is the Chair's claim and is labelled that way; the app cannot check it.
+
+## Ask the Chair now
+Button "Ask the Chair for an update…" → confirm → the app posts one short message (`root::briefing_request_text`) that mentions only the Chair
+(Hermes routes a message's first round to the mentioned members, so one turn, not a council round). It repeats the format, and asks for no new work.
+
+Safety and bookkeeping:
+- Same gate as every send: the room must be on the allowlist; the button is hidden for read-only Desktop groups, with no known Chair,
+  while a request is outstanding, and while Hermes is holding the room.
+- The request is the app's own traffic. It is posted as the owner (Hermes' only seam) but is **not human input**: it is recorded as app-issued and
+  recognised by its header (`done::is_app_request`), so it never becomes a target, a follow-up or a trigger, and does not answer an open question
+  (`digest::is_briefing_request`). It is not a continuation round and is not counted against the round limit.
+- The end of the Chair's briefing episode (`room.activity` for the request's event) is **not queued as a council boundary** — otherwise every
+  status request would make the app send the council a "settled without decision" round. Proven RED/GREEN in
+  `a_briefing_request_is_app_traffic_not_human_input_and_the_chairs_answer_triggers_nothing`.
+- Waiting / overdue state comes from the transcript (the last request vs. the last briefing), so it survives a restart.
+
+## Evidence
+See the end of this file after the live run (`--m13-live`).

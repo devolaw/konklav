@@ -108,6 +108,7 @@ fn App() -> Element {
     let mut engine_banner = use_signal(|| None::<String>);
     // why Hermes set a turn aside (read from the room log once per task)
     let mut stalled_msg = use_signal(|| None::<String>);
+    let mut briefing_msg = use_signal(|| None::<String>);
     let mut stalled_info = use_signal(std::collections::HashMap::<String, readview::StalledDetail>::new);
     use_future(move || async move {
         loop {
@@ -373,6 +374,24 @@ fn App() -> Element {
             },
             stalled,
             stalled_msg: stalled_msg(),
+            briefing_msg: briefing_msg(),
+            on_request_briefing: move |chair: String| {
+                let (Some(h), Some(room)) = (handle(), selected().and_then(|k| k.strip_prefix("hosted:").map(str::to_string))) else { return };
+                spawn(async move {
+                    use pp_core::runner::ComposeOutcome::*;
+                    let msg = match backend::chair_handle(&room, &chair).await {
+                        Err(e) => format!("Could not find the Chair's handle in Hermes: {e}"),
+                        Ok(handle) => match h.request_briefing(&format!("pp-brief-{}", SystemClock.uuid()), &handle).await {
+                            Ok(Sent(_)) => "Asked the Chair. The summary appears above when they answer — usually within a minute or two.".to_string(),
+                            Ok(Disabled) => "Refused: this room is not allowed to send.".to_string(),
+                            Ok(Rejected(m)) => format!("Not sent: {m}"),
+                            Ok(Uncertain(m)) => format!("Hermes did not confirm the request ({m}). Check the transcript before asking again."),
+                            Err(_) => "Observation service is not running.".to_string(),
+                        },
+                    };
+                    briefing_msg.set(Some(msg));
+                });
+            },
             on_ignore_task: move |(task_id, on): (String, bool)| {
                 let Some(h) = handle() else { return };
                 spawn(async move {
@@ -649,17 +668,18 @@ fn owner_cli(args: &[String]) -> Option<i32> {
     if args.iter().any(|a| a == "--show-sends" || a == "--show-config") {
         let l = pp_daemon::config::load(&dir);
         println!(
-            "data dir: {}\nsend allowlist: {:?}{}\nsoft round limit: {}\nnotifications: {}\nask convention: {}",
+            "data dir: {}\nsend allowlist: {:?}{}\nsoft round limit: {}\nnotifications: {}\nask convention: {}\nbriefing convention: {}",
             dir.display(),
             l.config.send_allowlist,
             if l.corrupt { "  (config.json is CORRUPT — treated as defaults)" } else { "" },
             l.config.soft_round_limit.map(|n| n.to_string()).unwrap_or_else(|| "off (unlimited)".into()),
             if l.config.notifications { "on" } else { "off" },
-            if l.config.ask_convention { "on" } else { "off" }
+            if l.config.ask_convention { "on" } else { "off" },
+            if l.config.briefing_convention { "on" } else { "off" }
         );
         return Some(0);
     }
-    for (flag, what) in [("--round-limit", "round"), ("--notifications", "notif"), ("--ask-convention", "ask")] {
+    for (flag, what) in [("--round-limit", "round"), ("--notifications", "notif"), ("--ask-convention", "ask"), ("--briefing-convention", "brief")] {
         if let Some(i) = args.iter().position(|a| a == flag) {
             let Some(v) = args.get(i + 1).map(String::as_str) else {
                 eprintln!("usage: pp-app {flag} <{}>", if what == "round" { "N|off" } else { "on|off" });
@@ -678,6 +698,8 @@ fn owner_cli(args: &[String]) -> Option<i32> {
                 },
                 ("ask", "on") => cfg.ask_convention = true,
                 ("ask", "off") => cfg.ask_convention = false,
+                ("brief", "on") => cfg.briefing_convention = true,
+                ("brief", "off") => cfg.briefing_convention = false,
                 ("notif", "on") => cfg.notifications = true,
                 ("notif", "off") => cfg.notifications = false,
                 _ => {
@@ -773,6 +795,14 @@ fn main() {
         let room = args.get(i + 1).cloned().unwrap_or_default();
         let rt = tokio::runtime::Runtime::new().unwrap();
         let code = rt.block_on(digest_cli(&room));
+        kill_backend();
+        drop(rt);
+        std::process::exit(code);
+    }
+    if let Some(i) = args.iter().position(|a| a == "--m13-live") {
+        let room = args.get(i + 1).cloned().unwrap_or_default();
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let code = rt.block_on(m13_live(&room));
         kill_backend();
         drop(rt);
         std::process::exit(code);
@@ -1149,8 +1179,7 @@ try {{
   const sent = await until(() => $('#notice')?.textContent.includes('Sent'));
   report('Send posts and shows "Sent."', sent, $('#notice')?.textContent ?? 'no notice');
   report('draft cleared after send', await until(() => $('#compose').value === ''), '');
-  const echoed = await until(() => document.body.textContent.includes('UI self-test: please reply'));
-  report('sent message appears in the transcript', echoed, '');
+  report('the main page is the summary, not the chat', !!$('#briefing') && !document.querySelector('.log') && !!$('#open-transcript'), '');
 
   // board picker + arm
   const sel = $('#board');
@@ -1167,6 +1196,19 @@ try {{
 
   // reading aids on a real transcript
   report('status strip answers "do I need to do anything"', await until(() => $('#stat-line')?.textContent.length > 5), $('#stat-line')?.textContent ?? 'none');
+  report('summary card shows what the app knows or the Chair wrote', await until(() => $('#briefing-summary') || $('#briefing-rules')), $('#briefing-summary')?.textContent ?? ($('#briefing-rules')?.textContent ?? 'none').slice(0, 80));
+  const ask = $('#briefing-ask');
+  if (ask) {{
+    ask.click();
+    report('Ask the Chair first shows what it will post (nothing is sent)', !!(await until(() => $('#briefing-confirm'))) && !$('#briefing-waiting'), '');
+    $('#briefing-no')?.click();
+    report('Cancel closes the request', !!(await until(() => !$('#briefing-confirm') && $('#briefing-ask'))), '');
+  }} else {{
+    report('Ask the Chair (skipped: no Chair known yet in this room)', true, $('#briefing-why')?.textContent ?? '');
+  }}
+  $('#open-transcript').click();
+  report('Full transcript opens as its own page', !!(await until(() => $('.log') && $('#back-briefing') && !$('#observer'))), '');
+  report('sent message appears in the transcript', !!(await until(() => document.body.textContent.includes('UI self-test: please reply'))), '');
   report('filter chips are shown', !!$('#filters') && document.querySelectorAll('.fchip').length >= 4, '');
   const autos = document.querySelectorAll('.msg.auto').length;
   report('app rounds are collapsed to one line', document.querySelectorAll('.msg.auto .autoline').length === autos && document.querySelectorAll('.msg.auto > .body').length === 0, autos + ' app rounds');
@@ -1187,6 +1229,8 @@ try {{
   [...document.querySelectorAll('.fchip')].find(b => b.textContent === 'All').click();
   await sleep(400);
   report('All restores it', document.querySelectorAll('.log .msg').length === before, '');
+  $('#back-briefing').click();
+  report('Back returns to the summary page', !!(await until(() => $('#briefing') && $('#observer') && !document.querySelector('.log'))), '');
 
   // one-click answer: only exercised when this room happens to have an option-style question; it NEVER presses Send
   const opt = document.querySelector('.ask .opt');
@@ -2285,6 +2329,169 @@ async fn m12_live(room: &str) -> i32 {
     log(&format!("stop={:?}", stop.ok()));
     let pass = matches!(r, Ok(pp_core::runner::RetryNative::Retried)) && matches!(wrong, Ok(pp_core::runner::RetryNative::NotListed)) && cleared && detail.is_some();
     println!("M12 RESULT: {} (stall found, detail found={}, retry accepted={}, room cleared={})", if pass { "PASS" } else { "FAIL" }, detail.is_some(), matches!(r, Ok(pp_core::runner::RetryNative::Retried)), cleared);
+    shutdown_services().await;
+    (!pass) as i32
+}
+
+/// `pp-app --m13-live <room_id>`: the Chair's briefing, in ONE allowlisted hosted room.
+/// Phase A: a normal armed round carries the briefing convention; does the Chair write a `Briefing:` unprompted? (data)
+/// Phase B: the manual request. Deterministic checks: it is accepted, the app never queues the request's episode as a council
+/// boundary, the request is not counted as human input or as a round. Whether the Chair obeys, how many words it wrote and
+/// whether other members also replied are reported as data.
+async fn m13_live(room: &str) -> i32 {
+    use pp_core::digest::{analyze, dlines, is_briefing_request};
+    if room.is_empty() {
+        eprintln!("usage: pp-app --m13-live <room_id>");
+        return 2;
+    }
+    if !send_allowed(room) {
+        eprintln!("REFUSED: '{room}' is not in this data dir's send allowlist. Nothing was sent.");
+        return 3;
+    }
+    let h = match ensure_service(room).await {
+        Ok(h) => h,
+        Err(e) => {
+            eprintln!("service: {e}");
+            return 1;
+        }
+    };
+    let b = match backend().await {
+        Ok(b) => b,
+        Err(e) => {
+            eprintln!("backend: {e}");
+            return 1;
+        }
+    };
+    let t0 = std::time::Instant::now();
+    let log = |m: &str| {
+        println!("[{:>5.1}s] {m}", t0.elapsed().as_secs_f32());
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+    };
+    let mut rx = h.status.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), async { while rx.borrow_and_update().observed_at_ms == 0 { if rx.changed().await.is_err() { break } } }).await;
+    let s = h.snapshot();
+    if !s.sends_enabled || s.ownership != pp_core::model::Ownership::ProcessLock {
+        eprintln!("REFUSED: sends not enabled or not the owner");
+        return 3;
+    }
+    let base = b.client.groups_list().await.ok().and_then(|rs| rs.into_iter().find(|r| r.room_id == room)).and_then(|r| r.latest_seq).unwrap_or(0);
+    let fetch = || async {
+        let mut all = vec![];
+        let mut since = base;
+        for _ in 0..10 {
+            match b.client.groups_log(room, since, 200).await {
+                Ok(p) => {
+                    all.extend(pp_hermes::groups::lines_from_events(&p.events));
+                    if !p.has_more || p.cursor <= since {
+                        break;
+                    }
+                    since = p.cursor;
+                }
+                Err(e) => {
+                    log(&format!("log read failed: {e}"));
+                    break;
+                }
+            }
+        }
+        all
+    };
+    // ---- Phase A
+    let request = "Patch Parliament briefing test. Each member: write ONE short sentence about the history of tea. Nobody creates Kanban cards. Chair: do not declare completion.";
+    let id = format!("pp-compose-{}", SystemClock.uuid());
+    if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
+        eprintln!("compose failed");
+        return 1;
+    }
+    let _ = h.arm(ArmRequest { chair: "m-chair".into(), board: String::new(), target: ArmTarget::LatestHuman }).await;
+    log("composed + armed (briefing convention on in rounds)");
+    let mut round: Option<String> = None;
+    while t0.elapsed() < Duration::from_secs(300) {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        round = fetch().await.into_iter().find(|l| l.is_user && l.text.starts_with("Patch Parliament continuation")).map(|l| l.text);
+        if round.is_some() {
+            break;
+        }
+    }
+    let Some(round) = round else {
+        log("no continuation round in time");
+        let _ = h.pause().await;
+        return 1;
+    };
+    let in_round = round.contains(pp_core::root::BRIEFING_CONVENTION);
+    log(&format!("round #1 posted; carries the briefing convention: {in_round}"));
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    let lines = fetch().await;
+    let d = analyze(&dlines(&lines), Some("m-chair"));
+    log(&format!("PHASE A (data): Chair briefings written unprompted: {}", d.briefings.len()));
+    for br in &d.briefings {
+        log(&format!("  seq {}: \"{}\" + {} points, ~{} words", br.seq, br.summary, br.points.len(), br.summary.split_whitespace().count() + br.points.iter().map(|p| p.1.split_whitespace().count()).sum::<usize>()));
+    }
+    // ---- Phase B: manual request (the app stays armed)
+    let handle = match backend::chair_handle(room, "m-chair").await {
+        Ok(hd) => hd,
+        Err(e) => {
+            log(&format!("cannot resolve the Chair's handle: {e}"));
+            let _ = h.pause().await;
+            return 1;
+        }
+    };
+    log(&format!("Chair handle resolved from the roster: @{handle}"));
+    let rounds_before = h.snapshot().rounds_used;
+    let latest_human_before = pp_daemon::filestore::load(&backend::state_path(room)).record(&backend::binding_for(room)).map(|r| r.latest_human_seq).unwrap_or(-1);
+    let rid = format!("pp-brief-{}", SystemClock.uuid());
+    let ack = match h.request_briefing(&rid, &handle).await {
+        Ok(ComposeOutcome::Sent(a)) => a,
+        other => {
+            log(&format!("request not sent: {other:?}"));
+            let _ = h.pause().await;
+            return 1;
+        }
+    };
+    log(&format!("briefing request sent: event {} seq {}", ack.event_id, ack.seq));
+    let mut seen_pending = false;
+    let mut answered: Option<(i64, String)> = None;
+    let mut answer_secs = 0.0f32;
+    let tb = std::time::Instant::now();
+    while tb.elapsed() < Duration::from_secs(300) {
+        tokio::time::sleep(Duration::from_secs(4)).await;
+        if let Some(r) = pp_daemon::filestore::load(&backend::state_path(room)).record(&backend::binding_for(room)) {
+            if r.pending_terminals.iter().any(|t| t.discussion_event_id.as_deref() == Some(ack.event_id.as_str())) {
+                seen_pending = true;
+            }
+        }
+        let lines = fetch().await;
+        let dl = dlines(&lines);
+        let d = analyze(&dl, Some("m-chair"));
+        if let Some(bf) = d.briefings.iter().find(|x| x.seq > ack.seq) {
+            answered = Some((bf.seq, format!("{} | {:?}", bf.summary, bf.points)));
+            answer_secs = tb.elapsed().as_secs_f32();
+            break;
+        }
+    }
+    // keep watching so a wrongly queued boundary would have time to show
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    let lines = fetch().await;
+    let dl = dlines(&lines);
+    let after: Vec<_> = dl.iter().filter(|l| l.seq > ack.seq).collect();
+    let others: Vec<String> = after.iter().filter(|l| !l.is_user && !pp_core::digest::short_author(&l.author).eq("chair")).map(|l| pp_core::digest::short_author(&l.author)).collect();
+    let rounds_after_req = after.iter().filter(|l| pp_core::digest::is_auto_round(l)).count();
+    for r in dl.iter().filter(|l| is_briefing_request(l)) {
+        log(&format!("request in transcript: seq {} ({} chars)", r.seq, r.text.len()));
+    }
+    match &answered {
+        Some((seq, t)) => log(&format!("PHASE B (data): the Chair answered at seq {seq} within {answer_secs:.0}s of the request: {t}")),
+        None => log("PHASE B (data): the Chair did not write a Briefing within 5 minutes"),
+    }
+    log(&format!("PHASE B (data): messages by other members after the request: {} {:?}; app rounds after the request: {rounds_after_req}", others.len(), others));
+    let latest_human_after = pp_daemon::filestore::load(&backend::state_path(room)).record(&backend::binding_for(room)).map(|r| r.latest_human_seq).unwrap_or(-1);
+    let rounds_after = h.snapshot().rounds_used;
+    log(&format!("app rounds counted: {rounds_before} -> {rounds_after}; latest_human_seq {latest_human_before} -> {latest_human_after}; request episode ever queued as a boundary: {seen_pending}"));
+    let _ = h.pause().await;
+    let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
+    log(&format!("stop={:?}", stop.ok()));
+    let pass = in_round && latest_human_after == latest_human_before && !seen_pending;
+    println!("M13 RESULT: {} (convention in rounds={in_round}, request not human input={}, request episode not queued={}; Chair compliance is data above)", if pass { "PASS" } else { "FAIL" }, latest_human_after == latest_human_before, !seen_pending);
     shutdown_services().await;
     (!pass) as i32
 }

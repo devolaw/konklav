@@ -22,6 +22,8 @@ pub struct HermesServer {
     profile: Option<String>,
     /// Set the moment the app starts shutting the server down: nothing may start a replacement after that.
     stopping: Arc<AtomicBool>,
+    /// The SIGTERM/SIGINT handler is installed once.
+    signals: AtomicBool,
 }
 
 fn lstart(pid: u32) -> Option<String> {
@@ -30,26 +32,43 @@ fn lstart(pid: u32) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-/// Is `pid` a live process (a defunct zombie does not count)?
+/// Send `sig` to `pid` with the kill(2) syscall itself. Spawning `kill`/`ps` needs a fork, which fails on a machine under heavy load
+/// (load average > 100 was seen): a failed fork used to read as "already gone", skipped the SIGKILL and leaked the server.
+fn send_signal(pid: u32, sig: i32) -> Result<(), i32> {
+    let Ok(p) = i32::try_from(pid) else { return Err(libc::ESRCH) };
+    if p <= 1 {
+        return Err(libc::EPERM); // never signal init or a process group
+    }
+    // SAFETY: kill(2) takes plain integers and has no memory effects.
+    if unsafe { libc::kill(p, sig) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EPERM))
+    }
+}
+
+/// Is `pid` a live process (a defunct zombie does not count)? When it cannot be determined the answer is "alive": the caller then
+/// escalates, which is safe, whereas assuming "gone" leaks a server.
 pub fn process_alive(pid: u32) -> bool {
-    std::process::Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
-        .map(|o| {
+    match send_signal(pid, 0) {
+        Err(e) if e == libc::ESRCH => return false,
+        Err(_) | Ok(()) => {}
+    }
+    match std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output() {
+        Ok(o) => {
             let s = String::from_utf8_lossy(&o.stdout);
             let st = s.trim();
-            !st.is_empty() && !st.starts_with('Z')
-        })
-        .unwrap_or(false)
+            // an empty answer is only trusted when ps itself succeeded
+            if st.is_empty() { !o.status.success() } else { !st.starts_with('Z') }
+        }
+        Err(_) => true,
+    }
 }
 
 /// Ask `pid` to stop (SIGTERM), wait up to `grace`, then force it (SIGKILL). Returns true once it is gone.
 /// A server that ignores SIGTERM used to survive the app and keep working on the shared room database.
 pub fn terminate(pid: u32, grace: Duration) -> bool {
-    let sig = |s: &str| {
-        let _ = std::process::Command::new("kill").args([s, &pid.to_string()]).status();
-    };
-    sig("-TERM");
+    let _ = send_signal(pid, libc::SIGTERM);
     let deadline = std::time::Instant::now() + grace;
     while std::time::Instant::now() < deadline {
         if !process_alive(pid) {
@@ -57,7 +76,7 @@ pub fn terminate(pid: u32, grace: Duration) -> bool {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    sig("-KILL");
+    let _ = send_signal(pid, libc::SIGKILL);
     std::thread::sleep(Duration::from_millis(300));
     !process_alive(pid)
 }
@@ -66,7 +85,16 @@ const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Remember the child so a crashed/killed app can reap it next start.
 pub fn record_pid(pid_file: &Path, pid: u32) {
-    if let Some(ls) = lstart(pid) {
+    // `ps` needs a fork, which can fail for a moment on an overloaded machine: without the record a SIGKILLed app leaves a server nobody can reap
+    let mut ls = None;
+    for _ in 0..10 {
+        ls = lstart(pid);
+        if ls.is_some() || !process_alive(pid) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    if let Some(ls) = ls {
         if let Some(parent) = pid_file.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
@@ -113,8 +141,11 @@ impl HermesServer {
             bin: hermes_bin.to_string(),
             profile: profile.map(str::to_string),
             stopping: Arc::new(AtomicBool::new(false)),
+            signals: AtomicBool::new(false),
         };
         s.launch()?;
+        // from here on a SIGTERM must stop the child: waiting for readiness can take a long time on a loaded machine
+        s.install_signal_cleanup();
         s.wait_ready(Duration::from_secs(60)).await?;
         Ok(s)
     }
@@ -234,6 +265,9 @@ impl HermesServer {
     /// On SIGINT/SIGTERM kill the child, clear the pid file, then exit. `kill_on_drop` alone does
     /// not run when the app is signalled.
     pub fn install_signal_cleanup(&self) {
+        if self.signals.swap(true, Ordering::SeqCst) {
+            return;
+        }
         let (pid_cell, pf, stopping) = (self.pid.clone(), self.pid_file.clone(), self.stopping.clone());
         tokio::spawn(async move {
             use tokio::signal::unix::{signal, SignalKind};

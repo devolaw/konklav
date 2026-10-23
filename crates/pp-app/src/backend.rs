@@ -188,7 +188,7 @@ pub fn binding_for(room_id: &str) -> Binding {
     Binding::hosted("local-serve", "default", "default", room_id)
 }
 
-fn state_path(room_id: &str) -> PathBuf {
+pub fn state_path(room_id: &str) -> PathBuf {
     let safe: String = room_id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
     data_dir().join("state").join(format!("{safe}.v1.json"))
 }
@@ -197,6 +197,21 @@ fn state_path(room_id: &str) -> PathBuf {
 pub fn chair_of(room_id: &str) -> Option<String> {
     let store = filestore::load(&state_path(room_id));
     store.record(&binding_for(room_id)).map(|r| r.chair_member_id.clone()).filter(|c| !c.is_empty())
+}
+
+/// The `@handle` Hermes routes to the Chair (the roster handle; the member id without its `m-` prefix when the roster has none).
+pub async fn chair_handle(room_id: &str, chair_member_id: &str) -> Result<String, String> {
+    let b = backend().await?;
+    let rooms = b.client.groups_list().await.map_err(|e| e.to_string())?;
+    let room = rooms.iter().find(|r| r.room_id == room_id).ok_or("room not found")?;
+    // `chair` may be the bound member id, or the short name the transcript shows (the id without its `m-` prefix)
+    let short = chair_member_id.strip_prefix("m-").unwrap_or(chair_member_id);
+    let m = room
+        .members
+        .iter()
+        .find(|m| m.member_id.as_deref().is_some_and(|id| id == chair_member_id || id.strip_prefix("m-").unwrap_or(id) == short) || m.handle.as_deref() == Some(short))
+        .ok_or("the Chair is not a member of this room")?;
+    Ok(m.handle.clone().filter(|h| !h.is_empty()).unwrap_or_else(|| short.to_string()))
 }
 
 /// Local profiles for the member picker (read-only).
@@ -257,6 +272,7 @@ pub async fn ensure_service(room_id: &str) -> Result<Handle, String> {
     let cfg = pp_daemon::config::load(&data_dir()).config;
     runner.set_round_limit(cfg.soft_round_limit);
     runner.engine.ask_convention = cfg.ask_convention;
+    runner.engine.briefing_convention = cfg.briefing_convention;
     let h = service::spawn(runner, b.ownership);
     let existing = {
         let mut g = SERVICES.lock().unwrap();

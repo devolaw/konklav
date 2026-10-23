@@ -1,6 +1,6 @@
 use crate::markdown;
 use crate::observer_view::ObserverView;
-use crate::readview::{option_reply_text, StalledView, status_line, visible, Filter, ReadView, Tone};
+use crate::readview::{ask_state, option_reply_text, rule_briefing, AskState, StalledView, status_line, visible, Filter, ReadView, Tone};
 use std::collections::HashMap;
 use crate::roomform::{FormEvent, RoomForm, Source};
 use dioxus::prelude::*;
@@ -89,6 +89,13 @@ pub struct ViewProps {
     pub on_ignore_task: EventHandler<(String, bool)>,
     /// Result of the last retry attempt, shown inside the card.
     pub stalled_msg: Option<String>,
+    /// Ask the Chair (given by name) for a plain-language briefing now.
+    pub on_request_briefing: EventHandler<String>,
+    /// Result of the last briefing request, shown inside the briefing card.
+    pub briefing_msg: Option<String>,
+    /// Start with the full transcript open instead of the summary page (tests and deep links).
+    #[props(default)]
+    pub open_transcript: bool,
 }
 
 #[component]
@@ -148,6 +155,98 @@ fn toggle(v: &mut Vec<i64>, s: i64) {
         v.remove(p);
     } else {
         v.push(s);
+    }
+}
+
+/// Seconds since the epoch, for ages shown next to the briefing.
+fn now_secs() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+fn mins(secs: i64) -> String {
+    if secs < 90 { format!("{secs} s") } else { format!("{} min", secs / 60) }
+}
+
+#[component]
+fn BriefingPanel(read: ReadView, observer: Option<ObserverView>, held: bool, msg: Option<String>, on_ask: EventHandler<String>, on_jump: EventHandler<i64>) -> Element {
+    let mut confirm = use_signal(|| false);
+    let now = now_secs();
+    let state = ask_state(&read, now);
+    let sends_on = observer.as_ref().is_some_and(|o| o.sends_on);
+    let chair = read.chair.clone();
+    let can_ask = read.hosted && sends_on && chair.is_some() && !held && state == AskState::Idle;
+    let why_not = if !read.hosted {
+        Some("This is a read-only view of a Desktop group, so the app cannot ask its Chair.".to_string())
+    } else if !sends_on {
+        Some("Sending is not allowed for this room, so the app cannot ask the Chair for an update.".to_string())
+    } else if chair.is_none() {
+        Some("No Chair is known for this room yet (arm the room with a Chair first).".to_string())
+    } else if held {
+        Some("Hermes is holding this room on a stalled turn; the Chair cannot answer until that is dealt with.".to_string())
+    } else {
+        None
+    };
+    let rules = if read.briefing.is_none() { rule_briefing(&read, observer.as_ref()) } else { vec![] };
+    rsx! {
+        section { class: "briefing", id: "briefing",
+            h3 { "Where things stand" }
+            if let Some(b) = read.briefing.clone() {
+                if !b.summary.is_empty() { div { class: "btext", id: "briefing-summary", "{b.summary}" } }
+                if !b.points.is_empty() {
+                    ul { class: "bpoints", id: "briefing-points",
+                        for (i, (label, text)) in b.points.clone().into_iter().enumerate() {
+                            li { key: "{i}",
+                                if !label.is_empty() { span { class: "k", "{label}" } }
+                                span { "{text}" }
+                            }
+                        }
+                    }
+                }
+                div { class: "muted", id: "briefing-meta",
+                    "The Chair's summary, written {b.when} ago ({fmt_time(b.at)}) · {b.since_messages} council message(s) since. "
+                    if b.stale { span { class: "chip warn", id: "briefing-stale", "may be out of date" } }
+                    button { class: "linkbtn", onclick: { let s = b.seq; move |_| on_jump.call(s) }, "show message" }
+                }
+                if !read.briefings_older.is_empty() {
+                    details { class: "decisions", id: "briefing-older",
+                        summary { "Earlier summaries ({read.briefings_older.len()})" }
+                        for o in read.briefings_older.clone() {
+                            div { class: "dec", key: "{o.seq}",
+                                div { class: "muted", "{fmt_time(o.at)} · {o.when} ago" }
+                                if !o.summary.is_empty() { div { "{o.summary}" } }
+                                for (label, text) in o.points.clone() { div { class: "muted", if !label.is_empty() { "{label}: " } "{text}" } }
+                            }
+                        }
+                    }
+                }
+            } else {
+                div { class: "muted", id: "briefing-none", "The Chair has not written a summary yet. What the app can tell you from what it sees:" }
+                ul { class: "bpoints", id: "briefing-rules",
+                    for (i, t) in rules.into_iter().enumerate() { li { key: "{i}", span { "{t}" } } }
+                }
+            }
+            match state {
+                AskState::Waiting { at, secs } => rsx! { div { class: "obs-note", id: "briefing-waiting", "Asked the Chair at {fmt_time(at)} ({mins(secs)} ago) — waiting for the answer…" } },
+                AskState::Overdue { at, secs } => rsx! { div { class: "obs-note", id: "briefing-overdue", "Asked the Chair at {fmt_time(at)}; still no answer after {mins(secs)}. The Chair may be busy, or Hermes may be holding the room." } },
+                AskState::Idle => rsx! {},
+            }
+            if can_ask {
+                if *confirm.read() {
+                    div { class: "confirm", id: "briefing-confirm",
+                        div { class: "muted", "This posts one short message in the room, addressed to the Chair only. It does not count as a round and does not restart the council." }
+                        div { class: "askbtns",
+                            button { id: "briefing-yes", onclick: { let c = chair.clone().unwrap_or_default(); move |_| { confirm.set(false); on_ask.call(c.clone()); } }, "Send the request" }
+                            button { id: "briefing-no", onclick: move |_| confirm.set(false), "Cancel" }
+                        }
+                    }
+                } else {
+                    div { class: "askbtns", button { id: "briefing-ask", onclick: move |_| confirm.set(true), "Ask the Chair for an update…" } }
+                }
+            } else if state == AskState::Idle {
+                if let Some(w) = why_not { div { class: "muted", id: "briefing-why", "{w}" } }
+            }
+            if let Some(m) = msg { div { class: "obs-note", id: "briefing-msg", "{m}" } }
+        }
     }
 }
 
@@ -328,19 +427,25 @@ pub fn View(props: ViewProps) -> Element {
     let mut expanded = use_signal(Vec::<i64>::new);
     let mut filter = use_signal(|| Filter::All);
     let mut hidden = use_signal(Vec::<String>::new);
+    // The full chat is a separate page: the room whose transcript is open (None = the briefing page).
+    let mut transcript_of = use_signal(|| if props.open_transcript { props.selected.clone() } else { None });
+    let selected_key = props.selected.clone();
     let on_jump = use_callback(move |seq: i64| {
+        transcript_of.set(selected_key.clone());
         expanded.with_mut(|v| {
             if !v.contains(&seq) {
                 v.push(seq)
             }
         });
         spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             let _ = document::eval(&format!("document.getElementById('m-{seq}')?.scrollIntoView({{block:'center'}});"));
         });
     });
     let chair = chair_pick().unwrap_or_else(|| default_chair(&props.members));
     let is_mirror = props.selected.as_deref().is_some_and(|k| k.starts_with("mirror:"));
+    // The briefing page is the default; the full chat opens on request (and is shown directly while the reading aids are not loaded).
+    let transcript_open = props.selected.is_some() && transcript_of.read().as_deref() == props.selected.as_deref();
     rsx! {
         style { "{CSS}" }
         div { class: "shell",
@@ -381,9 +486,20 @@ pub fn View(props: ViewProps) -> Element {
                     Pane::Loading => rsx! { p { class: "muted", "Loading…" } },
                     Pane::Failed(e) => rsx! { p { class: "err", "{e}" } },
                     Pane::Ready { lines, omitted } => rsx! {
+                        if props.read.is_some() {
+                            div { class: "pagebar",
+                                if transcript_open {
+                                    button { id: "back-briefing", onclick: move |_| transcript_of.set(None), "← Back to the summary" }
+                                } else {
+                                    button { id: "open-transcript", title: "Every message the council wrote, newest first", onclick: { let k = props.selected.clone(); move |_| transcript_of.set(k.clone()) }, "Full transcript ({lines.len()} messages)" }
+                                }
+                            }
+                        }
+                        if !transcript_open || props.read.is_none() {
                         StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: props.observer.as_ref().is_some_and(|o| o.sends_on), msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
                         if let Some(r) = props.read.clone() {
                             NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
+                            BriefingPanel { read: r.clone(), observer: props.observer.clone(), held: !props.stalled.is_empty() || props.observer.as_ref().is_some_and(|o| !o.native_pending.is_empty()), msg: props.briefing_msg.clone(), on_ask: props.on_request_briefing, on_jump }
                             StatusStrip { read: r, observer: props.observer.clone(), on_mark_read: props.on_mark_read, on_jump }
                         }
                         if let Some(o) = props.observer.clone() {
@@ -469,6 +585,8 @@ pub fn View(props: ViewProps) -> Element {
                                 if let Some(n) = omitted { " At least {n} earlier messages are not in the mirror." }
                             }
                         }
+                        }
+                        if transcript_open || props.read.is_none() {
                         if let Some(r) = props.read.clone().filter(|r| r.rows.len() == lines.len() && !lines.is_empty()) {
                             div { class: "filters", id: "filters",
                                 for (f, label) in [(Filter::All, "All"), (Filter::Chair, "Chair"), (Filter::NeedsYou, "Needs you"), (Filter::Cards, "Cards")] {
@@ -525,6 +643,7 @@ pub fn View(props: ViewProps) -> Element {
                                 }
                             }
                         }
+                        }
                     },
                 }
                 }
@@ -565,6 +684,11 @@ pub mod tests {
 
     #[allow(clippy::too_many_arguments)]
     pub fn render_all(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>, stalled: Vec<StalledView>) -> String {
+        render_all_o(rail, selected, pane, observer, form, read, badges, engine, stalled, false, None)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_all_o(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>, stalled: Vec<StalledView>, open: bool, briefing_msg: Option<String>) -> String {
         #[derive(Clone, Props, PartialEq)]
         struct W {
             rail: Rail,
@@ -576,11 +700,13 @@ pub mod tests {
             badges: HashMap<String, usize>,
             engine: Option<String>,
             stalled: Vec<StalledView>,
+            open: bool,
+            briefing_msg: Option<String>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, stalled_msg: None } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_transcript: p.open } }
         }
-        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled });
+        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, briefing_msg });
         vd.rebuild_in_place();
         dioxus_ssr::render(&vd)
     }
@@ -689,6 +815,11 @@ pub mod tests {
         crate::readview::build(lines, Some("m-lead"), "hosted:a", true, last_seen, 1300.0, &|_| false)
     }
 
+    /// The full-transcript page.
+    fn tpage(lines: Vec<Line>, read: ReadView, o: Option<ObserverView>) -> String {
+        render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, o, None, Some(read), [("hosted:a".to_string(), 2usize)].into(), None, vec![], true, None)
+    }
+
     fn page(lines: Vec<Line>, read: ReadView, o: Option<ObserverView>) -> String {
         render_read(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, o, None, Some(read), [("hosted:a".to_string(), 2usize)].into())
     }
@@ -730,7 +861,7 @@ pub mod tests {
     #[test]
     fn long_messages_and_app_rounds_are_collapsed_and_nothing_hostile_leaks() {
         let lines = council();
-        let h = page(lines.clone(), rv(&lines, 0), None);
+        let h = tpage(lines.clone(), rv(&lines, 0), None);
         assert!(h.contains("class=\"body collapsedmsg\"") && h.contains("Show full message") && h.contains("words"));
         assert!(!h.contains("<script>alert(1)</script>"), "collapsed text is plain and the full text is never raw HTML");
         assert!(h.contains("App round · t_5ecd3019 completed") && h.contains("autoline"), "the app round is one line");
@@ -773,7 +904,7 @@ pub mod tests {
     #[test]
     fn the_transcript_is_newest_first_and_the_unread_line_sits_under_the_oldest_unread_message() {
         let lines = council();
-        let h = page(lines.clone(), rv(&lines, 3), None);
+        let h = tpage(lines.clone(), rv(&lines, 3), None);
         let pos = |id: &str| h.find(&format!("id=\"m-{id}\"")).unwrap_or_else(|| panic!("m-{id} missing"));
         assert!(pos("6") < pos("5") && pos("5") < pos("3") && pos("3") < pos("2") && pos("2") < pos("1"), "newest message first");
         let mark = h.find("id=\"newmark\"").unwrap();
@@ -785,9 +916,10 @@ pub mod tests {
     #[test]
     fn unread_marker_filters_and_rail_badge_render() {
         let lines = council();
-        let h = page(lines.clone(), rv(&lines, 3), None);
+        let h = tpage(lines.clone(), rv(&lines, 3), None);
         assert!(h.contains("id=\"newmark\"") && h.contains("New since you last looked (2 messages)"), "first unread council message is seq 5");
-        assert!(h.contains("id=\"unread\"") && h.contains("2 new") && h.contains("id=\"mark-read\""));
+        let summary = page(lines.clone(), rv(&lines, 3), None);
+        assert!(summary.contains("id=\"unread\"") && summary.contains("2 new") && summary.contains("id=\"mark-read\""));
         assert!(h.contains("id=\"filters\"") && h.contains(">Needs you<") && h.contains(">Chair<") && h.contains(">Cards<") && h.contains("hide:"));
         assert!(h.contains("class=\"badge\"") && h.contains("2 question(s) waiting for you"));
         let fresh = page(lines.clone(), rv(&lines, 0), None);
@@ -819,7 +951,7 @@ pub mod tests {
         let lines = council();
         let mut r = rv(&lines, 0);
         r.rows.pop();
-        let h = page(lines, r, None);
+        let h = tpage(lines, r, None);
         assert!(h.contains("long attestation text.") && !h.contains("class=\"body collapsedmsg\""), "plain fallback (the CSS text itself mentions the class)");
     }
 
@@ -925,6 +1057,77 @@ pub mod tests {
         let h = render(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None });
         assert!(h.contains("No messages."));
     }
+
+    fn brief_lines() -> Vec<Line> {
+        let mut v = council();
+        let n = v.len() as i64;
+        let mk = |k: i64, who: &str, t: &str| Line { id: format!("room:{}", n + k), author: format!("member:m-{who}"), is_user: false, text: t.into(), at: 3_600.0 * 14.0 + 600.0 + k as f64 };
+        v.push(mk(1, "lead", "Briefing: The shipping plan is chosen and the first part is being built.\n- Done: Plan approved\n- Now: Building part one\n- Next: Test it\n- Blocked: nothing"));
+        v
+    }
+
+    #[test]
+    fn the_main_page_is_the_summary_and_the_full_chat_is_behind_one_button() {
+        let lines = brief_lines();
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(h.contains("id=\"briefing\"") && h.contains("Where things stand"));
+        assert!(h.contains("The shipping plan is chosen") && h.contains("id=\"briefing-points\"") && h.contains("Building part one"));
+        assert!(h.contains("id=\"briefing-meta\"") && h.contains("The Chair&#39;s summary") || h.contains("The Chair's summary"));
+        assert!(h.contains("id=\"open-transcript\"") && h.contains("Full transcript (7 messages)"), "{}", h.find("open-transcript").map(|i| h[i..i + 200].to_string()).unwrap_or_default());
+        assert!(!h.contains("class=\"log\"") && !h.contains("id=\"m-1\"") && !h.contains("id=\"filters\""), "no chat on the main page");
+        assert!(h.contains("id=\"needs-you\"") && h.contains("id=\"statusbar\""), "what needs you stays on the main page");
+        let t = tpage(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(t.contains("id=\"back-briefing\"") && t.contains("class=\"log\"") && t.contains("id=\"m-1\""));
+        assert!(!t.contains("id=\"briefing\"") && !t.contains("id=\"observer\""), "the transcript page is only the chat");
+    }
+
+    #[test]
+    fn without_a_chair_briefing_the_page_says_so_and_shows_what_the_app_knows() {
+        let lines = council();
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(h.contains("id=\"briefing-none\"") && h.contains("has not written a summary yet") && h.contains("id=\"briefing-rules\""));
+        assert!(h.contains("The Chair&#39;s latest decision") || h.contains("The Chair's latest decision"));
+        assert!(!h.contains("id=\"briefing-stale\"") && !h.contains("id=\"briefing-older\""));
+    }
+
+    #[test]
+    fn asking_the_chair_needs_sending_allowed_a_known_chair_and_no_held_room() {
+        let lines = brief_lines();
+        let go = |o: Option<ObserverView>, st: Vec<StalledView>| render_all(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: lines.clone(), omitted: None }, o, None, Some(rv(&lines, 0)), HashMap::new(), None, st);
+        let on = go(Some(obs(false)), vec![]);
+        assert!(on.contains("id=\"briefing-ask\"") && !on.contains("id=\"briefing-yes\""), "asks first; nothing is sent by default");
+        let off = go(Some(obs(true)), vec![]); // sends off
+        assert!(!off.contains("id=\"briefing-ask\"") && off.contains("id=\"briefing-why\"") && off.contains("Sending is not allowed"));
+        let held = go(Some(obs(false)), vec![crate::readview::stalled_view("retry", "dtask:x", None)]);
+        assert!(!held.contains("id=\"briefing-ask\"") && held.contains("holding this room"));
+        let mirror = render_all(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(crate::readview::build(&lines_to_mirror(&lines), None, "mirror:id:z", false, 0, 9e9, &|_| false)), HashMap::new(), None, vec![]);
+        assert!(!mirror.contains("id=\"briefing-ask\"") && mirror.contains("read-only view of a Desktop group"));
+    }
+
+    fn lines_to_mirror(l: &[Line]) -> Vec<Line> {
+        l.to_vec()
+    }
+
+    #[test]
+    fn an_outstanding_request_shows_waiting_and_the_result_message_sits_inside_the_card() {
+        let mut lines = council();
+        let n = lines.len() as i64;
+        lines.push(Line { id: format!("room:{}", n + 1), author: "You".into(), is_user: true, text: format!("{} - sent\n@lead please", pp_core::root::BRIEFING_REQUEST_HEADER), at: 3_600.0 * 14.0 + 700.0 });
+        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(rv(&lines, 0)), HashMap::new(), None, vec![], false, Some("Asked the Chair.".into()));
+        assert!(h.contains("id=\"briefing-waiting\"") || h.contains("id=\"briefing-overdue\""), "an unanswered request is visible");
+        assert!(!h.contains("id=\"briefing-ask\""), "no second request while one is outstanding");
+        let card = &h[h.find("id=\"briefing\"").unwrap()..];
+        assert!(card.contains("id=\"briefing-msg\"") && card.contains("Asked the Chair."));
+    }
+
+    #[test]
+    fn a_hostile_briefing_is_shown_as_plain_text() {
+        let mut lines = council();
+        let n = lines.len() as i64;
+        lines.push(Line { id: format!("room:{}", n + 1), author: "member:m-lead".into(), is_user: false, text: "Briefing: <script>alert(1)</script> [x](javascript:alert(1))\n- Now: <img src=x onerror=alert(1)>".into(), at: 3_600.0 * 14.0 + 800.0 });
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(!h.contains("<script>alert") && !h.contains("<img src=x"), "raw markup never reaches the page");
+    }
 }
 
 #[cfg(test)]
@@ -949,6 +1152,7 @@ mod dump {
         ];
         std::fs::write(path, render(Rail::Ready(g), Some("mirror:z"), Pane::Ready { lines, omitted: Some(42) })).unwrap();
     }
+
 }
 
 #[cfg(test)]
@@ -975,4 +1179,5 @@ mod perf {
         assert!(h.matches("class=\"msg").count() == 2000);
         assert!(dt < std::time::Duration::from_secs(3), "too slow: {dt:?}");
     }
+
 }

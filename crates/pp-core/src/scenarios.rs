@@ -704,6 +704,49 @@ async fn compose_sends_a_human_message_that_counts_as_human_input_not_a_bridge_r
 }
 
 #[tokio::test]
+async fn a_briefing_request_is_app_traffic_not_human_input_and_the_chairs_answer_triggers_nothing() {
+    let mut h = h();
+    let m = h.room.human("first request");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(CHAIR, "working on it")]); // the council's own boundary (terminal #1)
+    let before = h.rec();
+    let out = h.runner.request_briefing("pp-brief-1", "@chair-handle").await;
+    let ComposeOutcome::Sent(ack) = out else { panic!("{out:?}") };
+    let sent = h.room.events().into_iter().find(|e| e.event_id == ack.event_id).unwrap();
+    let text = sent.payload["text"].as_str().unwrap();
+    assert!(text.starts_with(crate::root::BRIEFING_REQUEST_HEADER) && text.contains("@chair-handle please"));
+    assert!(!text.contains("Routing:"), "the request must reach only the Chair");
+    assert!(h.rec().issued_native_event_ids.contains(&ack.event_id));
+    h.settle("settled", &[(CHAIR, "Briefing: all fine\n- Now: waiting")]); // the Chair's answer and ITS boundary (terminal #2)
+    h.runner.catch_up().await;
+    let rec = h.rec();
+    assert_eq!(rec.latest_human_seq, before.latest_human_seq, "not human input");
+    assert_eq!(rec.target.as_ref().unwrap().followup_texts.len(), before.target.as_ref().unwrap().followup_texts.len(), "not a follow-up to the goal");
+    assert_eq!(rec.pending_terminals.len(), 1, "only the council's boundary is queued, not the briefing episode's: {:?}", rec.pending_terminals);
+    // exactly one continuation round results (for the council's boundary), none for the briefing
+    for _ in 0..3 {
+        h.tick().await;
+    }
+    let roots = h.room.events().into_iter().filter(|e| e.kind == "message.user" && e.payload["text"].as_str().is_some_and(|t| t.starts_with(crate::root::ROOT_HEADER))).count();
+    assert_eq!(roots, 1);
+    assert_eq!(h.runner.rounds().0, 1, "the request itself is not a round");
+}
+
+#[tokio::test]
+async fn a_lost_reply_to_a_briefing_request_is_still_recognised_as_app_traffic_after_the_fact() {
+    let mut h = h();
+    let m = h.room.human("first request");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[]);
+    let seq0 = h.rec().latest_human_seq;
+    h.room.with(|s| s.lose_reply_next = true);
+    assert!(matches!(h.runner.request_briefing("pp-brief-2", "chair").await, ComposeOutcome::Uncertain(_)));
+    h.tick().await; // the event exists in the log but its id was never recorded
+    assert_eq!(h.rec().latest_human_seq, seq0, "recognised by its header, not mistaken for the owner");
+    assert!(matches!(h.runner.request_briefing("", "").await, ComposeOutcome::Rejected(_)));
+}
+
+#[tokio::test]
 async fn compose_is_refused_before_any_rpc_when_the_room_may_not_send() {
     let mut h = h();
     h.room.with(|s| s.allow_live_sends = false);

@@ -1,7 +1,7 @@
 //! Props for the reading aids (needs-you inbox, status strip, decisions, collapsed/filtered transcript). Pure.
 use crate::observer_view::ObserverView;
 use pp_contracts::{Line, RoomEvent};
-use pp_core::digest::{analyze, app_rounds, AppRound, dlines, first_unread_seq, row_metas, short_author, unread, Digest, RowMeta};
+use pp_core::digest::{analyze, app_rounds, is_briefing_request, AppRound, Briefing, dlines, first_unread_seq, row_metas, short_author, unread, Digest, RowMeta};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AskView {
@@ -47,6 +47,12 @@ pub struct ReadView {
     /// Automatic rounds the app posted, newest first (the "what the app sent" log).
     pub sent: Vec<SentView>,
     pub sent_total: usize,
+    /// The Chair's newest `Briefing:` and how current it is.
+    pub briefing: Option<BriefingView>,
+    /// Earlier briefings, newest first (at most [`MAX_OLDER_BRIEFINGS`]).
+    pub briefings_older: Vec<BriefingView>,
+    /// When the app last asked the Chair for a briefing (from the transcript, so it survives a restart).
+    pub briefing_requested_at: Option<f64>,
 }
 
 pub const MAX_VERDICTS: usize = 12;
@@ -110,6 +116,85 @@ pub fn option_reply_text(asker: &str, question: &str, option: &str) -> String {
     text.replace('@', "")
 }
 pub const MAX_SENT: usize = 30;
+pub const MAX_OLDER_BRIEFINGS: usize = 8;
+/// A briefing is flagged as possibly out of date after this many council messages.
+pub const STALE_AFTER_MESSAGES: usize = 10;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct BriefingView {
+    pub seq: i64,
+    pub who: String,
+    pub at: f64,
+    pub when: String,
+    pub summary: String,
+    pub points: Vec<(String, String)>,
+    /// Council messages written after it.
+    pub since_messages: usize,
+    /// A decision or a question for you came after it, or a lot was said: it may no longer be true.
+    pub stale: bool,
+}
+
+fn briefing_view(b: &Briefing, dl: &[pp_core::digest::DLine], d: &Digest, now: f64) -> BriefingView {
+    let since = dl.iter().filter(|l| l.seq > b.seq && !l.is_user).count();
+    let newer_decision = d.verdicts.iter().any(|v| v.seq > b.seq) || d.open_asks.iter().any(|a| a.seq > b.seq);
+    BriefingView { seq: b.seq, who: short_author(&b.author), at: b.at, when: waiting(b.at, now), summary: b.summary.clone(), points: b.points.clone(), since_messages: since, stale: newer_decision || since >= STALE_AFTER_MESSAGES }
+}
+
+/// Where an on-demand briefing request stands (derived from the transcript, so it survives a restart).
+#[derive(Clone, Debug, PartialEq)]
+pub enum AskState {
+    /// Nothing outstanding.
+    Idle,
+    /// Asked `secs` ago; the Chair has not answered yet.
+    Waiting { at: f64, secs: i64 },
+    /// Asked a while ago and still nothing.
+    Overdue { at: f64, secs: i64 },
+}
+
+pub const OVERDUE_AFTER_SECS: i64 = 300;
+
+pub fn ask_state(r: &ReadView, now: f64) -> AskState {
+    let Some(at) = r.briefing_requested_at else { return AskState::Idle };
+    if r.briefing.as_ref().is_some_and(|b| b.at >= at) {
+        return AskState::Idle;
+    }
+    let secs = (now - at).max(0.0) as i64;
+    if secs >= OVERDUE_AFTER_SECS {
+        AskState::Overdue { at, secs }
+    } else {
+        AskState::Waiting { at, secs }
+    }
+}
+
+/// What the app can say without the Chair's briefing: facts it already knows. Plain words; nothing here is a model's guess.
+pub fn rule_briefing(r: &ReadView, obs: Option<&ObserverView>) -> Vec<String> {
+    let mut v = vec![];
+    match r.verdicts.first() {
+        Some(x) => v.push(format!("The Chair's latest decision ({} ago): {} — {}", x.when, x.kind, x.detail)),
+        None => v.push("The Chair has not given a decision yet.".to_string()),
+    }
+    match r.asks.len() {
+        0 => v.push("Nothing is waiting for you.".to_string()),
+        n => v.push(format!("{n} open question{} for you.", if n == 1 { "" } else { "s" })),
+    }
+    if let Some(o) = obs {
+        if o.cards_total > 0 {
+            v.push(format!("Linked cards: {} of {} still running.", o.cards_running, o.cards_total));
+        }
+        if !o.native_pending.is_empty() {
+            v.push("Hermes is holding the room on a stalled turn (see above).".to_string());
+        }
+    }
+    if r.sent_total > 0 {
+        v.push(format!("The app has sent the council {} follow-up round{}.", r.sent_total, if r.sent_total == 1 { "" } else { "s" }));
+    }
+    match r.quiet_secs {
+        Some(s) if s < 180 => v.push("The council is active right now.".to_string()),
+        Some(s) => v.push(format!("The council has been quiet for {}.", waiting(0.0, s as f64))),
+        None => {}
+    }
+    v
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SentView {
@@ -192,6 +277,10 @@ pub fn build(lines: &[Line], chair: Option<&str>, key: &str, hosted: bool, last_
     }
     let u = if hosted { unread(&dl, last_seen) } else { Default::default() };
     let all_sent = app_rounds(&dl);
+    let mut bs: Vec<BriefingView> = d.briefings.iter().rev().map(|b| briefing_view(b, &dl, &d, now)).collect();
+    let briefing = if bs.is_empty() { None } else { Some(bs.remove(0)) };
+    bs.truncate(MAX_OLDER_BRIEFINGS);
+    let briefing_requested_at = dl.iter().filter(|l| is_briefing_request(l)).map(|l| l.at).fold(None, |a: Option<f64>, x| Some(a.map_or(x, |y| y.max(x))));
     ReadView {
         key: key.to_string(),
         hosted,
@@ -209,6 +298,9 @@ pub fn build(lines: &[Line], chair: Option<&str>, key: &str, hosted: bool, last_
         rows,
         sent_total: all_sent.len(),
         sent: all_sent.iter().rev().take(MAX_SENT).map(sent_view).collect(),
+        briefing,
+        briefings_older: bs,
+        briefing_requested_at,
     }
 }
 
@@ -384,5 +476,44 @@ mod tests {
         assert!(status_line(&r2, Some(&o)).1.contains("2 running cards"));
         let empty = build(&[], None, "k", true, 0, 0.0, &|_| false);
         assert_eq!(status_line(&empty, None).1, "No council messages yet");
+    }
+
+    #[test]
+    fn the_latest_chair_briefing_is_projected_with_its_age_older_ones_and_a_stale_flag() {
+        let mut v = vec![
+            l(1, "", true, "build it", 1000.0),
+            l(2, "lead", false, "Briefing: first\n- Now: starting", 1010.0),
+            l(3, "lead", false, "Briefing: second\n- Done: part one", 2000.0),
+            l(4, "scout", false, "Briefing: a member cannot write the owner's briefing", 2010.0),
+        ];
+        let r = build(&v, Some("m-lead"), "hosted:r", true, 0, 2000.0 + 7300.0, &|_| false);
+        let b = r.briefing.clone().unwrap();
+        assert_eq!((b.seq, b.summary.as_str(), b.when.as_str(), b.since_messages, b.stale), (3, "second", "2 h 01 min", 1, false));
+        assert_eq!(b.points, vec![("Done".to_string(), "part one".to_string())]);
+        assert_eq!(r.briefings_older.iter().map(|x| x.summary.as_str()).collect::<Vec<_>>(), vec!["first"]);
+        assert!(r.briefing_requested_at.is_none());
+        // a decision after the briefing makes it possibly out of date
+        v.push(l(5, "lead", false, "**BLOCK — stop, the plan changed.**", 2100.0));
+        assert!(build(&v, Some("m-lead"), "hosted:r", true, 0, 2200.0, &|_| false).briefing.unwrap().stale);
+        // the app's own request is remembered from the transcript
+        v.push(l(6, "", true, &format!("{} - sent by the owner's app\n@lead please", pp_core::root::BRIEFING_REQUEST_HEADER), 2150.0));
+        assert_eq!(build(&v, Some("m-lead"), "hosted:r", true, 0, 2200.0, &|_| false).briefing_requested_at, Some(2150.0));
+        // no briefing at all: the rule-based lines are used
+        let none = build(&room(), Some("m-lead"), "hosted:r", true, 0, 1300.0, &|_| false);
+        assert!(none.briefing.is_none());
+        let lines = rule_briefing(&none, None);
+        assert!(lines[0].contains("GREEN") && lines.iter().any(|x| x.contains("1 open question")), "{lines:?}");
+    }
+
+    #[test]
+    fn an_outstanding_request_is_waiting_then_overdue_and_cleared_by_the_chairs_answer() {
+        let req = format!("{} - sent by the owner's app\n@lead please", pp_core::root::BRIEFING_REQUEST_HEADER);
+        let mut v = vec![l(1, "", true, "build it", 1000.0), l(2, "lead", false, "**GREEN — go.**", 1010.0), l(3, "", true, &req, 2000.0)];
+        let st = |v: &[Line], now: f64| ask_state(&build(v, Some("m-lead"), "hosted:r", true, 0, now, &|_| false), now);
+        assert_eq!(st(&v, 2030.0), AskState::Waiting { at: 2000.0, secs: 30 });
+        assert_eq!(st(&v, 2400.0), AskState::Overdue { at: 2000.0, secs: 400 });
+        v.push(l(4, "lead", false, "Briefing: done", 2100.0));
+        assert_eq!(st(&v, 2400.0), AskState::Idle);
+        assert_eq!(st(&v[..2], 2400.0), AskState::Idle);
     }
 }

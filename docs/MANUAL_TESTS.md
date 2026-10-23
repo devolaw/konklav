@@ -77,3 +77,15 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 - Q5. With the app open, kill the app's own Hermes engine (its pid is in `hermes-serve.pid` in the data dir): a banner appears in the left column, then clears, and one notification says the engine was restarted.
 - Q6. Open a room where the app has posted rounds: status strip -> "What the app sent (N rounds)" lists time, why, cards, and how the council answered.
 - Q7. On a "Needs you" card with option buttons (an `Ask-Owner: ... | A / B` line): click an option -> the exact text appears with Send / Edit first / Cancel; Cancel sends nothing.
+
+## Summary page (Round 4)
+- S1. Open a room: the main page is "Where things stand" plus whatever needs you; there is no chat. The "Full transcript (N messages)" button opens the
+  chat as its own page; "← Back to the summary" returns. "show message" on a question or decision jumps into the transcript at that message.
+- S2. In a room the Chair has written a `Briefing:` in: the card shows the Chair's sentence and Done / Now / Next / Blocked lines, its age and how many
+  council messages came after it, plus "may be out of date" when a newer decision or question exists. Older ones are under "Earlier summaries".
+- S3. In a room with no briefing yet: the card says so and lists what the app itself knows (latest decision, open questions, cards, quiet time).
+- S4. "Ask the Chair for an update…" → the confirm text appears → "Send the request" posts ONE message in the room that mentions only the Chair.
+  Within a minute or two the Chair's summary appears. While waiting the card says "Asked the Chair at …"; after 5 min it says there is no answer yet.
+  The button is absent in rooms where sending is off, in read-only Desktop groups, and while Hermes holds the room on a stalled turn.
+- S5. The request does not start a council round: the "What the app sent" count does not go up because of it.
+- S6. `pp-app --briefing-convention off` + restart: rounds no longer carry the briefing paragraph (the manual button still works).

@@ -136,12 +136,18 @@ pub fn token_exactly_on_own_line(text: &str, goal_id: &str) -> bool {
     false
 }
 
+/// The app's own side request to the Chair (e.g. a briefing request). It is posted as a `message.user` because that is the only
+/// seam Hermes offers, but it is not the owner's input for the goal: it must never become a target, a follow-up or a trigger.
+pub fn is_app_request(e: &RoomEvent) -> bool {
+    e.kind == "message.user" && e.payload.get("text").and_then(|t| t.as_str()).is_some_and(|t| t.starts_with(crate::root::BRIEFING_REQUEST_HEADER))
+}
+
 /// (latest seq, event id) of genuine human `message.user` events — bridge roots excluded by RECORDED id.
 pub fn latest_genuine_human(events: &[RoomEvent], is_issued: impl Fn(&str) -> bool) -> (i64, Option<String>) {
     let mut seq = 0;
     let mut id = None;
     for e in events {
-        if e.kind != "message.user" || is_issued(&e.event_id) {
+        if e.kind != "message.user" || is_issued(&e.event_id) || is_app_request(e) {
             continue;
         }
         if e.seq > seq {
