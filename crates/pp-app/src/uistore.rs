@@ -34,6 +34,16 @@ pub fn dismiss(key: &str, ask_seq: i64) {
     }
 }
 
+pub fn default_board(key: &str) -> String {
+    with(|s| s.default_board(key))
+}
+
+pub fn set_default_board(key: &str, board: &str) {
+    if with(|s| s.set_default_board(key, board)) {
+        persist();
+    }
+}
+
 pub fn is_dismissed(key: &str, ask_seq: i64) -> bool {
     with(|s| s.is_dismissed(key, ask_seq))
 }

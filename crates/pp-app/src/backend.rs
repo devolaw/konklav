@@ -230,14 +230,43 @@ pub async fn mirror_room(key: &str) -> Result<(String, pp_contracts::MirrorRoom)
 
 /// WRITE (explicit owner action in the form): create the hosted room; optionally allow sends in it.
 /// Returns the new room id. A failed allowlist write is reported but the room still exists.
-pub async fn create_room(plan: &crate::roomform::Plan) -> Result<String, String> {
-    let b = backend().await?;
-    let room = b.client.groups_create(&plan.room_id, &plan.name, &plan.members).await.map_err(|e| e.to_string())?;
+/// A board requested by the plan is created FIRST (nothing else exists yet if that fails). If the room then fails, the board is kept
+/// (`board_created` tells the form so a retry reuses it instead of clashing with it).
+pub struct CreateFailure {
+    pub message: String,
+    pub board_created: Option<String>,
+}
+
+/// Every board slug Hermes has, archived ones included (for the New room form). Empty when it cannot be read.
+pub async fn all_board_slugs() -> Vec<String> {
+    let Ok(b) = backend().await else { return vec![] };
+    KanbanBoardPort::new(&b.http_base, &b.token, None).list_all_boards().await.unwrap_or_default()
+}
+
+pub async fn create_room(plan: &crate::roomform::Plan) -> Result<String, CreateFailure> {
+    let fail = |message: String, board_created: Option<String>| CreateFailure { message, board_created };
+    let b = backend().await.map_err(|e| fail(e, None))?;
+    let mut made: Option<String> = None;
+    if let Some((slug, name)) = &plan.board {
+        KanbanBoardPort::new(&b.http_base, &b.token, None)
+            .create_board(slug, name, &format!("Created by Patch Parliament for the room “{name}”."))
+            .await
+            .map_err(|e| fail(format!("the board '{slug}' could not be created ({e}); no room was created"), None))?;
+        made = Some(slug.clone());
+    }
+    let room = b
+        .client
+        .groups_create(&plan.room_id, &plan.name, &plan.members)
+        .await
+        .map_err(|e| fail(format!("{e}{}", made.as_ref().map(|s| format!(" (the board '{s}' was created and is kept for the retry)")).unwrap_or_default()), made.clone()))?;
+    if let Some(db) = &plan.default_board {
+        crate::uistore::set_default_board(&format!("hosted:{}", room.room_id), db);
+    }
     if plan.allow_sends {
         let dir = data_dir();
         let mut cfg = pp_daemon::config::load(&dir).config;
         cfg.allow(&room.room_id, &format!("ALLOW {} via the New room form", room.room_id));
-        cfg.save(&dir).map_err(|e| format!("room {} was created but the allowlist could not be saved: {e}", room.room_id))?;
+        cfg.save(&dir).map_err(|e| fail(format!("room {} was created but the allowlist could not be saved: {e}", room.room_id), None))?;
     }
     Ok(room.room_id)
 }

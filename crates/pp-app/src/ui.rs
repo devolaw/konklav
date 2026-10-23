@@ -96,6 +96,9 @@ pub struct ViewProps {
     /// Start with the full transcript open instead of the summary page (tests and deep links).
     #[props(default)]
     pub open_transcript: bool,
+    /// The Kanban board created with this room (pre-selected in the Arm picker).
+    #[props(default)]
+    pub default_board: String,
 }
 
 #[component]
@@ -399,6 +402,17 @@ fn RoomFormView(form: RoomForm, on_form: EventHandler<FormEvent>, on_submit: Eve
                 }
             }
             div { class: "obs-actions", button { id: "rf-add", onclick: move |_| on_form.call(FormEvent::Add), "Add member" } }
+            label { class: "rf-board",
+                input { id: "rf-makeboard", r#type: "checkbox", checked: form.make_board, onchange: move |e| on_form.call(FormEvent::MakeBoard(e.checked())) }
+                " Create a Kanban board for this room, so its cards stay apart from your other work. Ticked by default; untick to use an existing board (choose it when arming)."
+            }
+            if form.make_board {
+                div { class: "obs-row",
+                    span { class: "k", "Board name" }
+                    input { id: "rf-boardslug", value: "{form.board_slug}", oninput: move |e| on_form.call(FormEvent::BoardSlug(e.value())) }
+                }
+                if let Some(p) = form.board_problem() { div { class: "err", id: "rf-board-problem", "{p}" } }
+            }
             label { class: "rf-allow",
                 input { id: "rf-allow", r#type: "checkbox", checked: form.allow_sends, onchange: move |e| on_form.call(FormEvent::Allow(e.checked())) }
                 " Allow this app to post in this room (your messages and automatic continuation rounds). Off by default; you can also allow it later with pp-app --allow-sends."
@@ -419,7 +433,8 @@ pub fn default_chair(members: &[(String, String)]) -> String {
 
 #[component]
 pub fn View(props: ViewProps) -> Element {
-    let mut board = use_signal(String::new);
+    // The owner's pick, tied to the room it was made in; otherwise the room's own board (if it was created with one).
+    let mut board_pick = use_signal(|| None::<(String, String)>);
     // The user's explicit pick (None = never touched). The default is derived from the CURRENT members on every
     // render: the first render happens before a room is selected, so a value computed once would stay empty.
     let mut chair_pick = use_signal(|| None::<String>);
@@ -443,6 +458,10 @@ pub fn View(props: ViewProps) -> Element {
         });
     });
     let chair = chair_pick().unwrap_or_else(|| default_chair(&props.members));
+    let board: String = match board_pick() {
+        Some((k, b)) if Some(&k) == props.selected.as_ref() => b,
+        _ => props.default_board.clone(),
+    };
     let is_mirror = props.selected.as_deref().is_some_and(|k| k.starts_with("mirror:"));
     // The briefing page is the default; the full chat opens on request (and is shown directly while the reading aids are not loaded).
     let transcript_open = props.selected.is_some() && transcript_of.read().as_deref() == props.selected.as_deref();
@@ -528,10 +547,10 @@ pub fn View(props: ViewProps) -> Element {
                                     }
                                     div { class: "obs-row",
                                         span { class: "k", "Board" }
-                                        select { id: "board", value: "{board}", onchange: move |e| board.set(e.value()),
+                                        select { id: "board", value: "{board}", onchange: { let k = props.selected.clone().unwrap_or_default(); move |e| board_pick.set(Some((k.clone(), e.value()))) },
                                             option { value: "", "(no board — cards are not tracked)" }
                                             for b in props.boards.clone() {
-                                                option { value: "{b}", selected: *board.read() == b, "{b}" }
+                                                option { value: "{b}", selected: board == b, "{b}" }
                                             }
                                         }
                                     }
@@ -560,7 +579,7 @@ pub fn View(props: ViewProps) -> Element {
                                     for t in o.tasks.clone() { div { class: "obs-card", "{t}" } }
                                 }
                                 div { class: "obs-actions",
-                                    if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call((chair.clone(), board.read().clone())), "Arm on latest request (read-only)" } }
+                                    if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call((chair.clone(), board.clone())), "Arm on latest request (read-only)" } }
                                     if o.can_pause { button { id: "pause", onclick: move |_| props.on_pause.call(()), "Pause continuation" } }
                                     button { id: "refresh", onclick: move |_| props.on_refresh.call(()), "Check now" }
                                     if o.limit_hit { button { id: "continue-rounds", onclick: move |_| props.on_continue.call(()), "Continue +{o.continue_by} rounds" } }
@@ -786,7 +805,9 @@ pub mod tests {
         assert!(h.contains("forge — qwen") && h.contains("id=\"rf-create\"") && h.contains("id=\"rf-cancel\"") && h.contains("id=\"rf-add\""));
         assert!(h.contains("id=\"rf-error\"") && h.contains("pick a profile"));
         assert!(!h.contains("<b>x</b>") && !h.contains("<i>one</i>"), "user/room text is escaped");
-        assert!(h.contains("id=\"rf-allow\"") && !h.contains("checked"), "sending is unticked by default");
+        let input = |id: &str| { let at = h.find(&format!("id=\"{id}\"")).unwrap(); let from = h[..at].rfind("<input").unwrap(); h[from..at + h[at..].find('>').unwrap()].to_string() };
+        assert!(h.contains("id=\"rf-allow\"") && !input("rf-allow").contains("checked"), "sending is unticked by default");
+        assert!(input("rf-makeboard").contains("checked") && h.contains("id=\"rf-boardslug\"") && h.contains("value=\"parliament-room\""), "a board is offered by default");
         f.allow_sends = true;
         let on = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f));
         assert!(on.contains("checked"));

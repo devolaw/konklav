@@ -15,6 +15,9 @@ pub struct RoomUi {
     /// `seq` of asks the owner dismissed.
     #[serde(default)]
     pub dismissed: Vec<i64>,
+    /// The Kanban board chosen for this room when it was created (pre-selected when arming).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub default_board: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -44,6 +47,19 @@ impl UiState {
             f.sync_all().map_err(|e| e.to_string())?;
         }
         std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+    }
+
+    pub fn default_board(&self, room: &str) -> String {
+        self.rooms.get(room).map(|r| r.default_board.clone()).unwrap_or_default()
+    }
+
+    pub fn set_default_board(&mut self, room: &str, board: &str) -> bool {
+        let r = self.rooms.entry(room.to_string()).or_default();
+        if r.default_board == board {
+            return false;
+        }
+        r.default_board = board.to_string();
+        true
     }
 
     pub fn last_seen(&self, room: &str) -> i64 {
@@ -115,5 +131,18 @@ mod tests {
         assert_eq!(load(&d), UiState::default());
         assert_eq!(load(&tmp()), UiState::default());
         let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn the_rooms_default_board_is_remembered_and_old_files_still_load() {
+        let mut s = UiState::default();
+        assert_eq!(s.default_board("hosted:r"), "");
+        assert!(s.set_default_board("hosted:r", "parliament-x"));
+        assert!(!s.set_default_board("hosted:r", "parliament-x"));
+        assert_eq!(s.default_board("hosted:r"), "parliament-x");
+        let back: UiState = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.default_board("hosted:r"), "parliament-x");
+        let old: UiState = serde_json::from_str(r#"{"version":1,"rooms":{"hosted:a":{"last_seen_seq":4,"dismissed":[1]}}}"#).unwrap();
+        assert_eq!((old.last_seen("hosted:a"), old.default_board("hosted:a").as_str()), (4, ""));
     }
 }

@@ -43,3 +43,13 @@ Safety and bookkeeping:
 
 ## Evidence
 See the end of this file after the live run (`--m13-live`).
+
+## Board per room
+"+ New room" and "Import as hosted room" offer, ticked by default, a new Kanban board named `parliament-<room-name>` (kebab-case, editable). Why: one shared `default`
+board mixed unrelated work, so a blocked card could not be tied to a project.
+- Created through the dashboard endpoint `POST /api/plugins/kanban/boards` with `switch:false` (the active board of the CLI/Desktop is never changed). Hermes treats
+  an existing slug as "return the existing board", so the app first lists ALL boards (archived ones included: an archived board keeps its tombstone and the slug
+  stays taken) and refuses a clash, and reads the list back afterwards to confirm the board really exists (`KanbanBoardPort::create_board`).
+- The board is created BEFORE the room, so a failure leaves nothing behind. If the room then fails, the board is kept and the retry reuses it.
+- The choice is remembered per room (`ui-state.json`, `default_board`) and pre-selected in the Arm picker. Existing rooms and cards are untouched.
+- Self-test: creates one real board with a unique slug and archives it afterwards (never deletes).

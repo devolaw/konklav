@@ -89,3 +89,10 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
   The button is absent in rooms where sending is off, in read-only Desktop groups, and while Hermes holds the room on a stalled turn.
 - S5. The request does not start a council round: the "What the app sent" count does not go up because of it.
 - S6. `pp-app --briefing-convention off` + restart: rounds no longer carry the briefing paragraph (the manual button still works).
+
+## Board per room (Round 4b)
+- B1. "+ New room": a ticked box "Create a Kanban board for this room" and a board name `parliament-<room-name>` that follows the room name until you edit it.
+  Untick it to keep using an existing board (pick it when arming). A name that already exists (archived boards count) is refused before anything is created.
+- B2. After Create: the notice says which board was created; the room's Arm picker already has that board selected. `hermes kanban boards list` shows it; the
+  active board of your CLI/Desktop is unchanged. Archiving a board leaves its slug permanently taken.
+- B3. If creating the room fails after the board was made, the board is kept and the retry reuses it (no clash).

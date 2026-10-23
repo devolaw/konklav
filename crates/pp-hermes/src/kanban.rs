@@ -59,9 +59,18 @@ impl KanbanBoardPort {
 
     /// Boards known to this Hermes (for the picker). Does not require a selected board.
     pub async fn list_boards(&self) -> Result<Vec<String>, PortError> {
+        self.board_slugs(false).await
+    }
+
+    /// Every board slug, archived ones included (a slug that was ever used cannot be created again).
+    pub async fn list_all_boards(&self) -> Result<Vec<String>, PortError> {
+        self.board_slugs(true).await
+    }
+
+    async fn board_slugs(&self, include_archived: bool) -> Result<Vec<String>, PortError> {
         let v: Value = self
             .http
-            .get(format!("{}/api/plugins/kanban/boards", self.http_base))
+            .get(format!("{}/api/plugins/kanban/boards{}", self.http_base, if include_archived { "?include_archived=true" } else { "" }))
             .header("X-Hermes-Session-Token", &self.token)
             .send()
             .await
@@ -72,8 +81,45 @@ impl KanbanBoardPort {
             .map_err(|e| PortError(e.to_string()))?;
         Ok(v.get("boards")
             .and_then(Value::as_array)
-            .map(|a| a.iter().filter(|b| b.get("archived") != Some(&Value::Bool(true))).filter_map(|b| b.get("slug").and_then(Value::as_str).map(str::to_string)).collect())
+            .map(|a| a.iter().filter(|b| include_archived || b.get("archived") != Some(&Value::Bool(true))).filter_map(|b| b.get("slug").and_then(Value::as_str).map(str::to_string)).collect())
             .unwrap_or_default())
+    }
+}
+
+impl KanbanBoardPort {
+    /// WRITE (explicit owner action in the New room form): create one board. Refuses a slug that already exists (Hermes would
+    /// silently hand back the existing board), and reads the boards back to confirm the new one is really there.
+    pub async fn create_board(&self, slug: &str, name: &str, description: &str) -> Result<(), PortError> {
+        if self.list_all_boards().await?.iter().any(|s| s == slug) {
+            return Err(PortError(format!("a board named '{slug}' already exists")));
+        }
+        self.http
+            .post(format!("{}/api/plugins/kanban/boards", self.http_base))
+            .header("X-Hermes-Session-Token", &self.token)
+            .json(&serde_json::json!({"slug": slug, "name": name, "description": description, "switch": false}))
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| PortError(e.to_string()))?;
+        if self.list_all_boards().await?.iter().any(|s| s == slug) {
+            Ok(())
+        } else {
+            Err(PortError(format!("Hermes accepted the request but board '{slug}' is not listed")))
+        }
+    }
+}
+
+impl KanbanBoardPort {
+    /// WRITE (self-test cleanup only): archive a board that a test created. Never deletes.
+    pub async fn archive_board(&self, slug: &str) -> Result<(), PortError> {
+        self.http
+            .delete(format!("{}/api/plugins/kanban/boards/{slug}", self.http_base))
+            .header("X-Hermes-Session-Token", &self.token)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map(|_| ())
+            .map_err(|e| PortError(e.to_string()))
     }
 }
 
@@ -294,5 +340,58 @@ mod tests {
     async fn list_boards_skips_archived() {
         let (base, _) = serve(vec![], (200, r#"{"boards":[{"slug":"default","archived":false},{"slug":"old","archived":true}],"current":"default"}"#)).await;
         assert_eq!(KanbanBoardPort::new(&base, "t", None).list_boards().await.unwrap(), vec!["default"]);
+    }
+
+    /// A server that answers connections in order with the given replies and records each request line.
+    async fn serve_seq(replies: Vec<(u16, &'static str)>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = l.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(vec![]));
+        let seen2 = seen.clone();
+        tokio::spawn(async move {
+            for (code, body) in replies {
+                let Ok((mut sock, _)) = l.accept().await else { return };
+                let mut buf = vec![0u8; 8192];
+                let n = sock.read(&mut buf).await.unwrap_or(0);
+                let head = String::from_utf8_lossy(&buf[..n]).to_string();
+                seen2.lock().unwrap().push(format!("{} || {}", head.lines().next().unwrap_or(""), head.rsplit("\r\n\r\n").next().unwrap_or("")));
+                let resp = format!("HTTP/1.1 {code} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                let _ = sock.write_all(resp.as_bytes()).await;
+            }
+        });
+        (format!("http://{addr}"), seen)
+    }
+
+    #[tokio::test]
+    async fn create_board_checks_posts_once_and_reads_back() {
+        let none = r#"{"boards":[{"slug":"default","archived":false},{"slug":"old","archived":true}],"current":"default"}"#;
+        let both = r#"{"boards":[{"slug":"default"},{"slug":"old","archived":true},{"slug":"parliament-x"}],"current":"default"}"#;
+        let (base, seen) = serve_seq(vec![(200, none), (200, r#"{"board":{"slug":"parliament-x"}}"#), (200, both)]).await;
+        KanbanBoardPort::new(&base, "t", None).create_board("parliament-x", "X room", "d").await.unwrap();
+        let s = seen.lock().unwrap().clone();
+        assert!(s[0].starts_with("GET /api/plugins/kanban/boards?include_archived=true"), "{s:?}");
+        assert!(s[1].starts_with("POST /api/plugins/kanban/boards ") && s[1].contains("\"slug\":\"parliament-x\"") && s[1].contains("\"switch\":false"), "never switches the active board: {s:?}");
+        assert_eq!(s.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn create_board_refuses_an_existing_or_archived_slug_without_posting_and_fails_loudly_when_not_listed_after() {
+        let have = r#"{"boards":[{"slug":"default"},{"slug":"old","archived":true}]}"#;
+        let (base, seen) = serve_seq(vec![(200, have)]).await;
+        let e = KanbanBoardPort::new(&base, "t", None).create_board("old", "x", "").await.unwrap_err();
+        assert!(e.0.contains("already exists") && seen.lock().unwrap().len() == 1, "no POST: {e:?}");
+        let (base, _) = serve_seq(vec![(200, have), (200, "{}"), (200, have)]).await;
+        let e = KanbanBoardPort::new(&base, "t", None).create_board("new", "x", "").await.unwrap_err();
+        assert!(e.0.contains("not listed"), "{e:?}");
+        let (base, _) = serve_seq(vec![(200, have), (400, "{}")]).await;
+        assert!(KanbanBoardPort::new(&base, "t", None).create_board("new", "x", "").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn archive_board_is_a_delete_without_the_hard_delete_flag() {
+        let (base, seen) = serve_seq(vec![(200, r#"{"result":{}}"#)]).await;
+        KanbanBoardPort::new(&base, "t", None).archive_board("parliament-x").await.unwrap();
+        let s = seen.lock().unwrap().clone();
+        assert!(s[0].starts_with("DELETE /api/plugins/kanban/boards/parliament-x ") && !s[0].contains("delete=true"), "{s:?}");
     }
 }

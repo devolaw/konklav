@@ -359,6 +359,7 @@ fn App() -> Element {
             selected: selected(),
             pane: pane(),
             engine,
+            default_board: selected().map(|k| uistore::default_board(&k)).unwrap_or_default(),
             read: read.clone(),
             badges,
             on_reply: move |text: String| {
@@ -468,8 +469,9 @@ fn App() -> Element {
             form: form(),
             on_new_room: move |_| {
                 spawn(async move {
+                    let boards = all_board_slugs().await;
                     match load_profiles().await {
-                        Ok(p) => form.set(Some(roomform::RoomForm::blank(p))),
+                        Ok(p) => form.set(Some(roomform::RoomForm::blank(p).with_existing_boards(boards))),
                         Err(e) => notice.set(Some(format!("Cannot load profiles: {e}"))),
                     }
                 });
@@ -477,8 +479,9 @@ fn App() -> Element {
             on_import: move |_| {
                 let Some(key) = selected().and_then(|k| k.strip_prefix("mirror:").map(str::to_string)) else { return };
                 spawn(async move {
+                    let boards = all_board_slugs().await;
                     match (mirror_room(&key).await, load_profiles().await) {
-                        (Ok((name, room)), Ok(p)) => form.set(Some(roomform::RoomForm::from_mirror(&name, &room, p))),
+                        (Ok((name, room)), Ok(p)) => form.set(Some(roomform::RoomForm::from_mirror(&name, &room, p).with_existing_boards(boards))),
                         (Err(e), _) | (_, Err(e)) => notice.set(Some(format!("Cannot import: {e}"))),
                     }
                 });
@@ -511,12 +514,22 @@ fn App() -> Element {
                             catalog_mut.restart();
                             keep_notice.set(true);
                             selected.set(Some(format!("hosted:{room_id}")));
-                            notice.set(Some(format!("Created “{}”{}.", plan.name, if plan.allow_sends { " — sending is allowed in this room" } else { " — sending is OFF (tick the box or use --allow-sends to enable)" })));
+                            let board_note = match (&plan.board, &plan.default_board) {
+                                (Some((slug, _)), _) => format!(" and the Kanban board '{slug}'"),
+                                (None, Some(slug)) => format!(" using the Kanban board '{slug}'"),
+                                _ => String::new(),
+                            };
+                            notice.set(Some(format!("Created “{}”{}{}.", plan.name, board_note, if plan.allow_sends { " — sending is allowed in this room" } else { " — sending is OFF (tick the box or use --allow-sends to enable)" })));
                         }
                         Err(e) => form.with_mut(|f| {
                             if let Some(f) = f {
                                 f.busy = false;
-                                f.error = Some(format!("Could not create the room: {e}"));
+                                if let Some(b) = e.board_created.clone() {
+                                    // keep the board we made: the retry reuses it instead of clashing with it
+                                    f.existing_boards.push(b.clone());
+                                    f.created_board = Some(b);
+                                }
+                                f.error = Some(format!("Could not create the room: {}", e.message));
                             }
                         }),
                     }
@@ -1297,6 +1310,9 @@ try {{
   report('choosing a profile fills the handle', hs[0] === 'forge' && hs[1] === 'scout', hs.join(','));
   typeInput(document.querySelectorAll('.rf-handle')[0], 'chair');
   typeInput(document.querySelectorAll('.rf-display')[0], 'Chair (forge)');
+  report('a board is offered, ticked by default, named parliament-<room name>', $('#rf-makeboard')?.checked === true && $('#rf-boardslug')?.value === 'parliament-ui-selftest-room-auto-removed', $('#rf-boardslug')?.value ?? 'none');
+  $('#rf-makeboard').click();
+  report('unticking hides the board name', await until(() => $('#rf-makeboard').checked === false && !$('#rf-boardslug')), '');
   report('send box is unticked by default', $('#rf-allow').checked === false, '');
   $('#rf-allow').click();
   report('the owner can tick it', await until(() => $('#rf-allow').checked === true), '');
@@ -1319,10 +1335,19 @@ try {{
     const rows = document.querySelectorAll('.rf-member').length;
     report('import carries the members over', rows >= 1, rows + ' members');
     typeInput($('#rf-name'), RN + ' import');
+    report('the import form offers the board too, following the new name', await until(() => $('#rf-boardslug')?.value === 'parliament-ui-selftest-room-auto-removed-import'), $('#rf-boardslug')?.value ?? 'none');
+    // an archived board keeps its slug forever, so earlier runs' boards clash with the default: use a fresh slug each run
+    const SLUG = 'parliament-ui-selftest-room-auto-removed-import-' + Date.now().toString(36);
+    typeInput($('#rf-boardslug'), SLUG);
+    report('a slug that clashes with an existing board is refused before anything is created', await (async () => {{ typeInput($('#rf-boardslug'), 'default'); return !!(await until(() => /already exists/.test($('#rf-board-problem')?.textContent ?? ''))); }})(), $('#rf-board-problem')?.textContent ?? 'no message');
+    typeInput($('#rf-boardslug'), SLUG);
+    await until(() => !$('#rf-board-problem'));
     $('#rf-create').click();
     const made2 = await until(() => !$('#roomform') && [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(RN + ' import')), 40000);
     report('importing creates a hosted room', made2, made2 ? '' : ($('#rf-error')?.textContent ?? 'timeout'));
     report('sending stays OFF for an import unless ticked', await until(() => $('#compose-off')), '');
+    report('the notice names the board that was created', await until(() => ($('#notice')?.textContent ?? '').includes("Kanban board '" + SLUG + "'"), 20000), $('#notice')?.textContent ?? 'no notice');
+    report('the new board is pre-selected for arming', await until(() => $('#board')?.value === SLUG, 20000), $('#board')?.value ?? 'no picker');
   }}
   $('#new-room').click();
   report('Cancel closes the form', await until(() => $('#roomform')) && ($('#rf-cancel').click(), await until(() => !$('#roomform'))), '');
@@ -1505,6 +1530,15 @@ async fn selftest_cleanup() {
         }
     }
     println!("cleanup: disbanded {n} self-test room(s)");
+    // boards the self-test created through the form (archived, never deleted)
+    let kb = pp_hermes::kanban::KanbanBoardPort::new(&b.http_base, &b.token, None);
+    let mut nb = 0;
+    for slug in kb.list_boards().await.unwrap_or_default().into_iter().filter(|s| s.starts_with("parliament-ui-selftest-room-auto-removed")) {
+        if kb.archive_board(&slug).await.is_ok() {
+            nb += 1;
+        }
+    }
+    println!("cleanup: archived {nb} self-test board(s)");
 }
 
 /// `pp-app --m7-live <room_id> <board>`: live SOFT ROUND LIMIT test in ONE allowlisted hosted room. Needs a

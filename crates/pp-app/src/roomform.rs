@@ -5,6 +5,19 @@ use pp_hermes::groups::{ProfileInfo, RoomMemberSpec};
 
 pub const MAX_NAME: usize = 200;
 pub const MAX_MEMBERS: usize = 128;
+pub const BOARD_PREFIX: &str = "parliament-";
+pub const MAX_BOARD_SLUG: usize = 64;
+
+/// The default board for a room: `parliament-<room-name>` (kebab-case, within Hermes' 64-character limit).
+pub fn default_board_slug(room_name: &str) -> String {
+    format!("{BOARD_PREFIX}{}", room_slug(room_name))
+}
+
+/// Hermes board slugs: `^[a-z0-9][a-z0-9_-]{0,63}$`.
+pub fn valid_board_slug(s: &str) -> bool {
+    let mut c = s.chars();
+    s.len() <= MAX_BOARD_SLUG && c.next().is_some_and(|f| f.is_ascii_lowercase() || f.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
 
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MemberRow {
@@ -30,6 +43,15 @@ pub struct RoomForm {
     pub notes: Vec<String>,
     pub error: Option<String>,
     pub busy: bool,
+    /// Create a Kanban board for this room (on by default).
+    pub make_board: bool,
+    pub board_slug: String,
+    /// The owner typed in the slug box: stop following the room name.
+    pub board_edited: bool,
+    /// Every board slug Hermes already has (archived ones too), to refuse a clash before anything is created.
+    pub existing_boards: Vec<String>,
+    /// A board this form already created for this room (kept when the room itself failed, so a retry does not clash with it).
+    pub created_board: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -41,6 +63,8 @@ pub enum FormEvent {
     Add,
     Remove(usize),
     Allow(bool),
+    MakeBoard(bool),
+    BoardSlug(String),
 }
 
 /// Hermes identifiers: `^[A-Za-z0-9][A-Za-z0-9._:-]*$`. We emit lowercase `[a-z0-9._-]`.
@@ -73,7 +97,30 @@ pub fn room_slug(name: &str) -> String {
 
 impl RoomForm {
     pub fn blank(profiles: Vec<ProfileInfo>) -> Self {
-        Self { source: Source::New, name: String::new(), members: vec![], allow_sends: false, profiles, notes: vec![], error: None, busy: false }
+        Self { source: Source::New, name: String::new(), members: vec![], allow_sends: false, profiles, notes: vec![], error: None, busy: false, make_board: true, board_slug: default_board_slug(""), board_edited: false, existing_boards: vec![], created_board: None }
+    }
+
+    pub fn with_existing_boards(mut self, boards: Vec<String>) -> Self {
+        self.existing_boards = boards;
+        self
+    }
+
+    /// What is wrong with the board choice, if anything (shown under the box and again when creating).
+    pub fn board_problem(&self) -> Option<String> {
+        if !self.make_board {
+            return None;
+        }
+        let s = self.board_slug.trim();
+        if self.created_board.as_deref() == Some(s) {
+            return None;
+        }
+        if !valid_board_slug(s) {
+            return Some("The board name must be 1-64 characters: lowercase letters, digits, - and _, starting with a letter or digit.".to_string());
+        }
+        if self.existing_boards.iter().any(|b| b == s) {
+            return Some(format!("A board named '{s}' already exists (it may be archived). Pick another name, or untick this box and choose that board when arming."));
+        }
+        None
     }
 
     /// Prefill from a Desktop group. Members whose profile is unknown locally get an empty profile + a note.
@@ -106,13 +153,23 @@ impl RoomForm {
             let handle = m.handle.as_deref().map(sanitize_handle).filter(|h| !h.is_empty()).unwrap_or_else(|| sanitize_handle(&profile));
             members.push(MemberRow { profile, handle, display: m.name.clone().unwrap_or_default() });
         }
-        Self { source: Source::Import(group_name.to_string()), name: group_name.to_string(), members, allow_sends: false, profiles, notes, error: None, busy: false }
+        Self { source: Source::Import(group_name.to_string()), name: group_name.to_string(), members, allow_sends: false, profiles, notes, error: None, busy: false, make_board: true, board_slug: default_board_slug(group_name), board_edited: false, existing_boards: vec![], created_board: None }
     }
 
     pub fn apply(&mut self, ev: &FormEvent) {
         self.error = None;
         match ev {
-            FormEvent::Name(n) => self.name = n.clone(),
+            FormEvent::Name(n) => {
+                self.name = n.clone();
+                if !self.board_edited {
+                    self.board_slug = default_board_slug(n);
+                }
+            }
+            FormEvent::MakeBoard(b) => self.make_board = *b,
+            FormEvent::BoardSlug(s) => {
+                self.board_slug = s.to_ascii_lowercase();
+                self.board_edited = true;
+            }
             FormEvent::Profile(i, p) => {
                 if let Some(m) = self.members.get_mut(*i) {
                     // keep handle/display in step with the profile until the user edits them
@@ -156,6 +213,10 @@ pub struct Plan {
     pub name: String,
     pub members: Vec<RoomMemberSpec>,
     pub allow_sends: bool,
+    /// A board to create before the room (slug, display name).
+    pub board: Option<(String, String)>,
+    /// The board to pre-select when arming this room (the created one, or one this form made earlier).
+    pub default_board: Option<String>,
 }
 
 /// Validate everything the gateway would reject, with messages a person can act on. `suffix` makes the room id unique.
@@ -170,6 +231,9 @@ pub fn plan(f: &RoomForm, suffix: &str) -> Result<Plan, Vec<String>> {
     }
     if f.members.is_empty() {
         errs.push("Add at least one member.".into());
+    }
+    if let Some(p) = f.board_problem() {
+        errs.push(p);
     }
     let mut specs = vec![];
     let mut seen: Vec<String> = vec![];
@@ -196,7 +260,15 @@ pub fn plan(f: &RoomForm, suffix: &str) -> Result<Plan, Vec<String>> {
         return Err(errs);
     }
     let suffix: String = suffix.chars().filter(|c| c.is_ascii_alphanumeric()).take(8).collect();
-    Ok(Plan { room_id: format!("pp-{}-{}", room_slug(name), suffix), name: name.to_string(), members: specs, allow_sends: f.allow_sends })
+    let slug = f.board_slug.trim().to_string();
+    let (board, default_board) = if !f.make_board {
+        (None, None)
+    } else if f.created_board.as_deref() == Some(slug.as_str()) {
+        (None, Some(slug))
+    } else {
+        (Some((slug.clone(), name.to_string())), Some(slug))
+    };
+    Ok(Plan { room_id: format!("pp-{}-{}", room_slug(name), suffix), name: name.to_string(), members: specs, allow_sends: f.allow_sends, board, default_board })
 }
 
 #[cfg(test)]
@@ -312,5 +384,61 @@ mod tests {
             f.apply(&FormEvent::Add);
         }
         assert_eq!(f.members.len(), MAX_MEMBERS);
+    }
+
+    #[test]
+    fn the_board_defaults_to_parliament_dash_room_name_and_follows_the_name_until_edited() {
+        assert_eq!(default_board_slug("Absolute Development"), "parliament-absolute-development");
+        assert_eq!(default_board_slug("  Ünï — Test!! 2 "), "parliament-n-test-2");
+        assert_eq!(default_board_slug(""), "parliament-room");
+        assert!(default_board_slug(&"x".repeat(300)).len() <= MAX_BOARD_SLUG && valid_board_slug(&default_board_slug(&"x".repeat(300))));
+        let mut f = filled();
+        assert!(f.make_board, "on by default");
+        f.apply(&FormEvent::Name("Airport Sim".into()));
+        assert_eq!(f.board_slug, "parliament-airport-sim");
+        f.apply(&FormEvent::BoardSlug("My_Board".into()));
+        assert_eq!(f.board_slug, "my_board", "lowercased");
+        f.apply(&FormEvent::Name("Something else".into()));
+        assert_eq!(f.board_slug, "my_board", "an edited slug no longer follows the name");
+    }
+
+    #[test]
+    fn board_rules_match_hermes_and_a_clash_is_refused_before_anything_is_created() {
+        for ok in ["a", "0x", "parliament-x", "a_b-c", &"a".repeat(64)] {
+            assert!(valid_board_slug(ok), "{ok}");
+        }
+        for bad in ["", "-a", "_a", "A", "a b", "a/b", "é", &"a".repeat(65)] {
+            assert!(!valid_board_slug(bad), "{bad}");
+        }
+        let mut f = filled().with_existing_boards(vec!["default".into(), "parliament-old".into()]);
+        f.apply(&FormEvent::BoardSlug("parliament-old".into()));
+        let e = plan(&f, "x").unwrap_err().join(" ");
+        assert!(e.contains("already exists") && e.contains("archived"), "{e}");
+        f.apply(&FormEvent::BoardSlug("Bad Name".into()));
+        assert!(plan(&f, "x").unwrap_err().join(" ").contains("lowercase letters"));
+        f.apply(&FormEvent::MakeBoard(false));
+        let p = plan(&f, "x").unwrap();
+        assert_eq!((p.board, p.default_board), (None, None), "unticked: no board, nothing pre-selected, the slug is not even checked");
+    }
+
+    #[test]
+    fn the_plan_creates_the_board_named_after_the_room_and_a_retry_after_a_failed_room_reuses_it() {
+        let mut f = filled().with_existing_boards(vec!["default".into()]);
+        f.apply(&FormEvent::Name("Absolute Development".into()));
+        let p = plan(&f, "x").unwrap();
+        assert_eq!(p.board, Some(("parliament-absolute-development".into(), "Absolute Development".into())));
+        assert_eq!(p.default_board.as_deref(), Some("parliament-absolute-development"));
+        // the board was made but the room failed: the retry must not try to create it again
+        f.created_board = Some("parliament-absolute-development".into());
+        f.existing_boards.push("parliament-absolute-development".into());
+        let p = plan(&f, "y").unwrap();
+        assert_eq!((p.board, p.default_board.as_deref()), (None, Some("parliament-absolute-development")));
+    }
+
+    #[test]
+    fn an_import_also_offers_a_board_named_after_the_group() {
+        let room = MirrorRoom { name: Some("Real".into()), room_id: None, members: vec![], log: vec![], omitted: None };
+        let f = RoomForm::from_mirror("Old Council", &room, profiles());
+        assert!(f.make_board && f.board_slug == "parliament-old-council");
     }
 }
