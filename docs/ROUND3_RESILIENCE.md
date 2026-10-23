@@ -63,3 +63,10 @@ hours (the council itself kept talking natively until its message cap).
 ### Server leak fixed
 Stopping the app only sent SIGTERM and forgot the pid file. A server that ignored it survived (one lived 5+ hours and shared the room database). Now SIGTERM, 3 s grace,
 then SIGKILL; the pid file is kept until the process is really gone so the next start can reap it (`terminate`, tested with a process that traps TERM).
+
+## Moving a room to another board (found on Absolute Development)
+Kanban event ids belong to one board's database. The room was moved to a new board but kept the old board's cursor (6786); the new board's newest event was 1062, so
+`tail since=6786` returned nothing forever: the new cards were never enrolled and their completions never woke the council ("waiting for a linked result").
+Fix: `Runner::arm` anchors a CHANGED board at that board's own tail, exactly like a new binding (earlier events are history). Re-arming the same board keeps the
+cursor. Test: `moving_an_armed_room_to_another_board_anchors_that_boards_own_tail_so_its_results_are_seen` (fails without the fix).
+Repairing a room already stuck this way: quit the app, set `board_cursor` in its state file to the new board's last event id from BEFORE the first unseen result, start the app.

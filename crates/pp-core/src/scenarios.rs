@@ -1065,3 +1065,30 @@ fn adopted_cards_are_absent_from_state_files_until_used() {
     let j = s.to_json();
     assert!(!j.contains("adopted_task_ids"));
 }
+
+#[tokio::test]
+async fn moving_an_armed_room_to_another_board_anchors_that_boards_own_tail_so_its_results_are_seen() {
+    let mut h = h();
+    let m = h.room.human("build X");
+    assert!(h.arm(Some(m)).await.ok);
+    let goal = h.rec().goal_id;
+    // the old board's ids were far higher than anything on the new board
+    h.runner.engine.store.record_mut(&binding()).unwrap().board_cursor = 6_000;
+    h.board.add_task("t_new", "other-board", &link_body(&goal, "room-1", "other-board"), "running");
+    h.board.add_event("t_new", "created", None); // history on the new board
+    let tail = h.board.add_event("t_new", "claimed", Some(1));
+    // re-arming on the SAME board never touches the cursor
+    assert!(h.runner.arm(CHAIR, "fixture-board", None).await.ok);
+    assert_eq!(h.rec().board_cursor, 6_000, "same board: cursor kept");
+    // moving to another board anchors that board's tail
+    assert!(h.runner.arm(CHAIR, "other-board", None).await.ok);
+    assert_eq!(h.rec().board_cursor, tail, "changed board: anchored at its own tail, not the old board's 6000");
+    assert_eq!(h.rec().board, "other-board");
+    // a result that arrives afterwards is seen and wakes the council once idle
+    h.runner.engine.enroll_tasks(&binding(), &["t_new".into()]);
+    h.room.with(|s| s.driver.working = false);
+    h.board.add_event("t_new", "completed", Some(1));
+    let root = h.tick().await.appended.expect("the new board's result must be seen");
+    assert_eq!(root.reason, RootReason::BoardResult);
+    assert!(root.text.contains("t_new"));
+}

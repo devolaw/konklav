@@ -392,6 +392,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         if let (Some(bd), false) = (self.board.as_ref(), board_slug.is_empty()) {
             bd.select_board(board_slug);
         }
+        let old_board = self.engine.record(&b).map(|r| r.board.clone()).filter(|x| !x.is_empty());
         let is_new = match self.engine.arm_start(&b, chair, board_slug, target.as_ref()) {
             ArmStart::Refused(o) => {
                 self.save();
@@ -399,7 +400,11 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             }
             ArmStart::Proceed { is_new } => is_new,
         };
-        if is_new && self.board_on() {
+        // Event ids belong to ONE board's database. Moving an armed room to another board while keeping the old cursor made the app blind
+        // to the new board whenever the old board's ids were higher (Absolute Development: cursor 6786, new board's newest event 1062).
+        // So a changed board is anchored at its own tail, exactly like a new binding: earlier events are history.
+        let board_changed = !is_new && !board_slug.is_empty() && old_board.as_deref().is_some_and(|o| o != board_slug);
+        if (is_new || board_changed) && self.board_on() {
             match self.board_tail_max().await {
                 Some(max) => self.engine.arm_anchor_board(&b, max),
                 None => {
