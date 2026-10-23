@@ -53,3 +53,11 @@ board mixed unrelated work, so a blocked card could not be tied to a project.
 - The board is created BEFORE the room, so a failure leaves nothing behind. If the room then fails, the board is kept and the retry reuses it.
 - The choice is remembered per room (`ui-state.json`, `default_board`) and pre-selected in the Arm picker. Existing rooms and cards are untouched.
 - Self-test: creates one real board with a unique slug and archives it afterwards (never deletes).
+
+## "Needs you" from the briefing, and the round count (found on Absolute Development)
+The council had finished its piece and was waiting for the owner, but the Chair never wrote an `Ask-Owner:` line, so the status strip said "nothing needs you".
+- The briefing format now has an optional `- Needs you: <decision only the owner can give>` line. When the Chair's latest briefing has one, it appears in the
+  Needs-you list as a question labelled "from the Chair's summary" (it is the Chair's claim). It is not shown if a real question is already open, if you have
+  written in the room since, or if you dismissed it.
+- The summary card shows "Follow-up rounds the app may send: N of M used". When the allowance is used up the status line says so (the app will not start new
+  rounds) and an "Allow +N more" button appears; pressing it only raises the allowance.

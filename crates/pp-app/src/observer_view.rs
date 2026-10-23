@@ -23,6 +23,9 @@ pub struct ObserverView {
     pub tasks: Vec<String>,
     /// The soft round limit is holding the next root: show the Continue button.
     pub limit_hit: bool,
+    /// Continuation rounds the app has sent for this goal, and the allowance including your grants (None = unlimited).
+    pub rounds_used: usize,
+    pub rounds_cap: Option<u32>,
     /// How many more rounds the Continue button grants (the configured limit).
     pub continue_by: u32,
     /// Armed with a board: the owner can adopt cards by id.
@@ -164,6 +167,8 @@ pub fn from_status(s: &Status) -> ObserverView {
             _ => None,
         },
         limit_hit: s.limit_hit,
+        rounds_used: s.rounds_used,
+        rounds_cap: s.rounds_cap,
         continue_by: CONTINUE_BY,
         adopt_ok: s.armed && s.board.is_some(),
         armed: s.armed,

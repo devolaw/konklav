@@ -126,6 +126,13 @@ pub struct Briefing {
     pub points: Vec<(String, String)>,
 }
 
+impl Briefing {
+    /// What the Chair says only the owner can decide (the `Needs you:` line), if anything.
+    pub fn needs_you(&self) -> Option<&str> {
+        self.points.iter().find(|(l, t)| l == "Needs you" && !t.trim().is_empty() && !t.trim().eq_ignore_ascii_case("nothing")).map(|(_, t)| t.as_str())
+    }
+}
+
 pub const MAX_BRIEFING_POINTS: usize = 6;
 const BRIEFING_LABELS: [&str; 6] = ["done", "now", "next", "blocked", "needs you", "goal"];
 
@@ -907,5 +914,15 @@ mod tests {
         assert_eq!(rounds.len(), 1, "a briefing request is not a continuation round");
         assert_eq!(rounds[0].replies, 2, "the Chair's briefing still counts as a reply to the round before it");
         assert_eq!(unread(&lines, 0).messages, 3);
+    }
+
+    #[test]
+    fn the_needs_you_line_is_read_from_the_chairs_briefing() {
+        let lines = vec![m(1, "chair", "Briefing: design done\n- Done: x\n- Needs you: Approve the visual design?")];
+        let d = analyze(&lines, Some("m-chair"));
+        assert_eq!(d.briefings[0].needs_you(), Some("Approve the visual design?"));
+        let none = analyze(&[m(1, "chair", "Briefing: ok\n- Needs you: nothing")], Some("m-chair"));
+        assert_eq!(none.briefings[0].needs_you(), None);
+        assert_eq!(analyze(&[m(1, "chair", "Briefing: ok\n- Now: working")], Some("m-chair")).briefings[0].needs_you(), None);
     }
 }

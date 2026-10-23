@@ -171,7 +171,7 @@ fn mins(secs: i64) -> String {
 }
 
 #[component]
-fn BriefingPanel(read: ReadView, observer: Option<ObserverView>, held: bool, msg: Option<String>, on_ask: EventHandler<String>, on_jump: EventHandler<i64>) -> Element {
+fn BriefingPanel(read: ReadView, observer: Option<ObserverView>, held: bool, msg: Option<String>, on_ask: EventHandler<String>, on_jump: EventHandler<i64>, on_continue: EventHandler<()>) -> Element {
     let mut confirm = use_signal(|| false);
     let now = now_secs();
     let state = ask_state(&read, now);
@@ -249,6 +249,17 @@ fn BriefingPanel(read: ReadView, observer: Option<ObserverView>, held: bool, msg
                 if let Some(w) = why_not { div { class: "muted", id: "briefing-why", "{w}" } }
             }
             if let Some(m) = msg { div { class: "obs-note", id: "briefing-msg", "{m}" } }
+            if let Some(o) = observer.clone().filter(|o| o.armed) {
+                div { class: if o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c) { "rounds full" } else { "rounds muted" }, id: "rounds-line",
+                    match o.rounds_cap {
+                        Some(c) => rsx! { span { "Follow-up rounds the app may send: {o.rounds_used} of {c} used" } },
+                        None => rsx! { span { "Follow-up rounds sent by the app: {o.rounds_used} (no limit)" } },
+                    }
+                    if o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c) && o.sends_on {
+                        button { class: "linkbtn", id: "rounds-continue", title: "Allow more follow-up rounds; nothing is sent by pressing this", onclick: move |_| on_continue.call(()), "Allow +{o.continue_by} more" }
+                    }
+                }
+            }
         }
     }
 }
@@ -270,6 +281,7 @@ fn NeedsYou(read: ReadView, can_reply: bool, on_reply: EventHandler<String>, on_
                             span { class: "muted", " asked · waiting {a.waiting}" }
                             if a.reminders > 0 { span { class: "chip", "reminded {a.reminders}×" } }
                             if a.explicit { span { class: "chip", "marked as a question" } }
+                            if a.from_briefing { span { class: "chip", id: "from-briefing", title: "The Chair's summary says only you can decide this. It is the Chair's claim; answering in the room or Dismiss clears it.", "from the Chair's summary" } }
                         }
                         div { class: "askq", "{a.question}" }
                         if !a.options.is_empty() && can_reply {
@@ -518,7 +530,7 @@ pub fn View(props: ViewProps) -> Element {
                         StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: props.observer.as_ref().is_some_and(|o| o.sends_on), msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
                         if let Some(r) = props.read.clone() {
                             NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
-                            BriefingPanel { read: r.clone(), observer: props.observer.clone(), held: !props.stalled.is_empty() || props.observer.as_ref().is_some_and(|o| !o.native_pending.is_empty()), msg: props.briefing_msg.clone(), on_ask: props.on_request_briefing, on_jump }
+                            BriefingPanel { read: r.clone(), observer: props.observer.clone(), held: !props.stalled.is_empty() || props.observer.as_ref().is_some_and(|o| !o.native_pending.is_empty()), msg: props.briefing_msg.clone(), on_ask: props.on_request_briefing, on_jump, on_continue: props.on_continue }
                             StatusStrip { read: r, observer: props.observer.clone(), on_mark_read: props.on_mark_read, on_jump }
                         }
                         if let Some(o) = props.observer.clone() {
@@ -759,6 +771,8 @@ pub mod tests {
             link_marker: Some("Patch-Parliament-Link: {\"v\":1}".into()),
             tasks: vec!["t1 — running — <i>x</i>".into()],
             limit_hit: false,
+            rounds_used: 0,
+            rounds_cap: Some(20),
             continue_by: 10,
             adopt_ok: true,
             armed: true,
@@ -1148,6 +1162,25 @@ pub mod tests {
         lines.push(Line { id: format!("room:{}", n + 1), author: "member:m-lead".into(), is_user: false, text: "Briefing: <script>alert(1)</script> [x](javascript:alert(1))\n- Now: <img src=x onerror=alert(1)>".into(), at: 3_600.0 * 14.0 + 800.0 });
         let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
         assert!(!h.contains("<script>alert") && !h.contains("<img src=x"), "raw markup never reaches the page");
+    }
+
+    #[test]
+    fn a_needs_you_line_in_the_chairs_briefing_becomes_a_labelled_question_and_the_round_count_is_shown() {
+        let mut lines = council();
+        let n = lines.len() as i64;
+        // clear council()'s own open question by ending with a human message, then the Chair's briefing
+        lines.push(Line { id: format!("room:{}", n + 1), author: "You".into(), is_user: true, text: "ok".into(), at: 3_600.0 * 14.0 + 650.0 });
+        lines.push(Line { id: format!("room:{}", n + 2), author: "member:m-lead".into(), is_user: false, text: "Briefing: design is ready\n- Now: waiting\n- Needs you: Approve the visual design?".into(), at: 3_600.0 * 14.0 + 700.0 });
+        let mut o = obs(false);
+        o.rounds_used = 40;
+        o.rounds_cap = Some(40);
+        let h = page(lines.clone(), rv(&lines, 0), Some(o));
+        assert!(h.contains("id=\"needs-you\"") && h.contains("Approve the visual design?") && h.contains("id=\"from-briefing\""));
+        assert!(h.contains("id=\"rounds-line\"") && h.contains("40 of 40 used") && h.contains("id=\"rounds-continue\""));
+        // answering in the room clears it
+        lines.push(Line { id: format!("room:{}", n + 3), author: "You".into(), is_user: true, text: "approved".into(), at: 3_600.0 * 14.0 + 800.0 });
+        let h2 = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(!h2.contains("id=\"from-briefing\""), "a later message from you answers it");
     }
 }
 

@@ -12,6 +12,8 @@ pub struct AskView {
     pub waiting: String,
     pub reminders: u32,
     pub explicit: bool,
+    /// Taken from the `Needs you:` line of the Chair's briefing rather than from a question in the chat.
+    pub from_briefing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -259,8 +261,18 @@ pub fn build(lines: &[Line], chair: Option<&str>, key: &str, hosted: bool, last_
         .open_asks
         .iter()
         .filter(|a| !dismissed(a.seq))
-        .map(|a| AskView { seq: a.seq, asker: short_author(&a.asker), question: a.question.clone(), options: a.options.clone(), waiting: waiting(a.at, now), reminders: a.reminders, explicit: a.explicit })
+        .map(|a| AskView { seq: a.seq, asker: short_author(&a.asker), question: a.question.clone(), options: a.options.clone(), waiting: waiting(a.at, now), reminders: a.reminders, explicit: a.explicit, from_briefing: false })
         .collect();
+    let mut asks: Vec<AskView> = asks;
+    // The Chair's briefing says the owner must decide something: show it as a question, unless a real question is already open,
+    // you have written since, or you dismissed it. It is the Chair's claim, labelled as such.
+    if asks.is_empty() {
+        if let Some(b) = d.briefings.last().filter(|b| d.last_human_seq < b.seq && !dismissed(b.seq)) {
+            if let Some(need) = b.needs_you() {
+                asks.push(AskView { seq: b.seq, asker: short_author(&b.author), question: need.to_string(), options: vec![], waiting: waiting(b.at, now), reminders: 0, explicit: false, from_briefing: true });
+            }
+        }
+    }
     let verdicts = d
         .verdicts
         .iter()
@@ -326,6 +338,9 @@ pub fn status_line(r: &ReadView, obs: Option<&ObserverView>) -> (Tone, String) {
     if let Some(o) = obs {
         if o.limit_hit {
             return (Tone::Paused, "Paused at the round limit — press Continue to let the council go on".into());
+        }
+        if o.armed && o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c) {
+            return (Tone::Paused, format!("Nothing needs you — but the round allowance is used up ({} of {}), so the app will not start new rounds until you continue", o.rounds_used, o.rounds_cap.unwrap_or(0)));
         }
         if o.armed && o.cards_running > 0 {
             return (Tone::Working, format!("Nothing needs you — the council is waiting on {} running card{}", o.cards_running, if o.cards_running == 1 { "" } else { "s" }));
