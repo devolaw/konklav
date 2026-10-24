@@ -61,3 +61,15 @@ The council had finished its piece and was waiting for the owner, but the Chair 
   written in the room since, or if you dismissed it.
 - The summary card shows "Follow-up rounds the app may send: N of M used". When the allowance is used up the status line says so (the app will not start new
   rounds) and an "Allow +N more" button appears; pressing it only raises the allowance.
+
+## Members having trouble (found on Absolute Development)
+The council's router (McGonagall) ran out of provider credits; every one of her turns failed with HTTP 402, so no card could be routed, yet the app spent three rounds
+asking again. Another member (Ginny) was refused by her provider's content filter in 5 of the last 7 discussions, invisibly.
+- `pp-core/health.rs` reads `turn.failed` / `turn.settled` from the room log (pure): per member the failed turns in a row, classified from the error text into
+  credits/quota, key, content filter, timeout, other. A settled turn clears the member. Persistent causes (credits, key) can hold rounds; intermittent ones never do.
+- The summary page lists them ("Members having trouble"), with cause, advice (switch the profile's model in Hermes), the escaped provider text, and since when.
+- Build 2: after 2 failed turns in a row of a persistent cause the engine holds the AUTOMATIC rounds (`member_trouble:`), keeps the pending triggers, and the status
+  line says why. "Resume rounds" sets a mark in the record (`trouble_ack_seq`): older failures no longer count and a single new failure holds again.
+  The log keeps being read while held, so a member that works again clears the hold without a click. Your own messages and the briefing request are never held.
+- Content-policy failures are only displayed: the model refuses some inputs intermittently (five failures, two successes in the same period, same kind of root
+  message), the text that triggers it cannot be seen from the room log, and the room works without that member.

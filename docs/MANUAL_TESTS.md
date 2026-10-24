@@ -96,3 +96,8 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 - B2. After Create: the notice says which board was created; the room's Arm picker already has that board selected. `hermes kanban boards list` shows it; the
   active board of your CLI/Desktop is unchanged. Archiving a board leaves its slug permanently taken.
 - B3. If creating the room fails after the board was made, the board is kept and the retry reuses it (no clash).
+
+## Members having trouble (Round 4c)
+- M1. A hosted room whose member's model has no credits: the summary page shows "Members having trouble" with the member, "out of credits or quota", how many turns failed in a row, since when, and what to do. A content-filter failure is listed too but marked intermittent.
+- M2. After two failed turns of a persistent cause the status line reads "The app is not starting new rounds: <member> … cannot run", the card shows "Resume rounds — I have fixed it", and no further automatic round is posted (check the room: no new "App round" lines). Messages you write yourself still go through.
+- M3. Fix the member's model in Hermes, press Resume: the next due round goes out. If the member still fails, ONE failure holds the rounds again. If the member speaks (a settled turn), the hold clears by itself.

@@ -546,6 +546,13 @@ fn App() -> Element {
                     });
                 }
             },
+            on_resume_members: move |_| {
+                if let Some(h) = handle() {
+                    spawn(async move {
+                        let _ = h.resume_members().await;
+                    });
+                }
+            },
             on_continue: move |_| {
                 if let Some(h) = handle() {
                     spawn(async move {
@@ -2201,6 +2208,9 @@ async fn explain_cli(room: &str) -> i32 {
     println!("pending triggers: {}  outstanding: {:?}", st.pending, st.outstanding);
     println!("rounds_used: {} cap {:?} limit_hit {}", st.rounds_used, st.rounds_cap, st.limit_hit);
     println!("attention: {:?}", st.attention);
+    for m in &st.member_trouble {
+        println!("member trouble: {} — {} · {} in a row · persistent={} · held={}", m.member, m.cause, m.failures, m.persistent, st.trouble_held);
+    }
     for (k, val) in &v.facts {
         println!("  {k}: {val}");
     }

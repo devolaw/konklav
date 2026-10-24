@@ -1092,3 +1092,42 @@ async fn moving_an_armed_room_to_another_board_anchors_that_boards_own_tail_so_i
     assert_eq!(root.reason, RootReason::BoardResult);
     assert!(root.text.contains("t_new"));
 }
+
+#[tokio::test]
+async fn a_member_that_cannot_run_for_good_holds_the_rounds_until_the_owner_resumes_and_one_new_failure_holds_again() {
+    const CREDITS: &str = "HTTP 402: {\"code\":\"personal-team-blocked:spending-limit\"}";
+    let mut h = h();
+    let m = h.room.human("build it");
+    assert!(h.arm(Some(m)).await.ok);
+    // an intermittent policy block never holds anything
+    h.room.fail_turn(EM, "content_policy_blocked: HTTP 400: Input text data may contain inappropriate content.");
+    h.room.fail_turn(EM, "content_policy_blocked: HTTP 400: Input text data may contain inappropriate content.");
+    h.settle("settled", &[(CHAIR, "no decision")]);
+    assert!(h.tick().await.appended.is_some(), "a content-filter failure is shown but does not stop the room");
+    h.settle("settled", &[]);
+    // out of credits twice in a row: the next round would only fail again
+    h.room.human("go on");
+    h.room.fail_turn(EM, CREDITS);
+    h.room.fail_turn(EM, CREDITS);
+    h.settle("settled", &[(CHAIR, "route the card")]);
+    let r = h.tick().await;
+    assert_eq!((r.appended.is_none(), r.hold), (true, Some(HoldReason::MemberTrouble)), "held");
+    assert!(h.rec().last_error.unwrap().starts_with("member_trouble:"));
+    assert_eq!(h.room.send_count(), 1, "nothing was sent while held");
+    let again = h.tick().await;
+    assert_eq!((again.appended.is_none(), again.hold), (true, Some(HoldReason::MemberTrouble)), "still held on the next look");
+    // the owner fixed the model and pressed Resume: the round goes out
+    h.runner.resume_members();
+    assert!(h.rec().last_error.is_none());
+    let r = h.tick().await;
+    assert!(r.appended.is_some(), "after Resume the pending trigger is sent: {:?}", r.hold);
+    // it failed again: ONE failure is enough to hold again
+    h.settle("settled", &[]);
+    h.room.human("and now");
+    h.room.fail_turn(EM, CREDITS);
+    h.settle("settled", &[(CHAIR, "still nothing")]);
+    assert_eq!(h.tick().await.hold, Some(HoldReason::MemberTrouble));
+    // a member that works again clears the hold without any click
+    h.room.settle_turn(EM);
+    assert!(h.tick().await.appended.is_some(), "a settled turn clears the trouble by itself");
+}

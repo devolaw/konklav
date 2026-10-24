@@ -119,3 +119,7 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 
 .rounds { margin-top:8px; font-size:12.5px; color:#c47d0e; font-weight:600; }
 .rounds.muted { color:var(--muted, #888); font-weight:400; }
+
+.trouble { margin-top:12px; padding:10px 12px; border:1px solid #c47d0e; border-radius:8px; background:rgba(196,125,14,.07); }
+.trouble h3 { margin:0 0 6px; }
+.muted.small { font-size:12px; }

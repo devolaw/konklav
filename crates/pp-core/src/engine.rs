@@ -600,6 +600,28 @@ impl<C: Clock> Engine<C> {
         self.store.accepted_roots_for_goal(&rec.goal_id)
     }
 
+    /// Members whose newest turns failed (read from the cached room log; empty when nothing is wrong).
+    pub fn member_health(&self, b: &Binding) -> Vec<crate::health::MemberHealth> {
+        let ack = self.store.record(b).map_or(0, |r| r.trouble_ack_seq);
+        self.windows.get(&b.lineage()).map(|w| crate::health::member_health(w, ack)).unwrap_or_default()
+    }
+
+    fn blocking_trouble(&self, b: &Binding) -> Option<crate::health::MemberHealth> {
+        let ack = self.store.record(b).map_or(0, |r| r.trouble_ack_seq);
+        crate::health::blocking(&self.member_health(b), ack).cloned()
+    }
+
+    /// Owner pressed Resume: failures up to now no longer hold the rounds (one new failure of the same kind will hold them again).
+    pub fn resume_members(&mut self, b: &Binding) {
+        let latest = self.windows.get(&b.lineage()).and_then(|w| w.iter().map(|e| e.seq).max()).unwrap_or(0);
+        self.update(b, |r| {
+            r.trouble_ack_seq = r.trouble_ack_seq.max(latest).max(1);
+            if r.last_error.as_deref().is_some_and(|e| e.starts_with("member_trouble:")) {
+                r.last_error = None;
+            }
+        });
+    }
+
     /// Owner grants `n` more rounds past the limit and clears the hold message.
     pub fn grant_rounds(&mut self, b: &Binding, n: u32) {
         self.update(b, |r| {
@@ -861,6 +883,21 @@ impl<C: Clock> Engine<C> {
                 self.update(b, |r| r.last_error = Some(msg));
             }
             return Decision::Hold { reason: Some(HoldReason::RoundLimit) };
+        }
+        // A member whose turns keep failing for a reason only the owner can fix (credits, key) would fail again in the next round too:
+        // keep the triggers, stop spending rounds, say why. (The log keeps flowing in, so a settled turn clears this by itself.)
+        if let Some(h) = self.blocking_trouble(b) {
+            let msg = format!(
+                "member_trouble: {} cannot run ({}); {} turns failed in a row — holding the automatic rounds. Pending triggers are kept. Fix it in Hermes, then press Resume.",
+                crate::digest::short_author(&h.member_id),
+                h.class.label(),
+                h.failures
+            );
+            if rec.last_error.as_deref() != Some(msg.as_str()) {
+                self.attend("member_trouble", msg.clone());
+                self.update(b, |r| r.last_error = Some(msg));
+            }
+            return Decision::Hold { reason: Some(HoldReason::MemberTrouble) };
         }
         let mut source_ids: Vec<String> = rec
             .pending_terminals

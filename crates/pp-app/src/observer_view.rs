@@ -1,6 +1,6 @@
 //! Human-readable projection of the observation service status. Pure: unit-tested without Hermes.
 use pp_core::model::{DisarmReason, Ownership, RootOutcome};
-use pp_daemon::service::{Phase, Status};
+use pp_daemon::service::{MemberTroubleStatus, Phase, Status};
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct ObserverView {
@@ -35,6 +35,9 @@ pub struct ObserverView {
     pub native_pending: Vec<(String, String)>,
     /// Stalled turns the owner chose to carry on without.
     pub native_ignored: Vec<String>,
+    /// Members whose newest turns failed, and whether that holds the automatic rounds.
+    pub member_trouble: Vec<MemberTroubleStatus>,
+    pub trouble_held: bool,
     /// Linked cards that are not finished (todo/ready/running/…) and how many are linked at all.
     pub cards_running: usize,
     pub cards_total: usize,
@@ -73,7 +76,12 @@ fn clip(s: &str, n: usize) -> String {
 }
 
 pub fn from_status(s: &Status) -> ObserverView {
-    let headline = if s.armed && s.limit_hit {
+    let headline = if s.armed && s.trouble_held {
+        match s.member_trouble.iter().find(|m| m.persistent) {
+            Some(m) => format!("Paused — {} cannot run ({}); fix it in Hermes, then press Resume", m.member, m.cause),
+            None => "Paused — a member cannot run; fix it in Hermes, then press Resume".to_string(),
+        }
+    } else if s.armed && s.limit_hit {
         format!("Paused at the round limit ({} of {} rounds used)", s.rounds_used, s.rounds_cap.unwrap_or(0))
     } else if s.armed {
         "Armed — watching for the next settled discussion".to_string()
@@ -174,6 +182,8 @@ pub fn from_status(s: &Status) -> ObserverView {
         armed: s.armed,
         native_pending: s.native_pending.iter().map(|p| (p.kind.clone(), p.task_id.clone())).collect(),
         native_ignored: s.native_ignored.clone(),
+        member_trouble: s.member_trouble.clone(),
+        trouble_held: s.trouble_held,
         cards_running: s.tasks.iter().filter(|t| t.status.as_deref().is_some_and(|st| !matches!(st, "done" | "blocked" | "archived"))).count(),
         cards_total: s.tasks.len(),
         chair: s.chair.clone(),
@@ -223,6 +233,8 @@ pub(crate) mod tests {
             mentioned_cards: vec![],
             native_pending: vec![],
             native_ignored: vec![],
+            member_trouble: vec![],
+            trouble_held: false,
             save_uncertain: false,
             attention: vec![],
             revision: 1,
@@ -254,6 +266,20 @@ pub(crate) mod tests {
         assert!(v.adopt_ok && v.mentioned == vec!["t_5ecd3019".to_string()]);
         s.board = None;
         assert!(!from_status(&s).adopt_ok);
+    }
+
+    #[test]
+    fn a_held_member_is_named_in_the_headline_and_the_trouble_list_is_carried_through() {
+        let mut s = base();
+        s.has_record = true;
+        s.armed = true;
+        s.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "wizengamot-mcgonagall".into(), cause: "out of credits or quota".into(), advice: "a".into(), persistent: true, failures: 3, since_at: 1.0, last_error: "HTTP 402".into() }];
+        let v = from_status(&s);
+        assert!(!v.trouble_held && v.headline.starts_with("Armed"), "a failing member alone does not pause anything");
+        s.trouble_held = true;
+        let v = from_status(&s);
+        assert!(v.trouble_held && v.headline.contains("wizengamot-mcgonagall") && v.headline.contains("out of credits") && v.headline.contains("Resume"), "{}", v.headline);
+        assert_eq!(v.member_trouble.len(), 1);
     }
 
     #[test]

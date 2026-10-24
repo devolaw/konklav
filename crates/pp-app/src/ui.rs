@@ -65,6 +65,7 @@ pub struct ViewProps {
     pub boards: Vec<String>,
     pub on_arm: EventHandler<(String, String)>,
     pub on_continue: EventHandler<()>,
+    pub on_resume_members: EventHandler<()>,
     pub on_adopt: EventHandler<String>,
     pub on_pause: EventHandler<()>,
     pub on_refresh: EventHandler<()>,
@@ -99,6 +100,40 @@ pub struct ViewProps {
     /// The Kanban board created with this room (pre-selected in the Arm picker).
     #[props(default)]
     pub default_board: String,
+}
+
+#[component]
+fn MemberTroubleCard(trouble: Vec<pp_daemon::service::MemberTroubleStatus>, held: bool, on_resume: EventHandler<()>) -> Element {
+    rsx! {
+        if !trouble.is_empty() {
+            section { class: "trouble", id: "member-trouble",
+                h3 { "Members having trouble" }
+                if held {
+                    div { class: "obs-note", id: "trouble-held", "The app has stopped starting new rounds, because another round would only fail again for the same reason. Discussion in the room is not affected." }
+                }
+                for m in trouble.clone() {
+                    div { class: "ask", key: "{m.member}", id: "trouble-{m.member}",
+                        div { class: "askhead",
+                            strong { "{m.member}" }
+                            span { class: "muted", " — {m.cause} · {m.failures} turn{plural(m.failures)} failed in a row" }
+                            if m.since_at > 0.0 { span { class: "muted", " · since {fmt_time_full(m.since_at)}" } }
+                        }
+                        div { class: "muted", "{m.advice}" }
+                        if !m.last_error.is_empty() { div { class: "muted small", title: "As reported by Hermes", "“{m.last_error}”" } }
+                    }
+                }
+                if held {
+                    div { class: "askbtns",
+                        button { class: "reply", id: "trouble-resume", title: "Sends nothing by itself: the next round goes out when something is due, and one more failure holds it again", onclick: move |_| on_resume.call(()), "Resume rounds — I have fixed it" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn plural(n: u32) -> &'static str {
+    if n == 1 { "" } else { "s" }
 }
 
 #[component]
@@ -527,6 +562,7 @@ pub fn View(props: ViewProps) -> Element {
                             }
                         }
                         if !transcript_open || props.read.is_none() {
+                        MemberTroubleCard { trouble: props.observer.as_ref().map(|o| o.member_trouble.clone()).unwrap_or_default(), held: props.observer.as_ref().is_some_and(|o| o.trouble_held), on_resume: props.on_resume_members }
                         StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: props.observer.as_ref().is_some_and(|o| o.sends_on), msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
                         if let Some(r) = props.read.clone() {
                             NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
@@ -735,7 +771,7 @@ pub mod tests {
             briefing_msg: Option<String>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_transcript: p.open } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_transcript: p.open } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, briefing_msg });
         vd.rebuild_in_place();
@@ -778,6 +814,8 @@ pub mod tests {
             armed: true,
             native_pending: vec![],
             native_ignored: vec![],
+            member_trouble: vec![],
+            trouble_held: false,
             cards_running: 1,
             cards_total: 1,
             chair: None,
@@ -1162,6 +1200,29 @@ pub mod tests {
         lines.push(Line { id: format!("room:{}", n + 1), author: "member:m-lead".into(), is_user: false, text: "Briefing: <script>alert(1)</script> [x](javascript:alert(1))\n- Now: <img src=x onerror=alert(1)>".into(), at: 3_600.0 * 14.0 + 800.0 });
         let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
         assert!(!h.contains("<script>alert") && !h.contains("<img src=x"), "raw markup never reaches the page");
+    }
+
+    #[test]
+    fn failing_members_are_listed_with_cause_and_advice_and_resume_shows_only_while_the_rounds_are_held() {
+        use pp_daemon::service::MemberTroubleStatus;
+        let lines = council();
+        let m = |persistent: bool| MemberTroubleStatus { member: "wizengamot-mcgonagall".into(), cause: if persistent { "out of credits or quota".into() } else { "blocked by the provider's content filter".into() }, advice: "Switch this member's profile to a model that has quota.".into(), persistent, failures: 3, since_at: 1_792_779_000.0, last_error: "HTTP 402: <b>spending-limit</b>".into() };
+        // healthy: no card at all
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(!h.contains("id=\"member-trouble\""));
+        // held: names the member, cause, advice, the escaped provider text and the Resume button
+        let mut o = obs(false);
+        o.member_trouble = vec![m(true)];
+        o.trouble_held = true;
+        let h = page(lines.clone(), rv(&lines, 0), Some(o));
+        assert!(h.contains("id=\"member-trouble\"") && h.contains("wizengamot-mcgonagall") && h.contains("out of credits or quota") && h.contains("3 turns failed in a row"));
+        assert!(h.contains("has quota") && h.contains("id=\"trouble-held\"") && h.contains("id=\"trouble-resume\""));
+        assert!(!h.contains("<b>spending-limit</b>"), "provider text is not rendered as html: {}", h.find("spending-limit").map(|i| h[i.saturating_sub(30)..i + 30].to_string()).unwrap_or_default());
+        // an intermittent cause is listed but never holds, so there is no Resume button
+        let mut o = obs(false);
+        o.member_trouble = vec![m(false)];
+        let h = page(lines.clone(), rv(&lines, 0), Some(o));
+        assert!(h.contains("id=\"member-trouble\"") && !h.contains("id=\"trouble-resume\"") && !h.contains("id=\"trouble-held\""));
     }
 
     #[test]

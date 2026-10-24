@@ -107,6 +107,7 @@ impl Store {
                 last_error: None,
                 updated_at: now,
                 rounds_granted: None,
+                trouble_ack_seq: 0,
             },
         );
     }

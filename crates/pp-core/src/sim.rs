@@ -136,6 +136,20 @@ impl FakeRoom {
         s.driver.working = false;
     }
 
+    /// A member's model call failed (`turn.failed` with an error text).
+    pub fn fail_turn(&self, member: &str, error: &str) {
+        let mut s = self.0.lock().unwrap();
+        let id = format!("tf{}", s.events.len() + 1);
+        Self::push(&mut s, "turn.failed", &id, ("system", "driver"), json!({ "member_id": member, "error": error }));
+    }
+
+    /// A member's turn worked (`turn.settled` that names the member).
+    pub fn settle_turn(&self, member: &str) {
+        let mut s = self.0.lock().unwrap();
+        let id = format!("tm{}", s.events.len() + 1);
+        Self::push(&mut s, "turn.settled", &id, ("system", "driver"), json!({ "member_id": member }));
+    }
+
     /// Chair posts a done token (committed) in the episode rooted at the latest message.user.
     pub fn chair_declares(&self, chair: &str, goal_id: &str) {
         self.settle("settled", &[(chair, &format!("All good.\n{}", format_done_token(goal_id)))]);

@@ -331,6 +331,10 @@ pub fn status_line(r: &ReadView, obs: Option<&ObserverView>) -> (Tone, String) {
             return (Tone::NeedsYou, "The room is held: Hermes is waiting for your decision on a stalled turn".into());
         }
     }
+    if let Some(o) = obs.filter(|o| o.armed && o.trouble_held) {
+        let who = o.member_trouble.iter().find(|m| m.persistent).map_or("a member".to_string(), |m| format!("{} ({})", m.member, m.cause));
+        return (Tone::NeedsYou, format!("The app is not starting new rounds: {who} cannot run. Fix it in Hermes, then press Resume"));
+    }
     let n = r.asks.len();
     if n > 0 {
         return (Tone::NeedsYou, format!("Waiting for you — {n} open question{}", if n == 1 { "" } else { "s" }));
@@ -463,6 +467,25 @@ mod tests {
         let (tone, text) = status_line(&r, Some(&o));
         assert_eq!(tone, Tone::NeedsYou);
         assert!(text.contains("stalled turn"));
+    }
+
+    #[test]
+    fn a_member_that_holds_the_rounds_is_named_in_the_status_line_ahead_of_open_questions() {
+        let r = build(&room(), Some("m-lead"), "k", true, 0, 1200.0, &|_| false);
+        assert!(!r.asks.is_empty(), "the fixture has an open question");
+        let mut st = crate::observer_view::tests::base();
+        st.armed = true;
+        st.has_record = true;
+        st.trouble_held = true;
+        st.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "wizengamot-mcgonagall".into(), cause: "out of credits or quota".into(), advice: String::new(), persistent: true, failures: 2, since_at: 0.0, last_error: String::new() }];
+        let o = crate::observer_view::from_status(&st);
+        let (tone, text) = status_line(&r, Some(&o));
+        assert_eq!(tone, Tone::NeedsYou);
+        assert!(text.contains("wizengamot-mcgonagall") && text.contains("out of credits") && text.contains("Resume"), "{text}");
+        // a failing member that does not hold anything leaves the normal line alone
+        st.trouble_held = false;
+        let o = crate::observer_view::from_status(&st);
+        assert!(status_line(&r, Some(&o)).1.starts_with("Waiting for you"));
     }
 
     #[test]

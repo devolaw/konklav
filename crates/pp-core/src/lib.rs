@@ -3,6 +3,7 @@ pub mod catchup;
 pub mod digest;
 pub mod done;
 pub mod engine;
+pub mod health;
 pub mod model;
 pub mod observer;
 pub mod ports;

@@ -35,6 +35,20 @@ pub struct TargetView {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct MemberTroubleStatus {
+    /// Short handle, e.g. `wizengamot-mcgonagall`.
+    pub member: String,
+    pub cause: String,
+    pub advice: String,
+    /// Another round cannot succeed until the owner changes something.
+    pub persistent: bool,
+    pub failures: u32,
+    /// When the first of these failures happened (epoch seconds).
+    pub since_at: f64,
+    pub last_error: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Status {
     pub room_id: String,
     pub phase: Phase,
@@ -71,6 +85,10 @@ pub struct Status {
     pub native_pending: Vec<NativePending>,
     /// Stalled turns the owner chose to carry on without (task ids; Hermes still lists them).
     pub native_ignored: Vec<String>,
+    /// Members whose newest turns failed (empty when everything works).
+    pub member_trouble: Vec<MemberTroubleStatus>,
+    /// The automatic rounds are held because of such a member (Resume clears it).
+    pub trouble_held: bool,
     pub save_uncertain: bool,
     pub attention: Vec<Attention>,
     /// Bumps on every published change (cheap "did anything move" signal).
@@ -98,6 +116,7 @@ enum Cmd {
     Compose(String, String, oneshot::Sender<ComposeOutcome>),
     RequestBriefing(String, String, oneshot::Sender<ComposeOutcome>),
     GrantRounds(u32, oneshot::Sender<()>),
+    ResumeMembers(oneshot::Sender<()>),
     Adopt(String, oneshot::Sender<pp_core::runner::AdoptResult>),
     RetryNative(String, oneshot::Sender<RetryNative>),
     IgnoreNative(String, bool, oneshot::Sender<bool>),
@@ -159,6 +178,12 @@ impl Handle {
     pub async fn grant_rounds(&self, n: u32) -> Result<(), Gone> {
         let (t, r) = oneshot::channel();
         self.tx.send(Cmd::GrantRounds(n, t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    /// Owner fixed a failing member: earlier failures stop holding the automatic rounds.
+    pub async fn resume_members(&self) -> Result<(), Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::ResumeMembers(t)).await.map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner adopts a card that has no link line (read-only on the board).
@@ -248,6 +273,24 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         self.st.mentioned_cards = if self.st.armed { self.runner.mentioned_cards() } else { vec![] };
         self.st.native_pending = self.runner.native_pending();
         self.st.native_ignored = self.runner.native_ignored();
+        self.st.member_trouble = if self.st.armed {
+            self.runner
+                .member_health()
+                .into_iter()
+                .map(|h| MemberTroubleStatus {
+                    member: pp_core::digest::short_author(&h.member_id),
+                    cause: h.class.label().to_string(),
+                    advice: h.class.advice().to_string(),
+                    persistent: h.class.persistent(),
+                    failures: h.failures,
+                    since_at: h.first_at,
+                    last_error: h.last_error,
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        self.st.trouble_held = self.st.armed && self.st.last_error.as_deref().is_some_and(|e| e.starts_with("member_trouble:"));
         self.st.save_uncertain = self.runner.save_uncertain();
         self.st.ownership = self.ownership;
         self.st.sends_enabled = self.sends_enabled;
@@ -330,6 +373,8 @@ where
         mentioned_cards: vec![],
         native_pending: vec![],
         native_ignored: vec![],
+        member_trouble: vec![],
+        trouble_held: false,
         save_uncertain: false,
         attention: vec![],
         revision: 0,
@@ -392,6 +437,12 @@ where
                             let r = svc.runner.request_briefing(&id, &handle).await;
                             svc.publish();
                             let _ = reply.send(r);
+                            delay = Duration::ZERO;
+                        }
+                        Cmd::ResumeMembers(reply) => {
+                            svc.runner.resume_members();
+                            svc.publish();
+                            let _ = reply.send(());
                             delay = Duration::ZERO;
                         }
                         Cmd::GrantRounds(n, reply) => {

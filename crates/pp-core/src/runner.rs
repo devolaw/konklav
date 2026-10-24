@@ -203,6 +203,16 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         out
     }
 
+    pub fn member_health(&self) -> Vec<crate::health::MemberHealth> {
+        self.engine.member_health(&self.binding)
+    }
+
+    pub fn resume_members(&mut self) {
+        let b = self.binding.clone();
+        self.engine.resume_members(&b);
+        self.save();
+    }
+
     pub fn grant_rounds(&mut self, n: u32) {
         let b = self.binding.clone();
         self.engine.grant_rounds(&b, n);
