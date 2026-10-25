@@ -29,3 +29,10 @@ The dispatcher's respawn guard parks a card forever when a *stale* quota/auth se
 `cargo test --workspace`: all green (baseline 293 → 307). New: stuck.rs unit tests (5), scenario tests (a stranded card releases the held round and is told once; idle room woken once and told
 again only after recovery; held settled round goes out with the notice; warning is not stuck; carry-on without it survives reload and is undoable; a released card that finishes still wakes
 the room; stuck_view), `read_task` parses diagnostics/activity, UI render test. Not exercised against the live room (the running bundle is not rebuilt).
+
+## Follow-up found on first live run (same day)
+The first build never acted on the live room: the observer re-decides only when its *signature* of the facts changes, and the signature did not include card
+health or the owner's release choice. The old app run had already recorded the same signature, so every poll said "unchanged" and the held round stayed held;
+an idle room with a newly stuck card (no pending trigger) was filtered out as "nothing pending" before the engine ever ran. The scenario tests called `tick()` directly
+and missed it. Fix: `observe` reads the waited-for cards, treats an unreported stuck card as pending, and the signature now carries the stuck ids, released cards and
+reported cards. Three observer-level tests reproduce it (RED on the first build, GREEN now).

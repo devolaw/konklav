@@ -40,14 +40,24 @@ pub enum ObserveOutcome {
 
 /// `gate_open` is part of the signature: opening the send gate is a change that must re-attempt a
 /// previously REFUSED intent (same intent, no second mint), while polling with unchanged facts must not.
-pub fn signature(key: &str, r: &BridgeRecord, gate_open: bool) -> String {
+///
+/// `stuck` is the ids of linked cards that are stuck right now and not released: a card going stuck (or recovering) is a change in the
+/// facts even though no room or board event arrived, and the owner's release / wait-again choice is one too. Without them an unchanged
+/// room would never be looked at again and the stuck card would hold it for good.
+pub fn signature(key: &str, r: &BridgeRecord, gate_open: bool, stuck: &[String]) -> String {
     let mut terms: Vec<&str> = r.pending_terminals.iter().map(|t| t.event_id.as_str()).collect();
     terms.sort();
     let mut boards: Vec<i64> = r.pending_board_events.iter().map(|e| e.id).collect();
     boards.sort();
     let mut enrolled = r.enrolled_task_ids.clone();
     enrolled.sort();
-    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled, gate_open, r.rounds_granted]).to_string()
+    let mut stuck = stuck.to_vec();
+    stuck.sort();
+    let mut released = r.released_cards.clone();
+    released.sort();
+    let mut notified = r.stuck_notified.clone();
+    notified.sort();
+    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled, gate_open, r.rounds_granted, stuck, released, notified]).to_string()
 }
 
 fn allows_decisions(o: Ownership) -> bool {
@@ -100,7 +110,15 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             cp.board_status = if board_ok { PlaneStatus::Complete } else { PlaneStatus::Unavailable };
             cp.ownership = ownership;
         }
-        let pending = rec.pending_terminals.len() + rec.pending_board_events.len() > 0;
+        // Which waited-for cards are stuck right now (read from the board; the service reads the same cards after every pass anyway).
+        let stuck: Vec<String> = if rec.armed && !rec.stop_hold && !rec.enrolled_task_ids.is_empty() && board_ok {
+            let tasks = self.linked_tasks().await;
+            self.engine.stuck_view(&b, &tasks).into_iter().filter(|(_, released)| !released).map(|(s, _)| s.task_id).collect()
+        } else {
+            vec![]
+        };
+        let fresh_stuck = stuck.iter().any(|id| !rec.stuck_notified.contains(id));
+        let pending = rec.pending_terminals.len() + rec.pending_board_events.len() > 0 || fresh_stuck;
         if !rec.armed || rec.stop_hold || !pending {
             self.persist_now();
             return ObserveOutcome::Quiet;
@@ -125,7 +143,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             self.persist_now();
             return ObserveOutcome::WaitingNative;
         }
-        let sig = signature(&key, &rec, gate_open);
+        let sig = signature(&key, &rec, gate_open, &stuck);
         if rec.observer.as_ref().and_then(|o| o.attempted_signature.as_ref()) == Some(&sig) {
             return ObserveOutcome::Unchanged;
         }
@@ -197,6 +215,63 @@ mod tests {
             assert!(!matches!(o, ObserveOutcome::Decided(_)), "{o:?}");
         }
         assert_eq!(room.send_count(), 1, "polling never re-sends");
+    }
+
+    const STRANDED: (&str, &str, &str, i64) = ("stranded_in_ready", "critical", "Ready for 17.6h with no worker", 63376);
+
+    #[tokio::test]
+    async fn the_observer_wakes_an_idle_room_once_when_a_waited_for_card_turns_stuck() {
+        let (mut r, room, board, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.with(|s| s.driver.working = false);
+        board.add_task("t1", "fixture-board", "x", "ready");
+        r.engine.enroll_tasks(&binding(), &["t1".into()]);
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Quiet, "healthy card, nothing pending");
+        board.set_diagnostic("t1", STRANDED.0, STRANDED.1, STRANDED.2, STRANDED.3);
+        let o = r.observe(Ownership::ProcessLock, true).await;
+        assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.appended.as_ref().is_some_and(|i| i.reason == RootReason::StuckWork)), "{o:?}");
+        assert_eq!(room.send_count(), 1);
+        for _ in 0..3 {
+            let o = r.observe(Ownership::ProcessLock, true).await;
+            assert!(!matches!(o, ObserveOutcome::Decided(_)), "told once: {o:?}");
+        }
+        assert_eq!(room.send_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_hold_for_a_card_is_decided_again_when_the_card_turns_stuck_and_when_the_owner_releases_it() {
+        // (the facts the old signature looked at do not change in either case)
+        let (mut r, room, board, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        board.add_task("t1", "fixture-board", "x", "ready");
+        board.add_task("t2", "fixture-board", "x", "ready");
+        r.engine.enroll_tasks(&binding(), &["t1".into(), "t2".into()]);
+        room.settle("bounded", &[(EM, "waiting")]);
+        let o = r.observe(Ownership::ProcessLock, true).await;
+        assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.hold == Some(HoldReason::WorkInFlight)), "{o:?}");
+        assert_eq!(r.observe(Ownership::ProcessLock, true).await, ObserveOutcome::Unchanged);
+        // both cards go stuck: the held round is released
+        board.set_diagnostic("t1", STRANDED.0, STRANDED.1, STRANDED.2, STRANDED.3);
+        board.set_diagnostic("t2", STRANDED.0, STRANDED.1, STRANDED.2, STRANDED.3);
+        let o = r.observe(Ownership::ProcessLock, true).await;
+        assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "{o:?}");
+    }
+
+    #[tokio::test]
+    async fn releasing_a_card_makes_the_observer_decide_again() {
+        let (mut r, room, board, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        board.add_task("t1", "fixture-board", "x", "ready");
+        r.engine.enroll_tasks(&binding(), &["t1".into()]);
+        room.settle("bounded", &[(EM, "waiting")]);
+        let o = r.observe(Ownership::ProcessLock, true).await;
+        assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.hold == Some(HoldReason::WorkInFlight)), "{o:?}");
+        assert!(r.release_card("t1", true));
+        let o = r.observe(Ownership::ProcessLock, true).await;
+        assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "a released card no longer holds the round: {o:?}");
     }
 
     #[tokio::test]
