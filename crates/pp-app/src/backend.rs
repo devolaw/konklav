@@ -271,6 +271,45 @@ pub async fn create_room(plan: &crate::roomform::Plan) -> Result<String, CreateF
     Ok(room.room_id)
 }
 
+/// Name, member count and message count of a live hosted room (for the removal confirmation).
+pub async fn room_facts(room_id: &str) -> Option<(String, usize, i64)> {
+    let b = backend().await.ok()?;
+    let r = b.client.groups_list().await.ok()?.into_iter().find(|r| r.room_id == room_id && r.disbanded_at.is_none())?;
+    Some((r.name, r.members.len(), r.latest_seq.unwrap_or(0)))
+}
+
+/// Remove a hosted room (owner action, typed confirmation in the UI). Order matters: the app stops observing first (no automatic
+/// send can race the disband), then Hermes disbands, then the room list is read back. If Hermes refuses, or still lists the room as
+/// live, the observation is restarted and the app's own state is left alone. Returns notes about anything the tidy-up could not do.
+pub async fn remove_room(room_id: &str) -> Result<Vec<String>, String> {
+    let b = backend().await?;
+    let had = SERVICES.lock().unwrap().as_mut().and_then(|m| m.remove(room_id));
+    if let Some(h) = &had {
+        h.shutdown().await;
+    }
+    let was_running = had.is_some();
+    let restore = |why: String| async move {
+        if was_running {
+            let _ = ensure_service(room_id).await;
+        }
+        why
+    };
+    if let Err(e) = b.client.groups_disband(room_id).await {
+        return Err(restore(format!("Hermes refused to disband the room ({e}); nothing was changed")).await);
+    }
+    match b.client.groups_list().await {
+        Ok(rooms) if rooms.iter().any(|r| r.room_id == room_id && r.disbanded_at.is_none()) => {
+            return Err(restore("Hermes accepted the request but still lists the room as live; the app's own state was left alone".to_string()).await);
+        }
+        Ok(_) => {}
+        Err(e) => return Err(restore(format!("could not read the room list back to confirm ({e}); the app's own state was left alone")).await),
+    }
+    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let notes = crate::roomremove::tidy(&data_dir(), room_id, stamp);
+    crate::uistore::forget(&format!("hosted:{room_id}"));
+    Ok(notes)
+}
+
 /// Every running service's latest status (for the tray summary).
 pub fn all_statuses() -> Vec<pp_daemon::service::Status> {
     SERVICES.lock().unwrap().as_ref().map(|m| m.values().map(|h| h.snapshot()).collect()).unwrap_or_default()

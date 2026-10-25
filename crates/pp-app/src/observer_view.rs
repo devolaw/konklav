@@ -38,6 +38,8 @@ pub struct ObserverView {
     /// Members whose newest turns failed, and whether that holds the automatic rounds.
     pub member_trouble: Vec<MemberTroubleStatus>,
     pub trouble_held: bool,
+    /// Linked cards the room waits on that are going nowhere (Hermes diagnostic / long silence), with the owner's release flag.
+    pub stuck_work: Vec<pp_daemon::service::StuckWorkStatus>,
     /// Linked cards that are not finished (todo/ready/running/…) and how many are linked at all.
     pub cards_running: usize,
     pub cards_total: usize,
@@ -184,6 +186,7 @@ pub fn from_status(s: &Status) -> ObserverView {
         native_ignored: s.native_ignored.clone(),
         member_trouble: s.member_trouble.clone(),
         trouble_held: s.trouble_held,
+        stuck_work: s.stuck_work.clone(),
         cards_running: s.tasks.iter().filter(|t| t.status.as_deref().is_some_and(|st| !matches!(st, "done" | "blocked" | "archived"))).count(),
         cards_total: s.tasks.len(),
         chair: s.chair.clone(),
@@ -235,6 +238,7 @@ pub(crate) mod tests {
             native_ignored: vec![],
             member_trouble: vec![],
             trouble_held: false,
+            stuck_work: vec![],
             save_uncertain: false,
             attention: vec![],
             revision: 1,

@@ -123,6 +123,8 @@ pub enum RootReason {
     EpisodeBoundedContinuation,
     BoardResult,
     Combined,
+    /// A linked card the room waits on is stuck (Hermes says nobody is making it progress); the council is told so it can unblock or drop it.
+    StuckWork,
 }
 
 /// `refused` = determined pre-RPC refusal (nothing sent); `unknown` = uncertain RPC reply.
@@ -270,6 +272,13 @@ pub struct BridgeRecord {
     /// Absent from the file until used; the app then no longer holds for these.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ignored_native_tasks: Vec<String>,
+    /// Linked cards the owner chose to carry on without although they are not finished: the room no longer waits for them
+    /// (their result still wakes the room if they do finish). Absent from the file until used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub released_cards: Vec<String>,
+    /// Stuck cards the council has already been told about (one round per stuck card, not one per tick). Absent until used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stuck_notified: Vec<String>,
     #[serde(default)]
     pub pending_terminals: Vec<PendingTerminal>,
     #[serde(default)]

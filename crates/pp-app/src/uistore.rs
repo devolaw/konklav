@@ -34,6 +34,12 @@ pub fn dismiss(key: &str, ask_seq: i64) {
     }
 }
 
+pub fn forget(key: &str) {
+    if with(|s| s.forget(key)) {
+        persist();
+    }
+}
+
 pub fn default_board(key: &str) -> String {
     with(|s| s.default_board(key))
 }

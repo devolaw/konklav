@@ -7,6 +7,7 @@ mod observer_view;
 mod digestwatch;
 mod readview;
 mod roomform;
+mod roomremove;
 mod uistore;
 mod trayimg;
 mod ui;
@@ -94,6 +95,7 @@ fn App() -> Element {
     let mut observer = use_signal(|| None::<observer_view::ObserverView>);
     let mut handle = use_signal(|| None::<Handle>);
     let mut form = use_signal(|| None::<roomform::RoomForm>);
+    let mut remove = use_signal(|| None::<roomremove::RemoveForm>);
     // set when a flow selects a room on purpose and wants its notice to survive the selection reset
     let mut keep_notice = use_signal(|| false);
     let mut catalog_mut = catalog;
@@ -108,6 +110,7 @@ fn App() -> Element {
     let mut engine_banner = use_signal(|| None::<String>);
     // why Hermes set a turn aside (read from the room log once per task)
     let mut stalled_msg = use_signal(|| None::<String>);
+    let mut release_msg = use_signal(|| None::<String>);
     let mut briefing_msg = use_signal(|| None::<String>);
     let mut stalled_info = use_signal(std::collections::HashMap::<String, readview::StalledDetail>::new);
     use_future(move || async move {
@@ -375,6 +378,7 @@ fn App() -> Element {
             },
             stalled,
             stalled_msg: stalled_msg(),
+            release_msg: release_msg(),
             briefing_msg: briefing_msg(),
             on_request_briefing: move |chair: String| {
                 let (Some(h), Some(room)) = (handle(), selected().and_then(|k| k.strip_prefix("hosted:").map(str::to_string))) else { return };
@@ -391,6 +395,17 @@ fn App() -> Element {
                         },
                     };
                     briefing_msg.set(Some(msg));
+                });
+            },
+            on_release_card: move |(task_id, on): (String, bool)| {
+                let Some(h) = handle() else { return };
+                spawn(async move {
+                    release_msg.set(match h.release_card(&task_id, on).await {
+                        Ok(true) if on => Some(format!("Carrying on without {task_id} — the council's next round will go out shortly. The card was not touched.")),
+                        Ok(true) => Some(format!("Waiting for {task_id} again.")),
+                        Ok(false) => Some("That card is not tracked by this goal any more — nothing changed.".into()),
+                        Err(_) => Some("Observation service is not running.".into()),
+                    });
                 });
             },
             on_ignore_task: move |(task_id, on): (String, bool)| {
@@ -560,8 +575,57 @@ fn App() -> Element {
                     });
                 }
             },
+            remove: remove(),
+            on_remove_open: move |_| {
+                let Some(room_id) = selected().and_then(|k| k.strip_prefix("hosted:").map(str::to_string)) else { return };
+                let snap = handle().map(|h| h.snapshot());
+                spawn(async move {
+                    let (name, members, messages) = backend::room_facts(&room_id).await.unwrap_or_else(|| (String::new(), 0, 0));
+                    let (armed, cards_running, sends_on) = match &snap {
+                        Some(s) => (s.armed, observer_view::from_status(s).cards_running, s.sends_enabled),
+                        None => (false, 0, false),
+                    };
+                    remove.set(Some(roomremove::RemoveForm { room_id, name, members, messages, armed, cards_running, sends_on, typed: String::new(), busy: false, error: None }));
+                });
+            },
+            on_remove_typed: move |t: String| remove.with_mut(|r| {
+                if let Some(r) = r {
+                    r.typed = t;
+                    r.error = None;
+                }
+            }),
+            on_remove_cancel: move |_| remove.set(None),
+            on_remove_confirm: move |_| {
+                let Some(mut f) = remove() else { return };
+                if !f.can_confirm() {
+                    return;
+                }
+                f.busy = true;
+                f.error = None;
+                let (room_id, label) = (f.room_id.clone(), f.expected());
+                remove.set(Some(f));
+                spawn(async move {
+                    match backend::remove_room(&room_id).await {
+                        Ok(notes) => {
+                            remove.set(None);
+                            keep_notice.set(true);
+                            selected.set(None);
+                            catalog_mut.restart();
+                            let extra = if notes.is_empty() { String::new() } else { format!(" (but: {})", notes.join("; ")) };
+                            notice.set(Some(format!("Removed “{label}”. Hermes no longer lists it{extra}.")));
+                        }
+                        Err(e) => remove.with_mut(|r| {
+                            if let Some(r) = r {
+                                r.busy = false;
+                                r.error = Some(format!("Could not remove the room: {e}"));
+                            }
+                        }),
+                    }
+                });
+            },
             on_select: move |k| {
                 form.set(None);
+                remove.set(None);
                 selected.set(Some(k))
             },
             on_arm: move |(chair, board): (String, String)| {
@@ -1355,6 +1419,19 @@ try {{
     report('sending stays OFF for an import unless ticked', await until(() => $('#compose-off')), '');
     report('the notice names the board that was created', await until(() => ($('#notice')?.textContent ?? '').includes("Kanban board '" + SLUG + "'"), 20000), $('#notice')?.textContent ?? 'no notice');
     report('the new board is pre-selected for arming', await until(() => $('#board')?.value === SLUG, 20000), $('#board')?.value ?? 'no picker');
+    // remove the import room again, through the UI, with the typed confirmation
+    $('#remove-room').click();
+    report('Remove opens a confirmation that states the consequences and starts disabled', await until(() => $('#remove-box') && $('#remove-confirm')?.disabled === true && /cannot be undone/.test($('#remove-consequences')?.textContent ?? '')), '');
+    typeInput($('#remove-typed'), 'some other name');
+    report('a wrong name keeps the button disabled', await until(() => $('#remove-confirm')?.disabled === true), '');
+    $('#remove-cancel').click();
+    report('Cancel closes the confirmation and removes nothing', await until(() => !$('#remove-box') && [...document.querySelectorAll('li.item')].some(l => l.textContent.includes(RN + ' import'))), '');
+    $('#remove-room').click();
+    await until(() => $('#remove-typed'));
+    typeInput($('#remove-typed'), RN + ' import');
+    report('the exact name enables the button', await until(() => $('#remove-confirm')?.disabled === false), '');
+    $('#remove-confirm').click();
+    report('the room leaves the list and the notice says it was removed', await until(() => ![...document.querySelectorAll('li.item')].some(l => l.textContent.includes(RN + ' import')) && /Removed/.test($('#notice')?.textContent ?? ''), 40000), $('#notice')?.textContent ?? 'no notice');
   }}
   $('#new-room').click();
   report('Cancel closes the form', await until(() => $('#roomform')) && ($('#rf-cancel').click(), await until(() => !$('#roomform'))), '');

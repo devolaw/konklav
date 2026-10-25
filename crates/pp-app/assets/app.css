@@ -123,3 +123,7 @@ html, body { margin:0; height:100%; background:var(--bg); color:var(--fg); font:
 .trouble { margin-top:12px; padding:10px 12px; border:1px solid #c47d0e; border-radius:8px; background:rgba(196,125,14,.07); }
 .trouble h3 { margin:0 0 6px; }
 .muted.small { font-size:12px; }
+
+.removeroom { margin-top:18px; padding-top:8px; border-top:1px dashed #8884; }
+.removeroom .confirm.danger { border:1px solid #c0392b; border-radius:8px; padding:10px 12px; background:rgba(192,57,43,.06); }
+.removeroom ul { margin:6px 0 10px 18px; font-size:13px; }

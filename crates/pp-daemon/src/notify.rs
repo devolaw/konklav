@@ -168,6 +168,7 @@ mod tests {
             native_pending: vec![],
             native_ignored: vec![],
             member_trouble: vec![],
+            stuck_work: vec![],
             trouble_held: false,
             save_uncertain: false,
             attention: vec![],

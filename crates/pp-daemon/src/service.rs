@@ -48,6 +48,23 @@ pub struct MemberTroubleStatus {
     pub last_error: String,
 }
 
+/// A linked card the room is waiting on that is going nowhere (Hermes' own diagnostic, or long silence).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct StuckWorkStatus {
+    pub task_id: String,
+    pub title: String,
+    pub assignee: String,
+    pub status: String,
+    /// How long it has been going nowhere, in plain words (`17.6h`).
+    pub age: String,
+    /// Hermes' own sentence, or the app's quiet-time finding.
+    pub reason: String,
+    /// `hermes` or `app`.
+    pub source: String,
+    /// The owner chose to carry on without it (the room no longer waits for it).
+    pub released: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Status {
     pub room_id: String,
@@ -89,6 +106,8 @@ pub struct Status {
     pub member_trouble: Vec<MemberTroubleStatus>,
     /// The automatic rounds are held because of such a member (Resume clears it).
     pub trouble_held: bool,
+    /// Linked cards the room waits on that are stuck (empty when everything moves).
+    pub stuck_work: Vec<StuckWorkStatus>,
     pub save_uncertain: bool,
     pub attention: Vec<Attention>,
     /// Bumps on every published change (cheap "did anything move" signal).
@@ -120,6 +139,7 @@ enum Cmd {
     Adopt(String, oneshot::Sender<pp_core::runner::AdoptResult>),
     RetryNative(String, oneshot::Sender<RetryNative>),
     IgnoreNative(String, bool, oneshot::Sender<bool>),
+    ReleaseCard(String, bool, oneshot::Sender<bool>),
     Refresh,
     Shutdown(oneshot::Sender<()>),
 }
@@ -166,6 +186,12 @@ impl Handle {
     pub async fn ignore_native(&self, task_id: &str, on: bool) -> Result<bool, Gone> {
         let (t, r) = oneshot::channel();
         self.tx.send(Cmd::IgnoreNative(task_id.into(), on, t)).await.map_err(|_| Gone)?;
+        r.await.map_err(|_| Gone)
+    }
+    /// Owner decision: carry on without the stuck linked card `task_id` (`on`), or wait for it again. Local state only; the card is not touched.
+    pub async fn release_card(&self, task_id: &str, on: bool) -> Result<bool, Gone> {
+        let (t, r) = oneshot::channel();
+        self.tx.send(Cmd::ReleaseCard(task_id.into(), on, t)).await.map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner confirms: ask Hermes to re-run the stalled member turn `task_id`.
@@ -231,6 +257,32 @@ struct Svc<C: Clock, R: RoomPort, B: BoardPort, P: Persist> {
 }
 
 impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
+    /// Remember the freshly read linked cards: the card list and which of them are stuck.
+    fn set_linked(&mut self, linked: Vec<(String, Option<pp_contracts::BoardTaskRow>)>) {
+        self.st.stuck_work = if self.st.armed {
+            self.runner
+                .stuck_view(&linked)
+                .into_iter()
+                .map(|(s, released)| StuckWorkStatus {
+                    title: s.title.clone(),
+                    assignee: s.assignee.clone(),
+                    status: s.status.clone(),
+                    age: pp_core::stuck::human_age(s.age_secs),
+                    reason: s.reason.clone(),
+                    source: s.source.to_string(),
+                    task_id: s.task_id,
+                    released,
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        self.st.tasks = linked
+            .into_iter()
+            .map(|(id, t)| TaskView { id, title: t.as_ref().map(|t| t.title.clone()), status: t.as_ref().map(|t| t.status.clone()) })
+            .collect();
+    }
+
     fn publish(&mut self) {
         let b = self.runner.binding().clone();
         for a in self.runner.engine.drain_attention() {
@@ -290,6 +342,9 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         } else {
             vec![]
         };
+        if !self.st.armed {
+            self.st.stuck_work.clear();
+        }
         self.st.trouble_held = self.st.armed && self.st.last_error.as_deref().is_some_and(|e| e.starts_with("member_trouble:"));
         self.st.save_uncertain = self.runner.save_uncertain();
         self.st.ownership = self.ownership;
@@ -313,10 +368,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         }
         self.st.next_delay_ms = next_delay_ms(self.st.consecutive_failures);
         let linked = self.runner.linked_tasks().await;
-        self.st.tasks = linked
-            .into_iter()
-            .map(|(id, t)| TaskView { id, title: t.as_ref().map(|t| t.title.clone()), status: t.as_ref().map(|t| t.status.clone()) })
-            .collect();
+        self.set_linked(linked);
         self.st.phase = Phase::Idle;
         self.publish();
     }
@@ -375,6 +427,7 @@ where
         native_ignored: vec![],
         member_trouble: vec![],
         trouble_held: false,
+        stuck_work: vec![],
         save_uncertain: false,
         attention: vec![],
         revision: 0,
@@ -421,6 +474,14 @@ where
                             let _ = reply.send(r);
                             delay = Duration::ZERO; // decide on the room again straight away
                         }
+                        Cmd::ReleaseCard(id, on, reply) => {
+                            let r = svc.runner.release_card(&id, on);
+                            let linked = svc.runner.linked_tasks().await;
+                            svc.set_linked(linked);
+                            svc.publish();
+                            let _ = reply.send(r);
+                            delay = Duration::ZERO; // decide on the room again straight away
+                        }
                         Cmd::RetryNative(id, reply) => {
                             let r = svc.runner.retry_native(&id).await;
                             svc.publish();
@@ -454,7 +515,7 @@ where
                         Cmd::Adopt(id, reply) => {
                             let r = svc.runner.adopt_card(&id).await;
                             let linked = svc.runner.linked_tasks().await;
-                            svc.st.tasks = linked.into_iter().map(|(id, t)| TaskView { id, title: t.as_ref().map(|t| t.title.clone()), status: t.as_ref().map(|t| t.status.clone()) }).collect();
+                            svc.set_linked(linked);
                             svc.publish();
                             let _ = reply.send(r);
                             delay = Duration::ZERO;

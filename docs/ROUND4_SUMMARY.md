@@ -73,3 +73,13 @@ asking again. Another member (Ginny) was refused by her provider's content filte
   The log keeps being read while held, so a member that works again clears the hold without a click. Your own messages and the briefing request are never held.
 - Content-policy failures are only displayed: the model refuses some inputs intermittently (five failures, two successes in the same period, same kind of root
   message), the text that triggers it cannot be seen from the room log, and the room works without that member.
+
+## Remove this room
+Duplicate rooms happen (a form submitted twice, a typo in the name, one created without the send box). Hermes cannot rename a room, only disband it (`groups.disband`:
+stops queued and running turns, revokes routes, leaves a tombstone; the id stays taken).
+- UI: "Remove this room…" at the bottom of a hosted room's page opens a confirmation with the consequences and a box where the room's name must be typed.
+- Order (`backend::remove_room`): stop observing the room (no automatic send can race the disband) → `groups.disband` → read the room list back. If Hermes refuses or
+  still lists the room as live, observation is restarted and nothing of the app's own state is touched. Only after the read-back: take the room off the send allowlist,
+  forget its saved UI state, and MOVE its state file to `<data dir>/removed/<file>.<time>` (never deleted).
+- Never touched: Kanban cards and boards (cards linked to the room just stop waking any room), other rooms, Desktop bot groups.
+- Self-test: imports a throwaway room, opens the box, checks wrong name / Cancel / exact name, removes it, checks the list and the notice.

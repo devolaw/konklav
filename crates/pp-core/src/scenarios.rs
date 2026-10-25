@@ -1131,3 +1131,128 @@ async fn a_member_that_cannot_run_for_good_holds_the_rounds_until_the_owner_resu
     h.room.settle_turn(EM);
     assert!(h.tick().await.appended.is_some(), "a settled turn clears the trouble by itself");
 }
+
+// ───────────── stuck work (found on Absolute Development: a `ready` card nobody could start held the room for 19 hours) ─────────────
+
+const STRANDED: (&str, &str, &str, i64) = ("stranded_in_ready", "critical", "Ready for 17.6h with no worker", 63376);
+
+async fn room_waiting_on_a_stuck_card(h: &mut H) {
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.board.add_task("t1", "fixture-board", "x", "ready");
+    h.board.set_diagnostic("t1", STRANDED.0, STRANDED.1, STRANDED.2, STRANDED.3);
+    h.runner.engine.enroll_tasks(&binding(), &["t1".into()]);
+}
+
+#[tokio::test]
+async fn a_card_hermes_says_is_stranded_no_longer_holds_the_room_and_the_council_is_told_once() {
+    let mut h = h();
+    room_waiting_on_a_stuck_card(&mut h).await;
+    h.settle("bounded", &[(EM, "waiting for the card")]);
+    let r = h.tick().await;
+    let root = r.appended.unwrap_or_else(|| panic!("a stuck card must not hold the round; hold={:?}", r.hold));
+    assert!(root.text.contains("Stuck linked work"), "{}", root.text);
+    assert!(root.text.contains("task t1 (atelier, ready, 17.6h): Ready for 17.6h with no worker"), "{}", root.text);
+    assert!(root.text.contains("Execution Manager: find out why and fix it"), "{}", root.text);
+    assert_eq!(h.rec().stuck_notified, vec!["t1".to_string()]);
+    // the same stuck card never triggers a second round by itself
+    h.settle("settled", &[]);
+    let again = h.tick().await;
+    assert!(again.appended.is_none(), "told once: {:?}", again.hold);
+}
+
+#[tokio::test]
+async fn a_card_that_gets_stuck_while_the_room_is_idle_wakes_the_council_once_and_again_only_after_it_recovered() {
+    let mut h = h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.room.with(|s| s.driver.working = false);
+    h.board.add_task("t1", "fixture-board", "x", "ready");
+    h.runner.engine.enroll_tasks(&binding(), &["t1".into()]);
+    assert_eq!(h.tick().await.appended.is_none(), true, "healthy waiting card, nothing pending: quiet");
+    h.board.set_diagnostic("t1", STRANDED.0, STRANDED.1, STRANDED.2, STRANDED.3);
+    let r = h.tick().await;
+    let root = r.appended.unwrap_or_else(|| panic!("woken by a stuck-work round; hold={:?}", r.hold));
+    assert_eq!(root.reason, RootReason::StuckWork);
+    assert!(root.text.contains("A linked card is stuck."), "{}", root.text);
+    assert!(h.tick().await.appended.is_none(), "not again for the same card");
+    h.settle("settled", &[]); // the stuck-work round's own episode ends without a decision
+    assert!(h.tick().await.appended.is_none(), "an unanswered notice is not repeated either");
+    // it recovered, then got stuck again: told again
+    h.board.clear_diagnostics("t1");
+    h.tick().await;
+    assert!(h.rec().stuck_notified.is_empty(), "recovery forgets the earlier notice");
+    h.board.set_diagnostic("t1", STRANDED.0, STRANDED.1, STRANDED.2, STRANDED.3);
+    let r = h.tick().await;
+    let root = r.appended.unwrap_or_else(|| panic!("told again; hold={:?}", r.hold));
+    assert!(root.text.contains("Stuck linked work"), "{}", root.text);
+}
+
+#[tokio::test]
+async fn a_pending_settled_round_that_was_waiting_for_a_healthy_card_goes_out_with_the_stuck_notice_when_the_card_turns_stuck() {
+    let mut h = h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.board.add_task("t1", "fixture-board", "x", "ready");
+    h.runner.engine.enroll_tasks(&binding(), &["t1".into()]);
+    h.settle("settled", &[(CHAIR, "waiting on t1")]);
+    assert_eq!(h.tick().await.hold, Some(HoldReason::WorkInFlight), "a healthy waiting card still holds the room");
+    h.board.set_diagnostic("t1", STRANDED.0, STRANDED.1, STRANDED.2, STRANDED.3);
+    let root = h.tick().await.appended.expect("the held round is released");
+    assert_eq!(root.reason, RootReason::EpisodeSettledDecision);
+    assert!(root.text.contains("Stuck linked work") && root.text.contains("task t1"), "{}", root.text);
+}
+
+#[tokio::test]
+async fn a_warning_level_diagnostic_is_only_slow_not_stuck() {
+    let mut h = h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.board.add_task("t1", "fixture-board", "x", "ready");
+    h.board.set_diagnostic("t1", "stranded_in_ready", "warning", "Ready for 35m with no worker", 2100);
+    h.runner.engine.enroll_tasks(&binding(), &["t1".into()]);
+    h.settle("settled", &[(CHAIR, "waiting")]);
+    assert_eq!(h.tick().await.hold, Some(HoldReason::WorkInFlight));
+}
+
+#[tokio::test]
+async fn carrying_on_without_a_stuck_card_releases_the_wait_without_telling_the_council_and_survives_a_restart() {
+    let mut h = h();
+    room_waiting_on_a_stuck_card(&mut h).await;
+    assert!(!h.runner.release_card("t_not_tracked", true), "only a tracked card can be released");
+    assert!(h.runner.release_card("t1", true));
+    h.settle("bounded", &[(EM, "waiting for the card")]);
+    let r = h.tick().await;
+    let root = r.appended.expect("released card no longer holds the round");
+    assert!(!root.text.contains("Stuck linked work"), "the owner already decided; the council is not nagged: {}", root.text);
+    assert!(h.rec().stuck_notified.is_empty());
+    h.reload();
+    assert_eq!(h.rec().released_cards, vec!["t1".to_string()]);
+    // undo: wait for it again
+    assert!(h.runner.release_card("t1", false));
+    assert!(h.rec().released_cards.is_empty());
+}
+
+#[tokio::test]
+async fn a_released_card_that_finishes_still_wakes_the_room() {
+    let mut h = h();
+    room_waiting_on_a_stuck_card(&mut h).await;
+    h.runner.release_card("t1", true);
+    h.room.with(|s| s.driver.working = false);
+    h.board.set_status("t1", "done");
+    h.board.add_event("t1", "completed", None);
+    h.settle("settled", &[(CHAIR, "x")]);
+    let r = h.tick().await;
+    assert!(r.appended.is_some(), "its result is still delivered: {:?}", r.hold);
+}
+
+#[tokio::test]
+async fn stuck_view_lists_the_stuck_card_with_its_released_flag() {
+    let mut h = h();
+    room_waiting_on_a_stuck_card(&mut h).await;
+    let tasks = h.runner.linked_tasks().await;
+    let v = h.runner.stuck_view(&tasks);
+    assert_eq!((v.len(), v[0].0.task_id.as_str(), v[0].0.source, v[0].1), (1, "t1", "hermes", false));
+    h.runner.release_card("t1", true);
+    assert!(h.runner.stuck_view(&tasks)[0].1);
+}

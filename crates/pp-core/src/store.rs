@@ -100,6 +100,8 @@ impl Store {
                 enrolled_from: None,
                 adopted_task_ids: vec![],
                 ignored_native_tasks: vec![],
+                released_cards: vec![],
+                stuck_notified: vec![],
                 pending_terminals: vec![],
                 pending_board_events: vec![],
                 stop_hold: false,

@@ -14,7 +14,7 @@ use crate::catchup::{CatchUpAcc, CatchUpRead};
 use crate::done::{evaluate_chair_done, latest_genuine_human, DoneVerdict};
 use crate::model::*;
 use crate::root::{
-    build_root_text, continuation_question, latest_chair_ref, LinkedTask, RoomRef, RootFacts,
+    build_root_text, continuation_question, latest_chair_ref, LinkedTask, RoomRef, RootFacts, StuckFact,
 };
 use crate::store::Store;
 use pp_contracts::{BoardEventRow, BoardTaskRow, DriverStatus, RoomEvent};
@@ -645,6 +645,34 @@ impl<C: Clock> Engine<C> {
         })
     }
 
+    /// Owner: carry on without linked card `task_id` (`on`), or wait for it again (`!on`). Local app state only; nothing is written to the
+    /// card, and if it does finish later its result still wakes the room.
+    pub fn release_card(&mut self, b: &Binding, task_id: &str, on: bool) -> bool {
+        let id = task_id.to_string();
+        self.update(b, |r| {
+            r.released_cards.retain(|t| t != &id);
+            if on {
+                r.released_cards.push(id.clone());
+            }
+            r.no_change_wait = None;
+        })
+    }
+
+    /// Every stuck enrolled card with whether the owner already released it (display + the Release/Wait buttons).
+    pub fn stuck_view(&self, b: &Binding, tasks: &[(String, Option<BoardTaskRow>)]) -> Vec<(crate::stuck::StuckCard, bool)> {
+        let Some(rec) = self.store.record(b) else { return vec![] };
+        let now = self.clock.now_ms() as f64 / 1000.0;
+        tasks
+            .iter()
+            .filter(|(id, _)| rec.enrolled_task_ids.contains(id))
+            .filter_map(|(_, t)| t.as_ref().and_then(|t| crate::stuck::assess(t, now)))
+            .map(|s| {
+                let released = rec.released_cards.contains(&s.task_id);
+                (s, released)
+            })
+            .collect()
+    }
+
     /// Owner adopts a card by id (it has no link line). `task` and `last_event` were READ from the board by the caller;
     /// nothing is ever written to the card. An already-finished card delivers its result to the council once.
     pub fn adopt_task(&mut self, b: &Binding, task: &BoardTaskRow, last_event: Option<&BoardEventRow>) -> AdoptOutcome {
@@ -827,8 +855,25 @@ impl<C: Clock> Engine<C> {
         }
 
         // 5. Linked work in flight and no new actionable result → wait, no empty chat.
+        //    A card Hermes itself says nobody is working on (stuck), or one the owner chose to carry on without, is not "in flight":
+        //    waiting for it would be waiting forever.
+        let now_secs = self.clock.now_ms() as f64 / 1000.0;
+        let every_stuck = stuck_all(&rec, ctx, now_secs);
+        let stuck_ids: Vec<&str> = every_stuck.iter().map(|s| s.task_id.as_str()).collect();
+        let still: Vec<String> = rec.stuck_notified.iter().filter(|i| stuck_ids.contains(&i.as_str())).cloned().collect();
+        if still.len() != rec.stuck_notified.len() {
+            // a card that recovered may be reported again if it gets stuck again
+            self.update(b, |r| r.stuck_notified = still);
+        }
+        let rec = self.store.record(b).cloned().expect("record present");
+        let stuck_open = stuck_unreleased(&rec, &every_stuck);
+        let fresh_stuck = stuck_open.iter().any(|s| !rec.stuck_notified.contains(&s.task_id));
         let work_in_flight = !rec.enrolled_task_ids.is_empty()
-            && ctx.tasks.iter().any(|(_, t)| t.as_ref().is_some_and(|t| !["done", "blocked", "archived"].contains(&t.status.as_str())));
+            && ctx.tasks.iter().any(|(id, t)| {
+                t.as_ref().is_some_and(|t| !["done", "blocked", "archived"].contains(&t.status.as_str()))
+                    && !stuck_ids.contains(&id.as_str())
+                    && !rec.released_cards.contains(id)
+            });
         let actionable = !rec.pending_board_events.is_empty();
 
         // 6. Trigger selection + coalescing (A+B → ONE root).
@@ -837,6 +882,9 @@ impl<C: Clock> Engine<C> {
         let has_terminal = !settled.is_empty() || bounded;
 
         if !has_terminal && !actionable {
+            if fresh_stuck {
+                return self.emit_root(b, RootReason::StuckWork, ctx, latest_human);
+            }
             return self.hold(b, None, "No new native boundary or result.");
         }
         if !has_terminal && actionable {
@@ -845,11 +893,13 @@ impl<C: Clock> Engine<C> {
         if let Some(last) = settled.last() {
             let sig = last.event_id.clone();
             if !actionable
+                && !fresh_stuck
                 && rec.no_change_wait.as_ref().is_some_and(|w| w.decision_root_signature == sig && w.since_seq == rec.room_cursor)
             {
                 return self.hold(b, Some(HoldReason::NoChangeWait), "Council idle — no new decision; waiting for input or a linked result.");
             }
             if !actionable
+                && !fresh_stuck
                 && last.discussion_event_id.as_ref().is_some_and(|d| issued_set.contains(d.as_str()))
                 && !last.had_substantive_contribution
             {
@@ -899,11 +949,14 @@ impl<C: Clock> Engine<C> {
             }
             return Decision::Hold { reason: Some(HoldReason::MemberTrouble) };
         }
+        let now_secs = self.clock.now_ms() as f64 / 1000.0;
+        let stuck_now = stuck_unreleased(&rec, &stuck_all(&rec, ctx, now_secs));
         let mut source_ids: Vec<String> = rec
             .pending_terminals
             .iter()
             .map(|t| t.event_id.clone())
             .chain(rec.pending_board_events.iter().map(|e| format!("board:{}:{}:{}", e.task_id, e.id, e.kind)))
+            .chain(stuck_now.iter().map(|s| format!("{STUCK_SOURCE_PREFIX}{}", s.task_id)))
             .collect();
         source_ids.sort();
         let tkey = TriggerKey {
@@ -916,6 +969,16 @@ impl<C: Clock> Engine<C> {
         let events = &ctx.catchup.events;
         let skip = events.len().saturating_sub(8);
         let facts = RootFacts {
+            stuck: stuck_now
+                .iter()
+                .map(|s| StuckFact {
+                    id: s.task_id.clone(),
+                    assignee: s.assignee.clone(),
+                    status: s.status.clone(),
+                    age: crate::stuck::human_age(s.age_secs),
+                    reason: s.reason.clone(),
+                })
+                .collect(),
             ask_convention: self.ask_convention,
             briefing_convention: self.briefing_convention,
             link_line: Some(rec.board.as_str()).filter(|b| !b.is_empty()).map(|bd| crate::root::link_line(&rec.goal_id, &b.room_id, bd)),
@@ -969,10 +1032,21 @@ impl<C: Clock> Engine<C> {
                     i.root_seq = Some(seq);
                 });
                 self.store.record_issued(b, &native_event_id);
+                let told: Vec<String> = intent
+                    .trigger_key
+                    .source_event_ids
+                    .iter()
+                    .filter_map(|s| s.strip_prefix(STUCK_SOURCE_PREFIX).map(str::to_string))
+                    .collect();
                 self.update(b, |r| {
                     r.no_change_wait = None;
                     r.pending_terminals.clear();
                     r.pending_board_events.clear();
+                    for id in told {
+                        if !r.stuck_notified.contains(&id) {
+                            r.stuck_notified.push(id);
+                        }
+                    }
                 });
                 Decision::Send(intent.clone())
             }
@@ -1031,6 +1105,23 @@ pub fn parse_linkage_marker(body: &str) -> Option<LinkageMarker> {
         room_id: v.get("room_id")?.as_str()?.to_string(),
         board: v.get("board")?.as_str()?.to_string(),
     })
+}
+
+/// Prefix of the trigger-key source ids that stand for "this stuck card was told to the council".
+const STUCK_SOURCE_PREFIX: &str = "stuck:";
+
+/// Every enrolled card that is stuck right now (released or not).
+fn stuck_all(rec: &BridgeRecord, ctx: &DecideCtx<'_>, now_secs: f64) -> Vec<crate::stuck::StuckCard> {
+    ctx.tasks
+        .iter()
+        .filter(|(id, _)| rec.enrolled_task_ids.contains(id))
+        .filter_map(|(_, t)| t.as_ref().and_then(|t| crate::stuck::assess(t, now_secs)))
+        .collect()
+}
+
+/// The stuck cards the owner has not released.
+fn stuck_unreleased(rec: &BridgeRecord, all: &[crate::stuck::StuckCard]) -> Vec<crate::stuck::StuckCard> {
+    all.iter().filter(|s| !rec.released_cards.contains(&s.task_id)).cloned().collect()
 }
 
 /// Is this Hermes pending action one the owner told the app to carry on without?

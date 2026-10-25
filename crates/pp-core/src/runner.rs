@@ -126,6 +126,24 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         ok
     }
 
+    /// Owner: carry on without linked card `task_id` (`on`) or wait for it again. Local app state only; the card is never touched.
+    /// Only a card this goal tracks can be chosen.
+    pub fn release_card(&mut self, task_id: &str, on: bool) -> bool {
+        let task_id = task_id.trim();
+        if !self.record().is_some_and(|r| r.enrolled_task_ids.iter().any(|t| t == task_id)) {
+            return false;
+        }
+        let b = self.binding.clone();
+        let ok = self.engine.release_card(&b, task_id, on);
+        self.save();
+        ok
+    }
+
+    /// Stuck linked cards (Hermes diagnostics or long silence) with whether the owner already released each. Pure view over `tasks`.
+    pub fn stuck_view(&self, tasks: &[(String, Option<pp_contracts::BoardTaskRow>)]) -> Vec<(crate::stuck::StuckCard, bool)> {
+        self.engine.stuck_view(&self.binding, tasks)
+    }
+
     /// Owner asks Hermes to re-run a stalled member turn. Only a task Hermes itself listed as waiting (kind `retry`) is sent,
     /// and only where sends are enabled for the room.
     pub async fn retry_native(&mut self, task_id: &str) -> RetryNative {

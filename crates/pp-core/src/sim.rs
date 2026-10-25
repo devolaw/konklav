@@ -299,7 +299,7 @@ impl FakeBoard {
     pub fn add_task(&self, id: &str, board: &str, body: &str, status: &str) {
         self.0.lock().unwrap().tasks.insert(
             id.into(),
-            BoardTaskRow { id: id.into(), board: board.into(), title: format!("task {id}"), body: body.into(), status: status.into(), assignee: None, result: None, created_at: 1.0 },
+            BoardTaskRow { id: id.into(), board: board.into(), title: format!("task {id}"), body: body.into(), status: status.into(), assignee: None, result: None, created_at: 1.0, diagnostics: vec![], last_activity_at: 0.0 },
         );
     }
     pub fn add_event(&self, task: &str, kind: &str, run: Option<i64>) -> i64 {
@@ -314,6 +314,23 @@ impl FakeBoard {
     }
     pub fn set_fail(&self, f: bool) {
         self.0.lock().unwrap().fail = f;
+    }
+    /// Give a card one Hermes diagnostic (what `task.diagnostics` carries) and an assignee.
+    pub fn set_diagnostic(&self, id: &str, kind: &str, severity: &str, title: &str, age_seconds: i64) {
+        if let Some(t) = self.0.lock().unwrap().tasks.get_mut(id) {
+            t.assignee = Some("atelier".into());
+            t.diagnostics = vec![pp_contracts::TaskDiagnostic { kind: kind.into(), severity: severity.into(), title: title.into(), age_seconds }];
+        }
+    }
+    pub fn clear_diagnostics(&self, id: &str) {
+        if let Some(t) = self.0.lock().unwrap().tasks.get_mut(id) {
+            t.diagnostics.clear();
+        }
+    }
+    pub fn set_status(&self, id: &str, status: &str) {
+        if let Some(t) = self.0.lock().unwrap().tasks.get_mut(id) {
+            t.status = status.into();
+        }
     }
 }
 

@@ -575,6 +575,7 @@ fn reason_of(text: &str) -> Option<RootReason> {
         (RootReason::EpisodeSettledDecision, continuation_question(RootReason::EpisodeSettledDecision, false)),
         (RootReason::EpisodeBoundedContinuation, continuation_question(RootReason::EpisodeBoundedContinuation, false)),
         (RootReason::BoardResult, "A linked result arrived".to_string()),
+        (RootReason::StuckWork, continuation_question(RootReason::StuckWork, false)),
     ];
     marks.into_iter().find(|(_, q)| text.contains(&q.chars().take(40).collect::<String>())).map(|(r, _)| r)
 }
@@ -585,6 +586,7 @@ fn why_text(reason: Option<RootReason>, cards: &[String]) -> String {
         Some(RootReason::EpisodeSettledDecision) => "The council had gone quiet without a decision, so the app asked the Chair to choose the next move.".into(),
         Some(RootReason::EpisodeBoundedContinuation) => "The last discussion ended with the goal still open, so the app asked the council to keep going.".into(),
         Some(RootReason::BoardResult) => format!("A linked card finished{c}, so the app told the council about the result."),
+        Some(RootReason::StuckWork) => format!("A card the room was waiting on is stuck{c}, so the app told the council and asked the Execution Manager to unblock it."),
         Some(RootReason::Combined) => format!("The council had gone quiet and a linked card finished{c}, so the app asked for the next move in one message."),
         None => "The app asked the council to continue.".into(),
     }

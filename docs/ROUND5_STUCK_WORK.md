@@ -1,0 +1,31 @@
+# Round 5 — stuck work (found on Absolute Development, 2026-10-24/25)
+
+## What happened
+The room went quiet for 19 hours. Its last round ended at the message cap and the app was armed and running, but it never sent the next round. Cause: the engine
+holds a round while linked work is "in flight" (any card not done / blocked / archived), expecting the card to finish or block. Card `t_10824a04` (Atelier) was
+`ready` and nobody could start it: the dispatcher kept skipping it (a stale "quota wall" error text on the card), and Atelier itself had asked, 12 times, for a
+transport step only McGonagall could do — who only runs when the room wakes her. Room waits for card, card waits for McGonagall, McGonagall waits for the room.
+
+## What the app does now
+1. **Detect** (`pp_core::stuck`): a linked card is *stuck* when Hermes' own diagnostics (`task.diagnostics` from the kanban dashboard API) carry an `error`/`critical`
+   entry of kind stranded_in_ready, stale_running, repeated_crashes, repeated_failures, review_dependency_deadlock or block_unblock_cycling; or, with no diagnostic,
+   when a `ready`/`running` card has had no board event for 3 hours. `todo`, `done`, `blocked`, `archived` and warning-level diagnostics are never stuck.
+2. **Stop waiting forever**: a stuck card no longer counts as "work in flight", so the held round goes out. The root text gains a "Stuck linked work" section
+   (card id, assignee, status, age, Hermes' words) asking the Execution Manager to find out why and fix it, or report that it cannot be fixed. A stuck card that appears
+   while the room is idle gets its own round (`RootReason::StuckWork`). Each stuck card is told once (`stuck_notified`; forgotten when the card recovers). It goes through the same
+   round limit and member-trouble gates as every other round, and an unanswered notice never repeats (no-change wait still applies).
+3. **Owner control**: the room page lists stuck cards with "Carry on without it" / "Wait for it again". Releasing writes only app state (`released_cards`); the card is never
+   touched and a later result from it still wakes the room. Survives restart.
+
+## What it deliberately does not do
+It never writes to the board (no re-queue, reassign, reclaim, comment). Fixing a stuck card is the council's job (McGonagall owns the board) or the owner's in Hermes;
+the app only makes sure the council is told and the room is not frozen. Auto-repair of the board would be a separate, opt-in decision.
+
+## Not fixed here (Hermes itself)
+The dispatcher's respawn guard parks a card forever when a *stale* quota/auth sentence sits in `last_failure_error` while the latest run's outcome is no longer
+`rate_limited` (log: "kanban dispatcher stuck … blocker_auth", thousands of ticks). That is Hermes core; not changed.
+
+## Evidence
+`cargo test --workspace`: all green (baseline 293 → 307). New: stuck.rs unit tests (5), scenario tests (a stranded card releases the held round and is told once; idle room woken once and told
+again only after recovery; held settled round goes out with the notice; warning is not stuck; carry-on without it survives reload and is undoable; a released card that finishes still wakes
+the room; stuck_view), `read_task` parses diagnostics/activity, UI render test. Not exercised against the live room (the running bundle is not rebuilt).

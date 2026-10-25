@@ -165,6 +165,23 @@ pub struct BoardTaskRow {
     pub result: Option<String>,
     #[serde(default)]
     pub created_at: f64,
+    /// Hermes' own distress signals for this card (`task.diagnostics`), e.g. "Ready for 17.6h with no worker". Read-only facts.
+    #[serde(default)]
+    pub diagnostics: Vec<TaskDiagnostic>,
+    /// Time (epoch seconds) of the newest board event on the card; 0 when unknown.
+    #[serde(default)]
+    pub last_activity_at: f64,
+}
+
+/// One entry of Hermes' per-card diagnostics (kanban_diagnostics.Diagnostic), reduced to what the app shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct TaskDiagnostic {
+    pub kind: String,
+    /// `warning` | `error` | `critical`.
+    pub severity: String,
+    pub title: String,
+    #[serde(default)]
+    pub age_seconds: i64,
 }
 
 // ───────────── Desktop bot groups (read-only ui_meta mirror) ─────────────

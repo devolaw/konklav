@@ -49,6 +49,11 @@ impl UiState {
         std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
     }
 
+    /// Drop everything remembered about a room (it was removed).
+    pub fn forget(&mut self, room: &str) -> bool {
+        self.rooms.remove(room).is_some()
+    }
+
     pub fn default_board(&self, room: &str) -> String {
         self.rooms.get(room).map(|r| r.default_board.clone()).unwrap_or_default()
     }
@@ -144,5 +149,14 @@ mod tests {
         assert_eq!(back.default_board("hosted:r"), "parliament-x");
         let old: UiState = serde_json::from_str(r#"{"version":1,"rooms":{"hosted:a":{"last_seen_seq":4,"dismissed":[1]}}}"#).unwrap();
         assert_eq!((old.last_seen("hosted:a"), old.default_board("hosted:a").as_str()), (4, ""));
+    }
+
+    #[test]
+    fn forgetting_a_room_drops_only_that_room() {
+        let mut s = UiState::default();
+        s.mark_seen("hosted:a", 5);
+        s.set_default_board("hosted:b", "x");
+        assert!(s.forget("hosted:a") && !s.forget("hosted:a"));
+        assert_eq!((s.last_seen("hosted:a"), s.default_board("hosted:b").as_str()), (0, "x"));
     }
 }

@@ -185,6 +185,27 @@ impl BoardPort for KanbanBoardPort {
             assignee: t.get("assignee").and_then(Value::as_str).map(str::to_string),
             result: t.get("result").and_then(Value::as_str).map(str::to_string),
             created_at: t.get("created_at").and_then(Value::as_f64).unwrap_or(0.0),
+            diagnostics: t
+                .get("diagnostics")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|d| {
+                            Some(pp_contracts::TaskDiagnostic {
+                                kind: d.get("kind")?.as_str()?.to_string(),
+                                severity: d.get("severity").and_then(Value::as_str).unwrap_or("warning").to_string(),
+                                title: d.get("title").and_then(Value::as_str).unwrap_or("").to_string(),
+                                age_seconds: d.pointer("/data/age_seconds").and_then(Value::as_i64).unwrap_or(0),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            last_activity_at: v
+                .get("events")
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(|e| e.get("created_at").and_then(Value::as_f64)).fold(0.0, f64::max))
+                .unwrap_or(0.0),
         }))
     }
 
@@ -307,6 +328,22 @@ mod tests {
         assert_eq!(KanbanBoardPort::new(&nf, "t", Some("b".into())).read_task("zz").await.unwrap(), None, "404 = confirmed missing");
         let (bad, _) = serve(vec![], (500, "{}")).await;
         assert!(KanbanBoardPort::new(&bad, "t", Some("b".into())).read_task("zz").await.is_err(), "5xx is an error, never 'missing'");
+    }
+
+    #[tokio::test]
+    async fn read_task_carries_hermes_diagnostics_and_the_newest_event_time_and_tolerates_their_absence() {
+        let reply = r#"{"task":{"id":"t9","title":"Do X","status":"ready","assignee":"atelier","created_at":12.0,
+            "diagnostics":[{"kind":"stranded_in_ready","severity":"critical","title":"Ready for 17.6h with no worker","detail":"d","data":{"age_seconds":63376}},
+                           {"severity":"error"}]},
+            "events":[{"id":1,"kind":"created","created_at":5.0},{"id":2,"kind":"heartbeat","created_at":99.5},{"id":3,"kind":"commented","created_at":60.0}]}"#;
+        let (base, _) = serve(vec![], (200, reply)).await;
+        let t = KanbanBoardPort::new(&base, "t", Some("b".into())).read_task("t9").await.unwrap().unwrap();
+        assert_eq!(t.diagnostics.len(), 1, "an entry without a kind is skipped, not an error");
+        assert_eq!((t.diagnostics[0].kind.as_str(), t.diagnostics[0].severity.as_str(), t.diagnostics[0].age_seconds), ("stranded_in_ready", "critical", 63376));
+        assert_eq!(t.last_activity_at, 99.5);
+        let (base, _) = serve(vec![], (200, r#"{"task":{"id":"t9","status":"running"}}"#)).await;
+        let t = KanbanBoardPort::new(&base, "t", Some("b".into())).read_task("t9").await.unwrap().unwrap();
+        assert_eq!((t.diagnostics.len(), t.last_activity_at), (0, 0.0));
     }
 
     #[tokio::test]

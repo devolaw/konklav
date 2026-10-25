@@ -26,8 +26,20 @@ pub fn link_line(goal_id: &str, room_id: &str, board: &str) -> String {
     format!("Patch-Parliament-Link: {{\"v\":1,\"goal_id\":{},\"room_id\":{},\"board\":{}}}", q(goal_id), q(room_id), q(board))
 }
 
+/// A stuck linked card, as told to the council (facts come from Hermes' own board diagnostics, via `stuck::assess`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StuckFact {
+    pub id: String,
+    pub assignee: String,
+    pub status: String,
+    pub age: String,
+    pub reason: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RootFacts {
+    /// Linked cards the room is waiting on that look stuck (empty = none).
+    pub stuck: Vec<StuckFact>,
     /// Ask the council to write owner questions as an `Ask-Owner:` line and not to restate settled points.
     pub ask_convention: bool,
     /// Ask the Chair to write a plain-language `Briefing:` block at milestones (see [`BRIEFING_CONVENTION`]).
@@ -101,6 +113,14 @@ pub fn build_root_text(record: &BridgeRecord, facts: &RootFacts) -> Result<Strin
         }
         l.push(String::new());
     }
+    if !facts.stuck.is_empty() {
+        l.push("Stuck linked work (the app noticed from Hermes' own board diagnostics; no worker is making these progress, so waiting will not help):".into());
+        for s in &facts.stuck {
+            l.push(format!("- task {} ({}, {}, {}): {}", s.id, s.assignee, s.status, s.age, clip(&s.reason, 160)));
+        }
+        l.push("Execution Manager: find out why and fix it (re-queue, reassign, re-scope, or do whatever the card is waiting for), then report the card and what you did. If it cannot be fixed, say so and the owner can decide to carry on without it. Do not wait on it silently.".into());
+        l.push(String::new());
+    }
     if let Some(line) = &facts.link_line {
         l.push("Kanban cards for this goal: if you create cards for this work, put this exact line, alone on its own line, in each card body. Cards without it are not tracked and their results will not be delivered here.".into());
         l.push(line.clone());
@@ -163,6 +183,7 @@ pub fn continuation_question(reason: RootReason, latest_human_present: bool) -> 
             "A linked result arrived{}. Actual peers: react to the real output; Chair: decide the next move or declare fulfillment with the exact token.",
             if latest_human_present { " after the latest human input" } else { "" }
         ),
+        RootReason::StuckWork => "A linked card is stuck. Execution Manager: unblock it or report precisely why it cannot be unblocked; Chair: decide whether the goal can go on without it or what the owner must do.".into(),
         RootReason::Combined => "Both a settled episode and linked result(s) are pending. One root covers the milestones and the decision question: continue with a concrete next move, direct work, ask essential input, state a blocker, or declare fulfillment with the exact token.".into(),
     }
 }

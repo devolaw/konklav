@@ -10,6 +10,7 @@ pub mod ports;
 pub mod root;
 pub mod runner;
 pub mod store;
+pub mod stuck;
 
 #[cfg(test)]
 pub(crate) mod testutil;

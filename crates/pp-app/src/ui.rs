@@ -2,6 +2,7 @@ use crate::markdown;
 use crate::observer_view::ObserverView;
 use crate::readview::{ask_state, option_reply_text, rule_briefing, AskState, StalledView, status_line, visible, Filter, ReadView, Tone};
 use std::collections::HashMap;
+use crate::roomremove::RemoveForm;
 use crate::roomform::{FormEvent, RoomForm, Source};
 use dioxus::prelude::*;
 use pp_contracts::{GroupSource, GroupSummary, Line};
@@ -64,6 +65,12 @@ pub struct ViewProps {
     pub on_select: EventHandler<String>,
     pub boards: Vec<String>,
     pub on_arm: EventHandler<(String, String)>,
+    /// Open "Remove this room" confirmation (hosted rooms only).
+    pub remove: Option<RemoveForm>,
+    pub on_remove_open: EventHandler<()>,
+    pub on_remove_typed: EventHandler<String>,
+    pub on_remove_cancel: EventHandler<()>,
+    pub on_remove_confirm: EventHandler<()>,
     pub on_continue: EventHandler<()>,
     pub on_resume_members: EventHandler<()>,
     pub on_adopt: EventHandler<String>,
@@ -88,6 +95,10 @@ pub struct ViewProps {
     pub stalled: Vec<StalledView>,
     pub on_retry_task: EventHandler<String>,
     pub on_ignore_task: EventHandler<(String, bool)>,
+    /// Carry on without a stuck linked card (`true`) or wait for it again (`false`).
+    pub on_release_card: EventHandler<(String, bool)>,
+    /// Result of the last release/wait choice, shown inside the card.
+    pub release_msg: Option<String>,
     /// Result of the last retry attempt, shown inside the card.
     pub stalled_msg: Option<String>,
     /// Ask the Chair (given by name) for a plain-language briefing now.
@@ -100,6 +111,35 @@ pub struct ViewProps {
     /// The Kanban board created with this room (pre-selected in the Arm picker).
     #[props(default)]
     pub default_board: String,
+}
+
+#[component]
+fn RemoveRoom(remove: Option<RemoveForm>, on_open: EventHandler<()>, on_typed: EventHandler<String>, on_cancel: EventHandler<()>, on_confirm: EventHandler<()>) -> Element {
+    rsx! {
+        div { class: "removeroom",
+            match remove {
+                None => rsx! { button { class: "linkbtn", id: "remove-room", title: "Disband this room in Hermes and forget it here", onclick: move |_| on_open.call(()), "Remove this room…" } },
+                Some(f) => rsx! {
+                    div { class: "confirm danger", id: "remove-box",
+                        h3 { "Remove “{f.expected()}”?" }
+                        div { class: "muted", "{f.members} members · {f.messages} messages · {f.room_id}" }
+                        ul { id: "remove-consequences",
+                            for c in f.consequences() { li { key: "{c}", "{c}" } }
+                        }
+                        div { class: "obs-row",
+                            span { class: "k", "Type the room's name to confirm" }
+                            input { id: "remove-typed", value: "{f.typed}", placeholder: "{f.expected()}", disabled: f.busy, oninput: move |e| on_typed.call(e.value()) }
+                        }
+                        if let Some(e) = f.error.clone() { div { class: "err", id: "remove-error", "{e}" } }
+                        div { class: "askbtns",
+                            button { class: "danger", id: "remove-confirm", disabled: !f.can_confirm(), onclick: move |_| on_confirm.call(()), if f.busy { "Removing…" } else { "Remove this room for good" } }
+                            button { id: "remove-cancel", disabled: f.busy, onclick: move |_| on_cancel.call(()), "Cancel" }
+                        }
+                    }
+                },
+            }
+        }
+    }
 }
 
 #[component]
@@ -127,6 +167,36 @@ fn MemberTroubleCard(trouble: Vec<pp_daemon::service::MemberTroubleStatus>, held
                         button { class: "reply", id: "trouble-resume", title: "Sends nothing by itself: the next round goes out when something is due, and one more failure holds it again", onclick: move |_| on_resume.call(()), "Resume rounds — I have fixed it" }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn StuckWorkCard(stuck: Vec<pp_daemon::service::StuckWorkStatus>, msg: Option<String>, on_release: EventHandler<(String, bool)>) -> Element {
+    rsx! {
+        if !stuck.is_empty() {
+            section { class: "trouble", id: "stuck-work",
+                h3 { "Work the room is waiting on is stuck" }
+                div { class: "obs-note", "Nobody is making these cards progress, so waiting for them would hold the room indefinitely. The app has told the council once so the Execution Manager can unblock them. You can also carry on without a card; nothing is changed on the board." }
+                for s in stuck.clone() {
+                    div { class: "ask", key: "{s.task_id}", id: "stuck-{s.task_id}",
+                        div { class: "askhead",
+                            strong { "{s.task_id}" }
+                            span { class: "muted", " — {s.title} · {s.assignee} · {s.status} · {s.age}" }
+                        }
+                        div { class: "muted", title: if s.source == "hermes" { "Hermes' own board diagnostic" } else { "The app's own finding: no board activity for a long time" }, "{s.reason}" }
+                        div { class: "askbtns",
+                            if s.released {
+                                span { class: "muted", id: "stuck-released-{s.task_id}", "Carrying on without it. " }
+                                button { id: "stuck-wait-{s.task_id}", onclick: { let t = s.task_id.clone(); move |_| on_release.call((t.clone(), false)) }, "Wait for it again" }
+                            } else {
+                                button { class: "reply", id: "stuck-release-{s.task_id}", title: "The room stops waiting for this card. The card is not touched; if it ever finishes, its result still reaches the council.", onclick: { let t = s.task_id.clone(); move |_| on_release.call((t.clone(), true)) }, "Carry on without it" }
+                            }
+                        }
+                    }
+                }
+                if let Some(m) = msg { div { class: "muted", id: "stuck-msg", "{m}" } }
             }
         }
     }
@@ -548,7 +618,10 @@ pub fn View(props: ViewProps) -> Element {
                     RoomFormView { form: f, on_form: props.on_form, on_submit: props.on_form_submit, on_cancel: props.on_form_cancel }
                 } else {
                 match &props.pane {
-                    Pane::Idle => rsx! { p { class: "muted", "Select a group." } },
+                    Pane::Idle => rsx! {
+                        p { class: "muted", "Select a group." }
+                        if let Some(n) = props.notice.clone() { div { class: "obs-note", id: "notice", "{n}" } }
+                    },
                     Pane::Loading => rsx! { p { class: "muted", "Loading…" } },
                     Pane::Failed(e) => rsx! { p { class: "err", "{e}" } },
                     Pane::Ready { lines, omitted } => rsx! {
@@ -563,6 +636,7 @@ pub fn View(props: ViewProps) -> Element {
                         }
                         if !transcript_open || props.read.is_none() {
                         MemberTroubleCard { trouble: props.observer.as_ref().map(|o| o.member_trouble.clone()).unwrap_or_default(), held: props.observer.as_ref().is_some_and(|o| o.trouble_held), on_resume: props.on_resume_members }
+                        StuckWorkCard { stuck: props.observer.as_ref().map(|o| o.stuck_work.clone()).unwrap_or_default(), msg: props.release_msg.clone(), on_release: props.on_release_card }
                         StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: props.observer.as_ref().is_some_and(|o| o.sends_on), msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
                         if let Some(r) = props.read.clone() {
                             NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
@@ -643,6 +717,9 @@ pub fn View(props: ViewProps) -> Element {
                                     div { class: "obs-note", id: "compose-off", "Sending is not allowed for this room. Allow it deliberately with: pp-app --allow-sends <room_id>" }
                                 }
                                 if let Some(n) = props.notice.clone() { div { class: "obs-note", id: "notice", "{n}" } }
+                                if props.selected.as_deref().is_some_and(|k| k.starts_with("hosted:")) {
+                                    RemoveRoom { remove: props.remove.clone(), on_open: props.on_remove_open, on_typed: props.on_remove_typed, on_cancel: props.on_remove_cancel, on_confirm: props.on_remove_confirm }
+                                }
                             }
                         }
                         if is_mirror {
@@ -754,6 +831,10 @@ pub mod tests {
         render_all_o(rail, selected, pane, observer, form, read, badges, engine, stalled, false, None)
     }
 
+    thread_local! {
+        static TEST_REMOVE: std::cell::RefCell<Option<RemoveForm>> = const { std::cell::RefCell::new(None) };
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn render_all_o(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>, stalled: Vec<StalledView>, open: bool, briefing_msg: Option<String>) -> String {
         #[derive(Clone, Props, PartialEq)]
@@ -771,7 +852,7 @@ pub mod tests {
             briefing_msg: Option<String>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_transcript: p.open } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, release_msg: None, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_transcript: p.open } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, briefing_msg });
         vd.rebuild_in_place();
@@ -816,6 +897,7 @@ pub mod tests {
             native_ignored: vec![],
             member_trouble: vec![],
             trouble_held: false,
+            stuck_work: vec![],
             cards_running: 1,
             cards_total: 1,
             chair: None,
@@ -1226,6 +1308,25 @@ pub mod tests {
     }
 
     #[test]
+    fn a_stuck_linked_card_is_listed_with_hermes_words_and_a_carry_on_button_and_a_released_card_offers_to_wait_again() {
+        use pp_daemon::service::StuckWorkStatus;
+        let lines = council();
+        let card = |released: bool| StuckWorkStatus { task_id: "t_10824a04".into(), title: "Produce the <b>packet</b>".into(), assignee: "atelier".into(), status: "ready".into(), age: "17.6h".into(), reason: "Ready for 17.6h with no worker".into(), source: "hermes".into(), released };
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(!h.contains("id=\"stuck-work\""), "no card when nothing is stuck");
+        let mut o = obs(false);
+        o.stuck_work = vec![card(false)];
+        let h = page(lines.clone(), rv(&lines, 0), Some(o));
+        assert!(h.contains("id=\"stuck-work\"") && h.contains("t_10824a04") && h.contains("atelier") && h.contains("17.6h") && h.contains("Ready for 17.6h with no worker"), "{h}");
+        assert!(h.contains("id=\"stuck-release-t_10824a04\"") && h.contains("Carry on without it") && !h.contains("id=\"stuck-wait-t_10824a04\""));
+        assert!(!h.contains("<b>packet</b>"), "card titles are text, never html");
+        let mut o = obs(false);
+        o.stuck_work = vec![card(true)];
+        let h = page(lines.clone(), rv(&lines, 0), Some(o));
+        assert!(h.contains("id=\"stuck-wait-t_10824a04\"") && h.contains("Carrying on without it") && !h.contains("id=\"stuck-release-t_10824a04\""));
+    }
+
+    #[test]
     fn a_needs_you_line_in_the_chairs_briefing_becomes_a_labelled_question_and_the_round_count_is_shown() {
         let mut lines = council();
         let n = lines.len() as i64;
@@ -1242,6 +1343,35 @@ pub mod tests {
         lines.push(Line { id: format!("room:{}", n + 3), author: "You".into(), is_user: true, text: "approved".into(), at: 3_600.0 * 14.0 + 800.0 });
         let h2 = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
         assert!(!h2.contains("id=\"from-briefing\""), "a later message from you answers it");
+    }
+
+    #[test]
+    fn removing_a_room_is_offered_for_hosted_rooms_only_and_needs_the_typed_name() {
+        let lines = council();
+        let hosted = |remove: Option<RemoveForm>| {
+            TEST_REMOVE.with(|r| *r.borrow_mut() = remove);
+            let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(rv(&lines, 0)), HashMap::new(), None, vec![], false, None);
+            TEST_REMOVE.with(|r| *r.borrow_mut() = None);
+            h
+        };
+        let h = hosted(None);
+        assert!(h.contains("id=\"remove-room\"") && !h.contains("id=\"remove-box\""), "a quiet link, no confirmation yet");
+        let mut f = RemoveForm { room_id: "pp-a-1".into(), name: "Alpha <b>".into(), members: 6, messages: 40, armed: true, cards_running: 1, sends_on: true, typed: String::new(), busy: false, error: None };
+        let h = hosted(Some(f.clone()));
+        assert!(h.contains("id=\"remove-box\"") && h.contains("6 members") && h.contains("cannot be undone") && h.contains("currently armed") && h.contains("1 linked card is still running"));
+        assert!(h.contains("id=\"remove-confirm\"") && h.contains("disabled"), "disabled until the name is typed");
+        assert!(!h.contains("Alpha <b>"), "the room name is escaped");
+        f.typed = "Alpha <b>".into();
+        let h = hosted(Some(f.clone()));
+        let at = h.find("id=\"remove-confirm\"").unwrap();
+        let tag_start = h[..at].rfind("<button").unwrap();
+        let tag = &h[tag_start..at + h[at..].find('>').unwrap()];
+        assert!(!tag.contains("disabled"), "enabled once typed: {tag}");
+        f.error = Some("Could not remove the room: Hermes refused".into());
+        assert!(hosted(Some(f)).contains("id=\"remove-error\""));
+        // a read-only Desktop mirror never offers it
+        let h = render_all_o(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: lines.clone(), omitted: Some(5) }, None, None, None, HashMap::new(), None, vec![], false, None);
+        assert!(!h.contains("remove-room"));
     }
 }
 

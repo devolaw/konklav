@@ -101,3 +101,14 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 - M1. A hosted room whose member's model has no credits: the summary page shows "Members having trouble" with the member, "out of credits or quota", how many turns failed in a row, since when, and what to do. A content-filter failure is listed too but marked intermittent.
 - M2. After two failed turns of a persistent cause the status line reads "The app is not starting new rounds: <member> … cannot run", the card shows "Resume rounds — I have fixed it", and no further automatic round is posted (check the room: no new "App round" lines). Messages you write yourself still go through.
 - M3. Fix the member's model in Hermes, press Resume: the next due round goes out. If the member still fails, ONE failure holds the rounds again. If the member speaks (a settled turn), the hold clears by itself.
+
+## Remove this room (Round 4d)
+- R1. Select a hosted room: a quiet "Remove this room…" link sits at the bottom of the room page (never for Desktop bot groups).
+- R2. Click it: a red box names the room, members, messages and id, lists the consequences (including "currently armed" and running linked cards) and keeps "Remove this room for good" disabled until you type the room's name exactly.
+- R3. Confirm: the room leaves the list, the page says "Removed “…”", `hermes` no longer lists it, the room is gone from `pp-app --show-config`'s allowlist and its state file is in `<data dir>/removed/`.
+- R4. If Hermes refuses, the box stays open with the reason and the room keeps being observed.
+
+## Stuck work (Round 5)
+- S1. A card the room waits on is `ready` with no worker for over an hour (Hermes shows "Ready for Nh with no worker"): the room page shows "Work the room is waiting on is stuck" with the card id, assignee, age and Hermes' sentence. A card that is merely slow (warning level) or `todo` is never listed.
+- S2. The council gets ONE round that names the stuck card ("Stuck linked work …", asking the Execution Manager to unblock it). No second round follows for the same card; if it recovers and gets stuck again it is reported again.
+- S3. "Carry on without it": the room stops waiting for that card (the next round goes out without the stuck-card notice), the board is untouched, the choice survives an app restart, and "Wait for it again" undoes it. If the card finishes later, its result still reaches the council.
