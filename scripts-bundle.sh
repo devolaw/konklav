@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 OUT="${1:-dist}"; APP="$OUT/Patch Parliament.app"
 VERSION=$(cargo metadata --no-deps --format-version 1 | python3 -c "import sys,json;print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='pp-app'))")
+# Always build into this repo's own target dir: a CARGO_TARGET_DIR left in the shell would build elsewhere and the next line would bundle a STALE binary.
+unset CARGO_TARGET_DIR
 cargo build -q --release -p pp-app
 rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp target/release/pp-app "$APP/Contents/MacOS/pp-app"
