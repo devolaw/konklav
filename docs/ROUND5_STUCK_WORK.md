@@ -36,3 +36,14 @@ health or the owner's release choice. The old app run had already recorded the s
 an idle room with a newly stuck card (no pending trigger) was filtered out as "nothing pending" before the engine ever ran. The scenario tests called `tick()` directly
 and missed it. Fix: `observe` reads the waited-for cards, treats an unreported stuck card as pending, and the signature now carries the stuck ids, released cards and
 reported cards. Three observer-level tests reproduce it (RED on the first build, GREEN now).
+
+## Second quiet period (2026-10-26): a request the member passed on
+With the fix above the room ran 35 rounds overnight, then went idle for 10 hours. At 00:00 the Chair wrote "@wizengamot-mcgonagall, release `t_1cbf42f9` now …" a moment
+before the round hit its message cap. The next continuation reached McGonagall, whose model answered `(pass)` (nothing *new* to say), so the cards stayed blocked, every
+member passed, and the app waited (no-change wait) for a result that could not come.
+- `pp_core::directive::open_requests`: a Chair message that *addresses* a member (`@handle,` / `@handle —` / a mention starting a line) among the newest 40 events, where that member
+  has sent no message since (a pass is not an answer). Newest request per member, at most 3 per round, never a peer's mention, an unknown handle, a self-mention or a mere reference.
+- At a round boundary the engine puts the open requests into the continuation root ("Requests still open … carry it out now, or say specifically why you cannot. Do not pass on it.")
+  and an open request bypasses the no-change wait and the work-in-flight hold. Told once per request (`requests_told`). The observer signature carries the open requests, so an
+  otherwise unchanged room is looked at again.
+- Checked against the real room log (713 events): finds exactly seq 701 → wizengamot-mcgonagall and nothing else.

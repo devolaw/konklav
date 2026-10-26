@@ -1,6 +1,7 @@
 //! Pure continuation core (no IO). Ported from the Patch Parliament plugin's controller/observer.
 pub mod catchup;
 pub mod digest;
+pub mod directive;
 pub mod done;
 pub mod engine;
 pub mod health;

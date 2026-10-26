@@ -36,8 +36,18 @@ pub struct StuckFact {
     pub reason: String,
 }
 
+/// A request the Chair made to a member that the member has not answered (the room log is the only source).
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequestFact {
+    pub handle: String,
+    pub seq: i64,
+    pub excerpt: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RootFacts {
+    /// Chair requests still waiting for an answer from the member asked (empty = none).
+    pub open_requests: Vec<RequestFact>,
     /// Linked cards the room is waiting on that look stuck (empty = none).
     pub stuck: Vec<StuckFact>,
     /// Ask the council to write owner questions as an `Ask-Owner:` line and not to restate settled points.
@@ -111,6 +121,14 @@ pub fn build_root_text(record: &BridgeRecord, facts: &RootFacts) -> Result<Strin
         for t in &facts.linked_tasks {
             l.push(format!("- task {}: {} — {}", t.id, t.status, clip(&t.title, 120)));
         }
+        l.push(String::new());
+    }
+    if !facts.open_requests.is_empty() {
+        l.push("Requests still open (read from the room log: the Chair asked these members to act and each has not spoken since; a pass does not carry out a request):".into());
+        for q in &facts.open_requests {
+            l.push(format!("- @{} — Chair, seq {}: \"{}\"", q.handle, q.seq, q.excerpt));
+        }
+        l.push("Each member named: carry it out now, or say specifically why you cannot. Do not pass on it.".into());
         l.push(String::new());
     }
     if !facts.stuck.is_empty() {

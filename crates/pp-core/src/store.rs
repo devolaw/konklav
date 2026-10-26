@@ -102,6 +102,7 @@ impl Store {
                 ignored_native_tasks: vec![],
                 released_cards: vec![],
                 stuck_notified: vec![],
+                requests_told: vec![],
                 pending_terminals: vec![],
                 pending_board_events: vec![],
                 stop_hold: false,

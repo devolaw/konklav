@@ -44,7 +44,7 @@ pub enum ObserveOutcome {
 /// `stuck` is the ids of linked cards that are stuck right now and not released: a card going stuck (or recovering) is a change in the
 /// facts even though no room or board event arrived, and the owner's release / wait-again choice is one too. Without them an unchanged
 /// room would never be looked at again and the stuck card would hold it for good.
-pub fn signature(key: &str, r: &BridgeRecord, gate_open: bool, stuck: &[String]) -> String {
+pub fn signature(key: &str, r: &BridgeRecord, gate_open: bool, stuck: &[String], open_reqs: &[String]) -> String {
     let mut terms: Vec<&str> = r.pending_terminals.iter().map(|t| t.event_id.as_str()).collect();
     terms.sort();
     let mut boards: Vec<i64> = r.pending_board_events.iter().map(|e| e.id).collect();
@@ -57,7 +57,9 @@ pub fn signature(key: &str, r: &BridgeRecord, gate_open: bool, stuck: &[String])
     released.sort();
     let mut notified = r.stuck_notified.clone();
     notified.sort();
-    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled, gate_open, r.rounds_granted, stuck, released, notified]).to_string()
+    let mut open_reqs = open_reqs.to_vec();
+    open_reqs.sort();
+    json!([key, terms, boards, r.latest_human_seq, r.latest_stop_seq, enrolled, gate_open, r.rounds_granted, stuck, released, notified, open_reqs]).to_string()
 }
 
 fn allows_decisions(o: Ownership) -> bool {
@@ -118,6 +120,12 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             vec![]
         };
         let fresh_stuck = stuck.iter().any(|id| !rec.stuck_notified.contains(id));
+        // Chair requests the asked member never answered (only looked at while a round boundary is waiting to be decided).
+        let open_reqs: Vec<String> = if rec.pending_terminals.is_empty() {
+            vec![]
+        } else {
+            crate::directive::open_requests(&caught.events, &rec.chair_member_id, &rec.requests_told).iter().map(|q| q.key()).collect()
+        };
         let pending = rec.pending_terminals.len() + rec.pending_board_events.len() > 0 || fresh_stuck;
         if !rec.armed || rec.stop_hold || !pending {
             self.persist_now();
@@ -143,7 +151,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             self.persist_now();
             return ObserveOutcome::WaitingNative;
         }
-        let sig = signature(&key, &rec, gate_open, &stuck);
+        let sig = signature(&key, &rec, gate_open, &stuck, &open_reqs);
         if rec.observer.as_ref().and_then(|o| o.attempted_signature.as_ref()) == Some(&sig) {
             return ObserveOutcome::Unchanged;
         }
@@ -272,6 +280,21 @@ mod tests {
         assert!(r.release_card("t1", true));
         let o = r.observe(Ownership::ProcessLock, true).await;
         assert!(matches!(o, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "a released card no longer holds the round: {o:?}");
+    }
+
+    #[test]
+    fn the_signature_moves_with_stuck_cards_release_choices_and_open_requests() {
+        let r = crate::testutil::record("g1", "m");
+        let base = signature("k", &r, true, &[], &[]);
+        assert_ne!(base, signature("k", &r, true, &["t1".into()], &[]));
+        assert_ne!(base, signature("k", &r, true, &[], &["e1:m-x".into()]));
+        let mut released = r.clone();
+        released.released_cards.push("t1".into());
+        assert_ne!(base, signature("k", &released, true, &[], &[]));
+        let mut told = r.clone();
+        told.stuck_notified.push("t1".into());
+        assert_ne!(base, signature("k", &told, true, &[], &[]));
+        assert_eq!(base, signature("k", &r, true, &[], &[]), "unchanged facts, unchanged signature");
     }
 
     #[tokio::test]

@@ -279,6 +279,9 @@ pub struct BridgeRecord {
     /// Stuck cards the council has already been told about (one round per stuck card, not one per tick). Absent until used.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub stuck_notified: Vec<String>,
+    /// Chair requests (`event:member` keys) already put to the council as "still open". Absent from the file until used.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub requests_told: Vec<String>,
     #[serde(default)]
     pub pending_terminals: Vec<PendingTerminal>,
     #[serde(default)]

@@ -14,7 +14,7 @@ use crate::catchup::{CatchUpAcc, CatchUpRead};
 use crate::done::{evaluate_chair_done, latest_genuine_human, DoneVerdict};
 use crate::model::*;
 use crate::root::{
-    build_root_text, continuation_question, latest_chair_ref, LinkedTask, RoomRef, RootFacts, StuckFact,
+    build_root_text, continuation_question, latest_chair_ref, LinkedTask, RequestFact, RoomRef, RootFacts, StuckFact,
 };
 use crate::store::Store;
 use pp_contracts::{BoardEventRow, BoardTaskRow, DriverStatus, RoomEvent};
@@ -875,6 +875,8 @@ impl<C: Clock> Engine<C> {
                     && !rec.released_cards.contains(id)
             });
         let actionable = !rec.pending_board_events.is_empty();
+        // A request the Chair made that the member never answered (see `directive`): only meaningful at a boundary, and told once.
+        let fresh_reqs = !crate::directive::open_requests(&ctx.catchup.events, &rec.chair_member_id, &rec.requests_told).is_empty();
 
         // 6. Trigger selection + coalescing (A+B → ONE root).
         let settled: Vec<&PendingTerminal> = rec.pending_terminals.iter().filter(|t| t.status == EpisodeStatus::Settled).collect();
@@ -894,12 +896,14 @@ impl<C: Clock> Engine<C> {
             let sig = last.event_id.clone();
             if !actionable
                 && !fresh_stuck
+                && !fresh_reqs
                 && rec.no_change_wait.as_ref().is_some_and(|w| w.decision_root_signature == sig && w.since_seq == rec.room_cursor)
             {
                 return self.hold(b, Some(HoldReason::NoChangeWait), "Council idle — no new decision; waiting for input or a linked result.");
             }
             if !actionable
                 && !fresh_stuck
+                && !fresh_reqs
                 && last.discussion_event_id.as_ref().is_some_and(|d| issued_set.contains(d.as_str()))
                 && !last.had_substantive_contribution
             {
@@ -907,14 +911,14 @@ impl<C: Clock> Engine<C> {
                 self.update(b, |r| r.no_change_wait = Some(NoChangeWait { decision_root_signature: sig, since_seq: since }));
                 return self.hold(b, Some(HoldReason::NoChangeWait), "Council idle — no new decision; waiting for input or a linked result.");
             }
-            if work_in_flight && !actionable {
+            if work_in_flight && !actionable && !fresh_reqs {
                 return self.hold(b, Some(HoldReason::WorkInFlight), "Waiting for linked work result before a decision root.");
             }
             let reason = if actionable { RootReason::Combined } else { RootReason::EpisodeSettledDecision };
             return self.emit_root(b, reason, ctx, latest_human);
         }
         // bounded with unresolved target
-        if work_in_flight && !actionable {
+        if work_in_flight && !actionable && !fresh_reqs {
             return self.hold(b, Some(HoldReason::WorkInFlight), "Bounded episode; linked work in flight — waiting for a result rather than producing empty chat.");
         }
         let reason = if actionable { RootReason::Combined } else { RootReason::EpisodeBoundedContinuation };
@@ -951,12 +955,14 @@ impl<C: Clock> Engine<C> {
         }
         let now_secs = self.clock.now_ms() as f64 / 1000.0;
         let stuck_now = stuck_unreleased(&rec, &stuck_all(&rec, ctx, now_secs));
+        let open_reqs = crate::directive::open_requests(&ctx.catchup.events, &rec.chair_member_id, &rec.requests_told);
         let mut source_ids: Vec<String> = rec
             .pending_terminals
             .iter()
             .map(|t| t.event_id.clone())
             .chain(rec.pending_board_events.iter().map(|e| format!("board:{}:{}:{}", e.task_id, e.id, e.kind)))
             .chain(stuck_now.iter().map(|s| format!("{STUCK_SOURCE_PREFIX}{}", s.task_id)))
+            .chain(open_reqs.iter().map(|q| format!("{REQUEST_SOURCE_PREFIX}{}", q.key())))
             .collect();
         source_ids.sort();
         let tkey = TriggerKey {
@@ -969,6 +975,7 @@ impl<C: Clock> Engine<C> {
         let events = &ctx.catchup.events;
         let skip = events.len().saturating_sub(8);
         let facts = RootFacts {
+            open_requests: open_reqs.iter().map(|q| RequestFact { handle: q.handle.clone(), seq: q.seq, excerpt: q.excerpt.clone() }).collect(),
             stuck: stuck_now
                 .iter()
                 .map(|s| StuckFact {
@@ -1038,10 +1045,21 @@ impl<C: Clock> Engine<C> {
                     .iter()
                     .filter_map(|s| s.strip_prefix(STUCK_SOURCE_PREFIX).map(str::to_string))
                     .collect();
+                let reqs_told: Vec<String> = intent
+                    .trigger_key
+                    .source_event_ids
+                    .iter()
+                    .filter_map(|s| s.strip_prefix(REQUEST_SOURCE_PREFIX).map(str::to_string))
+                    .collect();
                 self.update(b, |r| {
                     r.no_change_wait = None;
                     r.pending_terminals.clear();
                     r.pending_board_events.clear();
+                    for k in reqs_told {
+                        if !r.requests_told.contains(&k) {
+                            r.requests_told.push(k);
+                        }
+                    }
                     for id in told {
                         if !r.stuck_notified.contains(&id) {
                             r.stuck_notified.push(id);
@@ -1109,6 +1127,8 @@ pub fn parse_linkage_marker(body: &str) -> Option<LinkageMarker> {
 
 /// Prefix of the trigger-key source ids that stand for "this stuck card was told to the council".
 const STUCK_SOURCE_PREFIX: &str = "stuck:";
+/// Same for "this open Chair request was put to the council".
+const REQUEST_SOURCE_PREFIX: &str = "req:";
 
 /// Every enrolled card that is stuck right now (released or not).
 fn stuck_all(rec: &BridgeRecord, ctx: &DecideCtx<'_>, now_secs: f64) -> Vec<crate::stuck::StuckCard> {

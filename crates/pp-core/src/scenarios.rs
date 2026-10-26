@@ -1256,3 +1256,36 @@ async fn stuck_view_lists_the_stuck_card_with_its_released_flag() {
     h.runner.release_card("t1", true);
     assert!(h.runner.stuck_view(&tasks)[0].1);
 }
+
+// ───────────── open Chair requests (found on Absolute Development: "McGonagall, release the card now" was answered with a pass; the room idled for 10 hours) ─────────────
+
+#[tokio::test]
+async fn a_known_member_who_passed_on_the_chairs_request_is_asked_again_in_the_next_round_exactly_once() {
+    let mut h = h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "staged both cards")]);
+    assert!(h.tick().await.appended.is_some());
+    h.settle("settled", &[(CHAIR, "GREEN.\n\n@mbpeer0000000000000001, release `t_1cbf42f9` now.")]); // the member passes (no message)
+    let r = h.tick().await;
+    let root = r.appended.unwrap_or_else(|| panic!("a request the member never answered must not end in silence; hold={:?}", r.hold));
+    assert!(root.text.contains("Requests still open"), "{}", root.text);
+    assert!(root.text.contains("@mbpeer0000000000000001 — Chair, seq") && root.text.contains("release `t_1cbf42f9` now"), "{}", root.text);
+    assert!(root.text.contains("Do not pass on it."));
+    assert_eq!(h.rec().requests_told.len(), 1);
+    // not again for the same request, even after another silent round
+    h.settle("settled", &[]);
+    let again = h.tick().await;
+    assert!(again.appended.is_none(), "told once: {:?}", again.hold);
+}
+
+#[tokio::test]
+async fn an_answered_request_is_not_put_back() {
+    let mut h = h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "staged"), (CHAIR, "@mbpeer0000000000000001, release it"), (EM, "released")]);
+    let root = h.tick().await.appended.expect("decision root");
+    assert!(!root.text.contains("Requests still open"), "{}", root.text);
+    assert!(h.rec().requests_told.is_empty());
+}
