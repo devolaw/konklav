@@ -15,7 +15,7 @@ use tokio_tungstenite::tungstenite::Message;
 /// First frame is produced within ~0.3 s when events exist; later frames every 0.3 s.
 const FIRST_FRAME: Duration = Duration::from_millis(1200);
 const NEXT_FRAME: Duration = Duration::from_millis(900);
-const HTTP_T: Duration = Duration::from_secs(10);
+const HTTP_T: Duration = Duration::from_secs(45);
 
 #[derive(Clone)]
 pub struct KanbanBoardPort {

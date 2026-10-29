@@ -47,3 +47,13 @@ member passed, and the app waited (no-change wait) for a result that could not c
   and an open request bypasses the no-change wait and the work-in-flight hold. Told once per request (`requests_told`). The observer signature carries the open requests, so an
   otherwise unchanged room is looked at again.
 - Checked against the real room log (713 events): finds exactly seq 701 → wizengamot-mcgonagall and nothing else.
+
+## Third quiet period (2026-10-28 15:12 → 2026-10-29): the host was swapping
+Room events stopped at seq 1636 (round hit its message cap; Chair had ordered McGonagall to route Forge). The app was running, the driver lease was healthy and the open
+request (seq 1632) was detected, yet nothing was sent. Cause: the Mac was out of memory (swap 43 GB of 44 GB, load average ~300), and a healthy `hermes serve` needed
+**15-21 s** per `groups.state` (measured) while the app's read deadline was **10 s**.
+- Bug 1 (app): when the room read timed out *inside the decision*, the observer stored the failed attempt as "attempted signature"; every later poll then answered "unchanged"
+  and nothing was retried until some other fact moved. Fix: a decision that held for a read failure (CatchingUp / BoardGap / TickAborted) and sent nothing is not remembered;
+  the pass is `Incomplete`, so the normal back-off retries it. RED test: `a_decision_that_could_not_read_the_room_is_retried_not_remembered_as_attempted`.
+- Bug 2 (app): read deadline 10 s → 60 s (`READ_DEADLINE_MS`), Kanban HTTP 10 s → 45 s.
+- Not an app bug: the host itself. Free memory (VideoProc ffmpeg, the iOS Simulator runtimes, ~60 browser helpers) or the whole council slows down.

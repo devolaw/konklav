@@ -59,6 +59,9 @@ pub struct RoomState {
     pub lose_reply_next: bool,
     pub fail_reads: bool,
     pub fail_status: bool,
+    /// Number of status reads so far, and the (1-based) read that fails once: a read that works for the observer and times out inside the decision.
+    pub status_reads: usize,
+    pub fail_status_on_read: Option<usize>,
     pub reads: usize,
     pub stop_calls: usize,
     pub retry_calls: Vec<String>,
@@ -81,6 +84,8 @@ impl FakeRoom {
             lose_reply_next: false,
             fail_reads: false,
             fail_status: false,
+            status_reads: 0,
+            fail_status_on_read: None,
             reads: 0,
             stop_calls: 0,
             retry_calls: vec![],
@@ -198,8 +203,9 @@ impl RoomPort for FakeRoom {
     }
 
     async fn read_room_status(&self) -> Result<RoomStatus, PortError> {
-        let s = self.0.lock().unwrap();
-        if s.fail_status {
+        let mut s = self.0.lock().unwrap();
+        s.status_reads += 1;
+        if s.fail_status || s.fail_status_on_read == Some(s.status_reads) {
             return Err(PortError("state read failed (fixture)".into()));
         }
         Ok(RoomStatus {

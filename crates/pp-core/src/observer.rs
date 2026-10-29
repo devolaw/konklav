@@ -11,7 +11,8 @@ use serde_json::json;
 pub const BASE_DELAY_MS: u64 = 5_000;
 pub const MAX_DELAY_MS: u64 = 60_000;
 /// Per-read deadline the daemon applies around port calls.
-pub const READ_DEADLINE_MS: u64 = 10_000;
+/// A healthy server measured 15-21 s per `groups.state` while the host was swapping (load ~300); 10 s made every read fail.
+pub const READ_DEADLINE_MS: u64 = 60_000;
 
 /// Delay before the next observation: `failures == 0` => base; backs off on consecutive failures.
 pub fn next_delay_ms(failures: u32) -> u64 {
@@ -156,6 +157,12 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             return ObserveOutcome::Unchanged;
         }
         let result = self.tick().await;
+        // A decision that could not read the room or board (timeout, host under load) decided NOTHING: do not remember it as attempted,
+        // or every later poll would say "unchanged" and the room would stay frozen until some other fact moved.
+        if matches!(result.hold, Some(HoldReason::CatchingUp | HoldReason::BoardGap | HoldReason::TickAborted)) && result.appended.is_none() {
+            self.persist_now();
+            return ObserveOutcome::Incomplete;
+        }
         if let Some(r) = self.engine.store.record_mut(&b) {
             let disposition = match (&r.outstanding_root, r.disarm_reason) {
                 (Some(o), _) if o.outcome == RootOutcome::Refused => Disposition::Refused,
@@ -295,6 +302,24 @@ mod tests {
         told.stuck_notified.push("t1".into());
         assert_ne!(base, signature("k", &told, true, &[], &[]));
         assert_eq!(base, signature("k", &r, true, &[], &[]), "unchanged facts, unchanged signature");
+    }
+
+    #[tokio::test]
+    async fn a_decision_that_could_not_read_the_room_is_retried_not_remembered_as_attempted() {
+        // found live: the host was swapping, groups.state timed out inside the decision, and the failed attempt was stored as the attempted
+        // signature, so every later poll said "unchanged" and the room stayed frozen for a day.
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.settle("settled", &[(EM, "no decision")]);
+        let reads = room.with(|s| s.status_reads);
+        room.with(|s| s.fail_status_on_read = Some(reads + 2)); // observe's own read works, tick's read fails
+        let first = r.observe(Ownership::ProcessLock, true).await;
+        assert_eq!(first, ObserveOutcome::Incomplete, "{first:?}");
+        assert!(r.record().unwrap().observer.as_ref().unwrap().attempted_signature.is_none(), "a failed read is not an attempt");
+        let again = r.observe(Ownership::ProcessLock, true).await;
+        assert!(matches!(again, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "the next poll decides: {again:?}");
+        assert_eq!(room.send_count(), 1);
     }
 
     #[tokio::test]
