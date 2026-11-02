@@ -68,21 +68,50 @@ impl CatchUpAcc {
         !self.complete && !self.stalled && self.pages < MAX_PAGES
     }
 
+    /// Walk the authority records in the page from the owner we know: each `authority.lost` / `authority.claimed` must name the current owner as
+    /// `previous_gateway_id` and carry exactly epoch + 1. Returns the epochs passed through when the walk ends at the page's authority.
+    fn proven_chain(known: &RoomAuthorityRef, now: &pp_contracts::RoomAuthority, room_id: &str, events: &[RoomEvent]) -> Option<Vec<i64>> {
+        let mut evs: Vec<&RoomEvent> = events.iter().filter(|e| e.room_id == room_id && (e.kind == "authority.lost" || e.kind == "authority.claimed")).collect();
+        evs.sort_by_key(|e| e.seq);
+        let (mut gw, mut epoch) = (known.gateway_id.clone(), known.epoch);
+        let mut passed = vec![epoch];
+        for e in evs {
+            let s = |k: &str| e.payload.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            let (Some(new_gw), Some(new_epoch)) = (s("authority_gateway_id"), e.payload.get("authority_epoch").and_then(|v| v.as_i64())) else { continue };
+            if new_epoch <= epoch {
+                continue; // a record from before the owner we know
+            }
+            if new_epoch != epoch + 1 || s("previous_gateway_id").as_deref() != Some(gw.as_str()) {
+                return None;
+            }
+            gw = new_gw;
+            epoch = new_epoch;
+            passed.push(epoch);
+        }
+        (gw == now.gateway_id && epoch == now.epoch).then_some(passed)
+    }
+
     pub fn push(&mut self, page: &LogPage) -> Result<(), PageError> {
         self.pages += 1;
         let auth = page.authority.as_ref().ok_or(PageError::Malformed)?;
         if page.latest_seq < self.cursor {
             return Err(PageError::Malformed);
         }
+        let mut passed: Vec<i64> = vec![];
         if let Some(a) = &self.authority {
             if a.gateway_id != auth.gateway_id || a.epoch != auth.epoch {
-                return Err(PageError::AuthorityChanged);
+                // A move of the room's authority is accepted ONLY when the room's own log proves an unbroken hand-off chain from the owner we know
+                // (see `proven_chain`). Anything else (another lineage, a skipped epoch, no record in the log) stays "recovery needed".
+                match Self::proven_chain(a, auth, &self.room_id, &page.events) {
+                    Some(p) => passed = p,
+                    None => return Err(PageError::AuthorityChanged),
+                }
             }
         }
         let authority = RoomAuthorityRef { gateway_id: auth.gateway_id.clone(), epoch: auth.epoch };
         let mut consumed = self.cursor;
         for ev in &page.events {
-            let epoch_ok = ev.authority_epoch.is_none_or(|e| e == authority.epoch);
+            let epoch_ok = ev.authority_epoch.is_none_or(|e| e == authority.epoch || passed.contains(&e));
             if ev.room_id != self.room_id || ev.seq <= consumed || ev.event_id.is_empty() || !epoch_ok {
                 return Err(PageError::ForeignFact);
             }
@@ -197,5 +226,46 @@ mod tests {
         let mut e = user_msg(1, "a", "x");
         e.authority_epoch = Some(9);
         assert_eq!(a.push(&page(vec![e], 1, 1, false)), Err(PageError::ForeignFact));
+    }
+
+    fn lost_event(seq: i64, prev: &str, new: &str, epoch: i64) -> RoomEvent {
+        let mut e = user_msg(seq, &format!("auth{seq}"), "x");
+        e.kind = "authority.lost".into();
+        e.authority_epoch = Some(epoch);
+        e.payload = serde_json::json!({"authority_epoch": epoch, "authority_gateway_id": new, "previous_gateway_id": prev}).as_object().unwrap().clone();
+        e
+    }
+
+    fn auth_event(seq: i64, kind: &str, prev: &str, new: &str, epoch: i64) -> RoomEvent {
+        let mut e = user_msg(seq, &format!("auth{seq}"), "x");
+        e.kind = kind.into();
+        e.authority_epoch = Some(epoch);
+        e.payload = serde_json::json!({"authority_epoch": epoch, "authority_gateway_id": new, "previous_gateway_id": prev}).as_object().unwrap().clone();
+        e
+    }
+
+    #[test]
+    fn a_hand_off_chain_proven_by_the_log_is_followed_and_anything_else_still_needs_recovery() {
+        let known = || CatchUpAcc::new("room-1", 5, Some(RoomAuthorityRef { gateway_id: "g".into(), epoch: 1 }));
+        let pg = |ev: Vec<RoomEvent>, gw: &str, epoch: i64| { let n = 5 + ev.len() as i64; LogPage { events: ev, cursor: n, latest_seq: n, has_more: false, authority: Some(RoomAuthority { gateway_id: gw.into(), epoch }) } };
+        // one step
+        let mut a = known();
+        a.push(&pg(vec![auth_event(6, "authority.lost", "g", "g:store", 2)], "g:store", 2)).unwrap();
+        assert_eq!(a.finish().authority.unwrap().epoch, 2);
+        // two steps, back to the original gateway (what really happened: lost -> store -> claimed)
+        let mut a = known();
+        a.push(&pg(vec![auth_event(6, "authority.lost", "g", "g:store", 2), auth_event(7, "authority.claimed", "g:store", "g", 3)], "g", 3)).unwrap();
+        let r = a.finish();
+        assert!(r.complete && r.cursor == 7 && r.authority.as_ref().unwrap().epoch == 3 && r.authority.unwrap().gateway_id == "g");
+        // no record of it in the log
+        assert_eq!(known().push(&pg(vec![user_msg(6, "a", "x")], "g:store", 2)), Err(PageError::AuthorityChanged));
+        // record names a different previous owner
+        assert_eq!(known().push(&pg(vec![auth_event(6, "authority.lost", "other", "g:store", 2)], "g:store", 2)), Err(PageError::AuthorityChanged));
+        // skipped epoch
+        assert_eq!(known().push(&pg(vec![auth_event(6, "authority.lost", "g", "g:store", 3)], "g:store", 3)), Err(PageError::AuthorityChanged));
+        // chain does not end where the page says
+        assert_eq!(known().push(&pg(vec![auth_event(6, "authority.lost", "g", "evil", 2)], "g:store", 2)), Err(PageError::AuthorityChanged));
+        // broken chain (second link names a stranger)
+        assert_eq!(known().push(&pg(vec![auth_event(6, "authority.lost", "g", "g:store", 2), auth_event(7, "authority.claimed", "x", "g", 3)], "g", 3)), Err(PageError::AuthorityChanged));
     }
 }

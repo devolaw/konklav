@@ -57,3 +57,10 @@ request (seq 1632) was detected, yet nothing was sent. Cause: the Mac was out of
   the pass is `Incomplete`, so the normal back-off retries it. RED test: `a_decision_that_could_not_read_the_room_is_retried_not_remembered_as_attempted`.
 - Bug 2 (app): read deadline 10 s → 60 s (`READ_DEADLINE_MS`), Kanban HTTP 10 s → 45 s.
 - Not an app bug: the host itself. Free memory (VideoProc ffmpeg, the iOS Simulator runtimes, ~60 browser helpers) or the whole council slows down.
+
+## Fourth quiet period (2026-11-02): the room's authority moved
+Hermes restarted (18:41) and the room's authority went epoch 1 (`install:...`) -> 2 (`...:gateway-store`, `authority.lost`) -> 3 (back to `install:...`, `authority.claimed`).
+The app refuses any authority change ("recovery needed, no cursor reset"), so it sat in a permanent hold. The log itself proves the hand-off, so catch-up now follows an
+authority change **only** when the page carries an unbroken chain of `authority.lost` / `authority.claimed` records, each naming the owner we know as `previous_gateway_id`
+with epoch + 1, ending at the page's authority. Another lineage, a skipped epoch, a broken link or no record still means "recovery needed".
+Tested in `catchup::tests` (1-step, 2-step, 5 refusals) and live read-only against the real room (authority epoch 3, cursor 1638, decision reached).
