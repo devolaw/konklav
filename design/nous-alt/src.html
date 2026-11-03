@@ -1,0 +1,757 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Patch Parliament — Nous Alt redesign</title>
+<style>
+/*FONTS*/
+/* ───────── Nous Alt tokens (from hermes-agent apps/shared/src/theme-presets.ts, 'nous-alt') ───────── */
+:root{
+  --blue:#0053FD; --navy:#1540B1; --cream:#FFE6CB;
+  --mono:'Courier Prime','Courier New',ui-monospace,Menlo,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif;
+}
+[data-theme=dark]{
+  --bg:#0D2F86; --side:#09286F; --card:#12378F; --muted-bg:#183F9A;
+  --fg:#FFE6CB; --mut:#B5C7F3; --line:#3158AD; --line2:#234A9C;
+  --acc:#FFE6CB; --accfg:#0D2F86; --input:#0B2566;
+  --danger:#C0473A; --dangertx:#FFB3A6; --ok:#FFE6CB;
+  --ctl-bg:#071E57; --ctl-fg:#DCE6FF; --ctl-line:#1d3f93;
+}
+[data-theme=light]{
+  --bg:#F8FAFF; --side:#F3F7FF; --card:#FFFFFF; --muted-bg:#EAF0FF;
+  --fg:#17171A; --mut:#666678; --line:rgba(0,83,253,.24); --line2:rgba(0,83,253,.16);
+  --acc:#0053FD; --accfg:#FCFCFC; --input:#FFFFFF;
+  --danger:#C72E4D; --dangertx:#C72E4D; --ok:#0053FD;
+  --ctl-bg:#EEF2FB; --ctl-fg:#17171A; --ctl-line:rgba(0,83,253,.2);
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--ctl-bg);color:var(--fg);font:15px/1.5 var(--sans)}
+button{font:inherit;color:inherit;cursor:pointer}
+input,select,textarea{font:inherit;color:inherit}
+.stage{display:grid;grid-template-columns:1fr 340px;height:100vh}
+
+/* ───────── controls (prototype only, not part of the app) ───────── */
+.ctl{background:var(--ctl-bg);color:var(--ctl-fg);border-left:1px solid var(--ctl-line);overflow:auto;padding:18px 16px 40px;font:12px/1.45 var(--mono)}
+.ctl h2{font:700 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;margin:18px 0 8px;opacity:.7}
+.ctl h2:first-child{margin-top:0}
+.ctl .row{display:flex;flex-wrap:wrap;gap:5px}
+.ctl button{border:1px solid var(--ctl-line);background:transparent;padding:4px 8px;font:12px var(--mono);border-radius:0}
+.ctl button:hover{border-color:currentColor}
+.ctl button.on{background:var(--ctl-fg);color:var(--ctl-bg);border-color:var(--ctl-fg)}
+.ctl .grp{opacity:.55;font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;margin:10px 0 4px;width:100%}
+.insp{border-top:1px solid var(--ctl-line);margin-top:6px}
+.insp div{display:flex;gap:8px;padding:3px 0;border-bottom:1px solid var(--ctl-line)}
+.insp .s{width:12px;flex:none}
+.insp .n{flex:1}
+.insp .w{opacity:.6;max-width:50%;text-align:right}
+.insp .hid .n{opacity:.55;text-decoration:line-through}
+.ctl p{opacity:.7;margin:6px 0}
+
+/* ───────── app ───────── */
+.app{display:grid;grid-template-columns:272px 1fr;height:100vh;background:var(--bg);position:relative;overflow:hidden}
+.rail{background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+.brand{padding:22px 20px 16px;font:700 12px var(--mono);letter-spacing:.2em;text-transform:uppercase;line-height:1.35}
+.brand i{display:block;font-style:normal;opacity:.6;font-weight:400;letter-spacing:.14em;font-size:10.5px;margin-top:2px}
+.engine{margin:0 14px 10px;padding:9px 12px;background:var(--danger);color:#fff;font:700 11px var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.engine.soft{background:transparent;border:1px dashed var(--line);color:var(--fg)}
+.rooms{flex:1;overflow:auto;padding:4px 0}
+.room{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:12px 20px 12px 17px;border-left:3px solid transparent;cursor:pointer}
+.room:hover{background:var(--muted-bg)}
+.room.sel{border-left-color:var(--acc);background:var(--card)}
+.room .nm{font:700 16px/1.2 var(--mono);letter-spacing:-.01em}
+.room .sub{grid-column:1;font:11px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--mut)}
+.room .mk{grid-row:1/3;grid-column:2;align-self:center;font:700 12px var(--mono);min-width:22px;text-align:center}
+.mk.n{background:var(--acc);color:var(--accfg);padding:2px 6px}
+.mk.dot{width:9px;height:9px;border-radius:50%;background:var(--acc);min-width:0;padding:0;animation:pulse 2s infinite}
+.mk.hold{border:2px solid var(--acc);width:11px;height:11px;min-width:0;padding:0}
+@keyframes pulse{50%{opacity:.25}}
+.railnote{padding:6px 20px;font:12px var(--mono);color:var(--mut)}
+.railfoot{padding:14px 20px 18px;border-top:1px solid var(--line)}
+.linkbtn{background:none;border:0;padding:0;font:700 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--fg);text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px}
+.linkbtn:hover{color:var(--acc)}
+.linkbtn.sm{font-size:11px;letter-spacing:.1em;font-weight:400}
+.linkbtn.danger{color:var(--dangertx)}
+
+.main{display:flex;flex-direction:column;min-width:0;min-height:0;position:relative}
+.scroll{flex:1;overflow:auto;padding:0 44px 40px}
+.wrap{max-width:860px}
+.hdr{padding:30px 0 0}
+.kick{font:700 11px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--mut);display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+.kick .tag{border:1px solid var(--line);padding:1px 7px;color:var(--fg)}
+.kick .tag.solid{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.title{font:700 46px/1.02 var(--mono);letter-spacing:-.035em;margin:10px 0 12px;word-break:break-word}
+.statusrow{display:flex;gap:24px;align-items:flex-start;justify-content:space-between}
+.statusline{font:400 18px/1.4 var(--sans);max-width:560px}
+.statusline b{font-weight:700}
+.hact{display:flex;gap:10px;align-items:center;flex:none;padding-top:2px}
+
+.btn{border:2px solid var(--acc);background:transparent;color:var(--fg);padding:9px 16px;font:700 12px var(--mono);letter-spacing:.12em;text-transform:uppercase;border-radius:0;white-space:nowrap}
+.btn:hover{background:var(--muted-bg)}
+.btn.pri{background:var(--acc);color:var(--accfg)}
+.btn.pri:hover{filter:brightness(1.08)}
+.btn.sm{padding:5px 11px;font-size:11px}
+.btn.danger{border-color:var(--danger);color:var(--dangertx)}
+.btn.danger.pri{background:var(--danger);color:#fff}
+.btn:focus-visible,.linkbtn:focus-visible,.tab:focus-visible,.room:focus-visible{outline:2px solid var(--acc);outline-offset:3px}
+
+.tabs{display:flex;gap:30px;margin-top:26px;border-bottom:1px solid var(--line)}
+.tab{background:none;border:0;border-bottom:4px solid transparent;margin-bottom:-1px;padding:10px 0 9px;font:700 12px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--mut)}
+.tab:hover{color:var(--fg)}
+.tab.on{color:var(--fg);border-bottom-color:var(--acc)}
+.tab sup{font-size:10px;margin-left:4px;letter-spacing:0}
+
+.body{padding-top:26px;display:flex;flex-direction:column;gap:22px}
+.lbl{font:700 11px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--mut);display:flex;align-items:center;gap:12px;margin-bottom:10px}
+.lbl::after{content:'';flex:1;height:1px;background:var(--line)}
+.lbl.em{color:var(--fg)}
+
+/* attention blocks: the only loud things on the page */
+.hot{background:var(--acc);color:var(--accfg);padding:20px 22px}
+.hot .lbl{color:var(--accfg);opacity:.85}
+.hot .lbl::after{background:currentColor;opacity:.35}
+.hot .btn{border-color:var(--accfg);color:var(--accfg)}
+.hot .btn:hover{background:rgba(127,127,127,.18)}
+.hot .btn.pri{background:var(--accfg);color:var(--acc)}
+.hot .linkbtn{color:var(--accfg)}
+.hot .mut{color:inherit;opacity:.72}
+.ask+.ask{border-top:1px solid currentColor;margin-top:16px;padding-top:16px;border-color:rgba(127,127,127,.4)}
+.ask .who{font:700 12px var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.ask .q{font:700 22px/1.3 var(--mono);letter-spacing:-.02em;margin:6px 0 12px;white-space:pre-wrap}
+.btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.mut{color:var(--mut);font-size:13px}
+.mono{font-family:var(--mono)}
+.confirm{border:2px solid currentColor;padding:12px 14px;margin:0 0 12px}
+.confirm .t{font:700 15px/1.4 var(--mono);margin:4px 0 12px}
+
+.alert{border:2px solid var(--fg);padding:18px 22px}
+.alert.warn{border-style:dashed}
+.alert h3{margin:0 0 6px;font:700 20px/1.2 var(--mono);letter-spacing:-.02em}
+.alert p{margin:0 0 12px;max-width:620px}
+.alert .item{border-top:1px solid var(--line);padding:10px 0}
+.alert .item:first-of-type{border-top:0}
+.alert .item b{font-family:var(--mono)}
+
+.brief .sum{font:400 21px/1.45 var(--sans);letter-spacing:-.005em;max-width:700px}
+.brief ul{list-style:none;margin:16px 0 8px;padding:0;border-top:1px solid var(--line)}
+.brief li{display:grid;grid-template-columns:130px 1fr;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}
+.brief li .k{font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut);padding-top:3px}
+.meta{font:12px var(--mono);color:var(--mut);display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.chip{display:inline-block;font:700 10.5px var(--mono);letter-spacing:.12em;text-transform:uppercase;border:1px solid var(--fg);padding:1px 7px}
+.chip.solid{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.chip.dash{border-style:dashed}
+.chip.bad{background:var(--danger);color:#fff;border-color:var(--danger)}
+
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0;border:1px solid var(--line)}
+.stat{padding:14px 18px;border-right:1px solid var(--line)}
+.stat:last-child{border-right:0}
+.stat .v{font:700 34px/1 var(--mono);letter-spacing:-.04em;margin-top:6px}
+.stat .v small{font-size:15px;opacity:.6;letter-spacing:0}
+.stat.full{background:var(--acc);color:var(--accfg)}
+.stat.full .lbl,.stat.full .sub{color:var(--accfg)}
+.stat.full .btn{border-color:var(--accfg);color:var(--accfg)}
+.stat.full .btn.pri{background:var(--accfg);color:var(--acc)}
+.stat.full .bar{background:rgba(127,127,127,.35)}.stat.full .bar i{background:var(--accfg)}
+.bar{height:6px;background:var(--line2);margin-top:10px}
+.bar i{display:block;height:100%;background:var(--acc)}
+.bar.full i{background:var(--danger)}
+.sub{font:12px var(--mono);color:var(--mut);margin-top:6px}
+
+details.disc{border-top:1px solid var(--line)}
+details.disc:last-of-type{border-bottom:1px solid var(--line)}
+details.disc summary{cursor:pointer;list-style:none;padding:12px 0;font:700 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;display:flex;justify-content:space-between}
+details.disc summary::after{content:'+';font-size:16px;line-height:1}
+details.disc[open] summary::after{content:'–'}
+details.disc .rows{padding:0 0 12px}
+.drow{display:flex;gap:10px;align-items:baseline;padding:5px 0;font-size:14px;flex-wrap:wrap}
+
+.empty{padding:70px 0;max-width:560px}
+.empty .big{font:700 44px/1.05 var(--mono);letter-spacing:-.04em;margin:0 0 14px}
+.empty p{font:18px/1.45 var(--sans);margin:0 0 22px;color:var(--mut)}
+.err{color:var(--dangertx);font:13px var(--mono);word-break:break-word}
+
+/* transcript */
+.filters{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.fchip{border:1px solid var(--line);background:transparent;padding:4px 11px;font:700 11px var(--mono);letter-spacing:.1em;text-transform:uppercase}
+.fchip.on{background:var(--acc);color:var(--accfg);border-color:var(--acc)}
+.fchip.off{text-decoration:line-through;opacity:.55}
+.msg{padding:16px 0 16px 18px;border-top:1px solid var(--line);border-left:3px solid transparent;margin-left:-21px;padding-left:18px}
+.msg.chair{border-left-color:var(--acc)}
+.msg.asks{border-left-color:var(--acc);background:var(--muted-bg)}
+.msg.hl{outline:2px solid var(--acc);outline-offset:-2px}
+.msg .who{font:700 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.msg .who .t{font-weight:400;color:var(--mut);letter-spacing:.04em;text-transform:none}
+.msg .tx{margin-top:6px;max-width:700px}
+.msg.user .who{color:var(--mut)}
+.msg.auto{opacity:.7;padding-top:9px;padding-bottom:9px}
+.msg.auto .line{font:12px var(--mono);display:flex;gap:10px;align-items:center}
+.newmark{margin:14px 0 0 -21px;padding:7px 12px;background:var(--acc);color:var(--accfg);font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase}
+
+/* observer tab */
+.kv{border-top:1px solid var(--line)}
+.kv div{display:grid;grid-template-columns:170px 1fr;gap:14px;padding:9px 0;border-bottom:1px solid var(--line)}
+.kv .k{font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut);padding-top:3px}
+.field{display:grid;grid-template-columns:170px 1fr;gap:14px;align-items:center;margin:0 0 12px}
+.field .k{font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
+select,input[type=text],textarea{background:var(--input);border:2px solid var(--line);padding:9px 11px;width:100%;border-radius:0}
+select:focus,input[type=text]:focus,textarea:focus{outline:none;border-color:var(--acc)}
+.code{font:12px var(--mono);word-break:break-all;background:var(--input);border:1px dashed var(--line);padding:9px 11px;user-select:all}
+.zone{border-top:2px solid var(--danger);padding-top:14px;margin-top:10px}
+
+/* composer */
+.compose{border-top:1px solid var(--line);padding:14px 44px;display:flex;gap:10px;background:var(--side)}
+.compose textarea{flex:1;resize:none;height:46px;font:15px/1.4 var(--sans)}
+.compose .btn{align-self:stretch}
+
+/* forms / modals */
+.form .row{margin:0 0 18px}
+.form h1{font:700 40px/1.05 var(--mono);letter-spacing:-.035em;margin:10px 0 18px}
+.mrow{display:grid;grid-template-columns:2fr 1fr 1.3fr auto;gap:8px;margin-bottom:8px;align-items:center}
+.check{display:grid;grid-template-columns:26px 1fr;gap:12px;align-items:start;margin:0 0 14px;cursor:pointer}
+.check input{appearance:none;width:22px;height:22px;border:2px solid var(--acc);background:transparent;margin:2px 0 0;display:grid;place-items:center;cursor:pointer}
+.check input:checked{background:var(--acc)}
+.check input:checked::after{content:'';width:9px;height:5px;border-left:3px solid var(--accfg);border-bottom:3px solid var(--accfg);transform:rotate(-45deg) translate(1px,-1px)}
+.check b{font:700 14px var(--mono);display:block}
+.note{border-left:4px solid var(--acc);padding:6px 14px;margin:0 0 18px;color:var(--fg);font-size:14px}
+.hint{font:13px var(--mono);color:var(--mut)}
+.scrim{position:absolute;inset:0;background:rgba(3,10,34,.62);display:grid;place-items:center;z-index:20}
+.sheet{background:var(--bg);border:2px solid var(--acc);padding:26px 28px;width:560px;max-width:92%}
+.sheet h2{font:700 28px/1.1 var(--mono);letter-spacing:-.03em;margin:0 0 10px}
+.sheet ul{margin:8px 0 14px;padding-left:20px}
+.toast{position:absolute;left:50%;bottom:92px;transform:translateX(-50%);background:var(--acc);color:var(--accfg);padding:10px 18px;font:700 12px var(--mono);letter-spacing:.1em;text-transform:uppercase;z-index:30}
+.starting{display:flex;gap:6px;margin-top:18px}
+.starting i{width:14px;height:14px;background:var(--acc);animation:pulse 1.2s infinite}
+.starting i:nth-child(2){animation-delay:.2s}.starting i:nth-child(3){animation-delay:.4s}
+</style>
+</head>
+<body>
+<div class="stage">
+  <div id="app" class="app"></div>
+  <aside id="ctl" class="ctl"></aside>
+</div>
+<script>
+'use strict';
+/* ═════════════════════════════════════════════════════════════════════════
+   Patch Parliament — state-driven UI prototype.
+   The UI is a pure function of state. Every optional element is registered in
+   REG with the exact condition that makes it usable; when the condition is
+   false the element is NOT rendered (never greyed out). The inspector on the
+   right lists, for the page in view, what is shown and why the rest is hidden.
+   ═════════════════════════════════════════════════════════════════════════ */
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const rich=s=>esc(s).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+const $=s=>document.querySelector(s);
+const plural=(n,w)=>n+' '+w+(n===1?'':'s');
+const slug=s=>s.toLowerCase().trim().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');
+
+/* ───────── fixtures ───────── */
+function fixtures(){
+  const msgsA=[
+    {seq:1,a:'You',user:1,t:'14:02',text:'Decide whether 0.9.2 ships Friday, and what must be true before it does.'},
+    {seq:2,a:'Chair',chair:1,t:'14:06',verdict:'YELLOW',text:'**YELLOW — not yet.** Notarisation has not run and the rollback plan is missing. Scout, own the rollback plan. Forge, start notarisation.'},
+    {seq:3,a:'Scout',t:'14:19',long:1,words:212,head:'Rollback plan: keep 0.9.1 signed and one click away',text:'Rollback plan: keep 0.9.1 signed and one click away. If the new build fails the launch check on any machine, the updater feed is pointed back at 0.9.1 within five minutes. Steps: 1) freeze the feed, 2) swap the manifest, 3) verify with the smoke command, 4) tell the room. The feed lives behind the signing key so only the Execution Manager can swap it; I have asked for a second key holder. Risks: users who already updated stay on 0.9.2 until the next release, so the hot-fix path must stay short. I recommend we rehearse the swap once before Friday and record the timing here.'},
+    {seq:4,a:'Patch Parliament',user:1,auto:1,t:'14:31',head:'Round 2 — cards finished, asking the council to continue',text:'Pending linked-work milestones: task t_5ecd3019 completed.'},
+    {seq:5,a:'Forge',t:'14:48',cards:1,text:'Notarisation submitted for build 412. Card **t_5ecd3019** is running; Apple usually answers within 20 minutes.'},
+    {seq:6,a:'Execution Manager',t:'15:10',cards:1,text:'Release notes drafted on card **t_91a0be22**. Waiting on the rollback rehearsal before I tag.'},
+    {seq:7,a:'Chair',chair:1,t:'15:22',verdict:'GREEN',text:'**GREEN — go ahead with the signed build.** Friday stands if notarisation passes and the rollback rehearsal is logged.'},
+    {seq:8,a:'Scout',t:'15:31',text:'@Dino — one thing only you can decide: ship the unsigned fallback if notarisation is late? Options: **Wait** / **Ship unsigned**.',asks:1},
+    {seq:9,a:'Forge',t:'15:34',text:'@Dino logged. I will not touch the feed until you answer.',asks:1},
+  ];
+  const ask1={id:1,seq:8,who:'Scout',q:'Ship the unsigned fallback if notarisation is late?',options:['Wait','Ship unsigned'],waiting:'3 min',reminders:0};
+  const ask2={id:2,seq:9,who:'Forge',q:'May Forge swap the updater feed after the rehearsal?',options:[],waiting:'1 min',reminders:1,explicit:1};
+  return {ask1,ask2,rooms:[
+  {id:'hosted:a',name:'Release council',kind:'hosted',members:4,memberNames:['Chair','Execution Manager','Scout','Forge'],
+   armed:true,paused:false,sends:true,chair:'Chair',board:'parliament-release-council',
+   asks:[],mentions:0,unread:0,words:0,
+   briefing:{summary:'The council agreed to ship the signed build on Friday. Execution Manager is closing the last two cards; nothing else blocks the release.',
+     points:[['Decided','Ship Friday, signed build only.'],['In progress','Notarisation (t_5ecd3019) and release notes (t_91a0be22).'],['Open','Rollback rehearsal not yet logged.']],
+     when:'12 min',at:'03-11-2026 18:58',stale:false,since:2},
+   askChair:'idle',askAgo:'',
+   rounds:{used:7,cap:20,by:10},
+   trouble:null,stuck:[],stalled:null,
+   verdict:{kind:'GREEN',detail:'Go ahead with the signed build.',when:'12 min'},
+   sent:[{n:3,at:'03-11-2026 18:41',why:'Cards finished — next round',outcome:'delivered'},{n:2,at:'03-11-2026 17:12',why:'Chair asked for the rollback plan',outcome:'delivered'},{n:1,at:'03-11-2026 16:30',why:'First follow-up',outcome:'delivered'}],
+   decisions:[{k:'GREEN',d:'Go ahead with the signed build.',w:'12 min'},{k:'YELLOW',d:'Not yet — notarisation and rollback missing.',w:'1 h'}],
+   cards:[{id:'t_5ecd3019',title:'Notarise build 412',status:'running'},{id:'t_91a0be22',title:'Release notes',status:'running'},{id:'t_7710c3d1',title:'Tag 0.9.2',status:'queued'}],
+   mentioned:['t_c0ffee12'],msgs:msgsA,markerSeq:7},
+  {id:'hosted:b',name:'Docs sweep',kind:'hosted',members:3,memberNames:['Chair','Scribe','Editor'],
+   armed:false,paused:false,sends:false,chair:'Chair',board:'',asks:[],mentions:0,unread:0,words:0,briefing:null,askChair:'idle',
+   rounds:{used:0,cap:20,by:10},trouble:null,stuck:[],stalled:null,verdict:null,sent:[],decisions:[],cards:[],mentioned:[],
+   msgs:[{seq:1,a:'You',user:1,t:'09:12',text:'Sweep the README and the manual-test doc for stale commands.'},{seq:2,a:'Scribe',t:'09:20',text:'Found 6 stale commands in MANUAL_TESTS. Listing them in the next message.'}],markerSeq:null},
+  {id:'mirror:z',name:'Billing audit',kind:'mirror',members:5,memberNames:[],omitted:12,
+   armed:false,sends:false,asks:[],unread:0,briefing:null,
+   msgs:[{seq:1,a:'Auditor',t:'11:00',text:'Mirror starts here; earlier messages are not synced.'},{seq:2,a:'Ledger',t:'11:14',text:'Three invoices disagree with the rate card. Details attached in the Desktop group.'},{seq:3,a:'Auditor',t:'11:20',text:'Agreed. I will hold the report until Dino has looked.'}],markerSeq:null},
+]}}
+
+/* ───────── state ───────── */
+let S;
+function freshState(theme){
+  const f=fixtures();
+  return {theme:theme||(S&&S.theme)||'dark',engine:'ok',rooms:f.rooms,ask1:f.ask1,ask2:f.ask2,sel:'hosted:a',form:null,tab:'summary',modal:null,
+    draft:'',filter:'all',hidden:[],expanded:[],confirm:null,toast:'',scen:'working',hl:null,
+    ui:{askConfirm:false,retryConfirm:false,briefConfirm:false,openT:false}};
+}
+const room=()=>S.rooms.find(r=>r.id===S.sel);
+const A=()=>S.rooms.find(r=>r.id==='hosted:a');
+
+/* ───────── context + visibility registry ───────── */
+function ctx(){
+  const r=room()||null;const up=S.engine==='ok';const hosted=!!r&&r.kind==='hosted';const mirror=!!r&&r.kind==='mirror';
+  const held=!!r&&hosted&&(!!r.stalled||(r.trouble&&r.trouble.held));
+  const page=S.form?'form':!r?'none':mirror?'transcript':S.tab;
+  return {up,r,hosted,mirror,held,page,engine:S.engine};
+}
+const sendsOk=c=>c.hosted&&c.r.sends&&c.up;
+const REG={};
+function reg(id,label,pages,f,why){REG[id]={id,label,pages,f,why}}
+const vis=id=>REG[id].f(ctx());
+reg('rail.new','+ New room',['any'],c=>c.up&&!(S.form&&S.form.mode==='new'),c=>c.up?'Already creating one':'Hermes is not connected');
+reg('rail.list','Room list',['any'],c=>c.up&&S.rooms.length>0,c=>c.up?'No rooms yet':'Hermes is not connected');
+reg('hdr.tabs','Summary / Transcript / Observer tabs',['summary','transcript','observer'],c=>c.hosted,c=>'Desktop mirror: transcript only');
+reg('hdr.arm','Arm observer',['summary','observer'],c=>pri(c)&&pri(c).act==='arm',c=>!c.hosted?'Not a hosted room':c.r.armed?'Observer is already armed':c.up?'A card below needs you first':'Hermes is not connected');
+reg('hdr.pause','Pause observer',['summary','observer'],c=>pri(c)&&pri(c).act==='pause',c=>!c.hosted?'Not a hosted room':!c.r.armed?'Observer is off':'A card below needs you first');
+reg('hdr.import','Import as hosted room',['transcript'],c=>c.mirror&&c.up,c=>c.mirror?'Hermes is not connected':'Only for Desktop mirrors');
+reg('sum.needs','Needs you',['summary'],c=>c.hosted&&c.r.asks.length>0,c=>'Nobody is waiting on you');
+reg('sum.reply','Reply / answer buttons',['summary'],c=>sendsOk(c)&&c.r.asks.length>0,c=>c.r.asks.length?'Posting is off for this room':'No open question');
+reg('sum.stalled','Hermes is holding this room',['summary'],c=>c.hosted&&!!c.r.stalled,c=>'No stalled turn');
+reg('sum.retry','Ask Hermes to retry',['summary'],c=>sendsOk(c)&&!!c.r.stalled&&c.r.stalled.canRetry,c=>!c.r.stalled?'No stalled turn':!c.r.stalled.canRetry?'Only Hermes Desktop can decide this':'Posting is off for this room');
+reg('sum.trouble','Members having trouble',['summary'],c=>c.hosted&&!!c.r.trouble,c=>'No member is failing');
+reg('sum.resume','Resume rounds',['summary'],c=>c.hosted&&!!c.r.trouble&&c.r.trouble.held,c=>!c.r.trouble?'No member is failing':'Rounds are not on hold');
+reg('sum.stuck','Stuck work',['summary'],c=>c.hosted&&c.r.stuck.length>0,c=>'No linked card is stuck');
+reg('sum.brief','Where things stand',['summary'],c=>c.hosted,c=>'Desktop mirror');
+reg('sum.stale','"May be out of date" chip',['summary'],c=>c.hosted&&!!c.r.briefing&&c.r.briefing.stale,c=>'Summary is current / absent');
+reg('sum.askchair','Ask the Chair for an update',['summary'],c=>askChairOk(c),c=>askChairWhy(c));
+reg('sum.waiting','Asked the Chair — waiting line',['summary'],c=>c.hosted&&c.r.askChair!=='idle',c=>'No request in flight');
+reg('sum.rounds','Rounds meter',['summary'],c=>c.hosted&&c.r.armed,c=>'Observer is off — no rounds are sent');
+reg('sum.allow','Allow +10 rounds',['summary'],c=>sendsOk(c)&&c.r.armed&&c.r.rounds.used>=c.r.rounds.cap,c=>c.r&&c.r.rounds&&c.r.rounds.used<c.r.rounds.cap?'Round allowance not used up':'Posting is off / observer off');
+reg('sum.verdict','Chair’s latest verdict',['summary'],c=>c.hosted&&!!c.r.verdict,c=>'Chair has not issued a verdict');
+reg('sum.unread','New since you looked',['summary','transcript'],c=>c.hosted&&c.r.unread>0,c=>'Nothing new');
+reg('sum.sent','What the app sent',['summary'],c=>c.hosted&&c.r.sent.length>0,c=>'The app has sent nothing');
+reg('sum.decisions','Chair’s decisions',['summary'],c=>c.hosted&&c.r.decisions.length>1,c=>'Fewer than two decisions');
+reg('cmp.compose','Composer',['summary','transcript'],c=>sendsOk(c),c=>!c.up?'Hermes is not connected':c.mirror?'Desktop mirror is read-only':'Posting is off for this room');
+reg('obs.arm','Chair + board + arm',['observer'],c=>c.hosted&&!c.r.armed&&c.up,c=>c.up?'Observer is already armed':'Hermes is not connected');
+reg('obs.check','Check now',['observer'],c=>c.hosted&&c.r.armed&&c.up,c=>'Observer is off');
+reg('obs.stop','Stop discussion',['observer'],c=>sendsOk(c)&&c.r.armed,c=>!c.r.sends?'Posting is off for this room':'Observer is off');
+reg('obs.link','Link line',['observer'],c=>c.hosted&&c.r.armed&&!!c.r.board,c=>c.r.armed?'No board attached':'Observer is off');
+reg('obs.adopt','Adopt a card',['observer'],c=>c.hosted&&c.r.armed&&c.up,c=>'Observer is off');
+reg('obs.cards','Linked cards',['observer'],c=>c.hosted&&c.r.cards.length>0,c=>'No linked cards');
+reg('obs.remove','Remove this room',['observer'],c=>c.hosted&&c.up,c=>c.up?'Not a hosted room':'Hermes is not connected');
+reg('tx.filters','Filters',['transcript'],c=>c.hosted&&c.r.msgs.length>0,c=>c.mirror?'Mirror has no reading aids':'No messages');
+reg('tx.read','Mark all read',['transcript','summary'],c=>c.hosted&&c.r.unread>0,c=>'Nothing new');
+
+function pri(c){
+  if(!c.up||!c.r) return null;
+  if(c.mirror) return {act:'import',label:'Import as hosted room'};
+  const r=c.r;
+  if(r.asks.length||r.stalled||(r.trouble&&r.trouble.held)||r.stuck.length) return null; // the card on the page owns the action
+  if(!r.armed) return {act:'arm',label:r.paused?'Arm again':'Arm observer'};
+  return {act:'pause',label:'Pause observer'};
+}
+function askChairOk(c){return sendsOk(c)&&!!c.r.chair&&!c.held&&c.r.askChair==='idle'}
+function askChairWhy(c){
+  if(!c.hosted) return 'Desktop mirror is read-only';
+  if(!c.up) return 'Hermes is not connected';
+  if(!c.r.sends) return 'Posting is off for this room';
+  if(!c.r.chair) return 'No Chair known for this room';
+  if(c.held) return 'Hermes is holding this room';
+  return 'A request is already in flight';
+}
+
+/* ───────── scenarios ───────── */
+const SCEN=[
+ ['Connection',[
+  ['starting','Starting Hermes',s=>{s.engine='starting'}],
+  ['failed','Cannot reach Hermes',s=>{s.engine='failed'}],
+  ['reconnecting','Reconnecting',s=>{s.engine='reconnecting'}],
+  ['norooms','No rooms yet',s=>{s.rooms=[];s.sel=null}],
+  ['nosel','Nothing selected',s=>{s.sel=null}],
+ ]],
+ ['Hosted room',[
+  ['working','Working',s=>{}],
+  ['needs','Needs you',s=>{const a=s.rooms[0];a.asks=[s.ask1,s.ask2];a.unread=5;a.words=320;a.mentions=1}],
+  ['quiet','Quiet',s=>{const a=s.rooms[0];a.cards=[];a.verdict=null}],
+  ['off','Observer off, posting off',s=>{s.sel='hosted:b'}],
+  ['paused','Paused',s=>{const a=s.rooms[0];a.armed=false;a.paused=true}],
+  ['nobrief','No summary yet',s=>{const a=s.rooms[0];a.briefing=null}],
+  ['stale','Summary stale, Chair asked',s=>{const a=s.rooms[0];a.briefing.stale=true;a.briefing.when='3 h';a.briefing.since=9;a.askChair='waiting';a.askAgo='4 min'}],
+  ['overdue','Chair not answering',s=>{const a=s.rooms[0];a.askChair='overdue';a.askAgo='18 min'}],
+  ['rounds','Rounds used up',s=>{A_(s).rounds.used=20}],
+  ['trouble','Member trouble, held',s=>{A_(s).trouble={member:'Forge',cause:'Out of credits',failures:3,since:'03-11-2026 17:44',advice:'Top up the provider key, then resume rounds.',err:'402 insufficient_quota',held:true}}],
+  ['stuck','Stuck card',s=>{A_(s).stuck=[{id:'t_5ecd3019',title:'Notarise build 412',who:'Forge',status:'running',age:'3 h',reason:'No board activity for a long time.',released:false}]}],
+  ['holding','Hermes holding a turn',s=>{A_(s).stalled={id:'turn-77',text:'Scout’s turn is held: Hermes is waiting for an approval that nobody answered.',since:'03-11-2026 18:20',canRetry:true}}],
+  ['holdingdesk','Holding — decide in Desktop',s=>{A_(s).stalled={id:'turn-78',text:'A tool approval is pending in Hermes Desktop.',since:'03-11-2026 18:20',canRetry:false}}],
+  ['postingoff','Armed, posting off',s=>{A_(s).sends=false}],
+ ]],
+ ['Pages',[
+  ['mirror','Desktop mirror',s=>{s.sel='mirror:z'}],
+  ['transcript','Transcript',s=>{s.tab='transcript';s.rooms[0].unread=2;s.rooms[0].words=140}],
+  ['observer','Observer',s=>{s.tab='observer'}],
+  ['observeroff','Observer (off)',s=>{s.sel='hosted:b';s.tab='observer'}],
+  ['newform','New room form',s=>{s.form=newForm()}],
+  ['importform','Import form',s=>{s.sel='mirror:z';s.form=importForm()}],
+  ['arm','Arm sheet',s=>{s.sel='hosted:b';s.modal='arm'}],
+  ['remove','Remove room',s=>{s.tab='observer';s.modal='remove';s.removeTyped=''}],
+ ]],
+];
+const A_=s=>s.rooms[0];
+function applyScen(id,keepTheme){
+  const th=S?S.theme:'dark';S=freshState(th);S.scen=id;
+  for(const [,list] of SCEN) for(const [i,,fn] of list) if(i===id) fn(S);
+  document.documentElement.dataset.theme=S.theme;render();
+}
+
+/* ───────── forms ───────── */
+const PROFILES=[['forge','qwen3-coder'],['scout','hermes-4'],['lead','claude-opus'],['oracle','gpt-5']];
+function newForm(){return {mode:'new',name:'',members:[{profile:'',handle:'',display:''},{profile:'',handle:'',display:''}],makeBoard:true,boardSlug:'parliament-',boardEdited:false,allow:false,notes:[]}}
+function importForm(){const f=newForm();f.mode='import';f.from='Billing audit';f.name='Billing audit';f.boardSlug='parliament-billing-audit';f.members=[{profile:'lead',handle:'chair',display:'Chair'},{profile:'scout',handle:'ledger',display:'Ledger'},{profile:'',handle:'auditor',display:'Auditor'}];f.notes=['Chat history is not copied — the new room starts empty.','Members are matched to profiles by name. Pick a profile for any left blank.'];return f}
+function formProblem(f){
+  if(!f.name.trim()) return 'Name the room to continue.';
+  const i=f.members.findIndex(m=>!m.profile); if(i>=0) return 'Pick a profile for member '+(i+1)+'.';
+  const j=f.members.findIndex(m=>!m.handle.trim()); if(j>=0) return 'Give member '+(j+1)+' a short handle.';
+  if(f.makeBoard&&!/^[a-z0-9][a-z0-9-]{2,}$/.test(f.boardSlug)) return 'Board name: lowercase letters, digits and dashes.';
+  return '';
+}
+
+/* ───────── render ───────── */
+function render(){
+  document.documentElement.dataset.theme=S.theme;
+  const c=ctx();
+  const app=$('#app');
+  app.innerHTML=railHTML(c)+'<main class="main">'+mainHTML(c)+'</main>'+(S.modal?modalHTML(c):'')+(S.toast?'<div class="toast">'+esc(S.toast)+'</div>':'');
+  renderCtl(c);
+}
+function toast(t){S.toast=t;render();clearTimeout(toast.h);toast.h=setTimeout(()=>{S.toast='';const e=$('.toast');if(e)e.remove()},2400)}
+
+function railHTML(c){
+  let b='<nav class="rail"><div class="brand">Patch<br>Parliament<i>Hermes councils</i></div>';
+  if(S.engine==='failed') b+='<div class="engine">Offline — nothing can be sent</div>';
+  if(S.engine==='reconnecting') b+='<div class="engine">Reconnecting to Hermes…</div>';
+  if(S.engine==='starting') b+='<div class="railnote">Starting Hermes…</div>';
+  if(S.engine==='failed') b+='<div class="railnote err">Cannot reach Hermes: connection refused (127.0.0.1:9119)</div>';
+  b+='<div class="rooms">';
+  if(vis('rail.list')){
+    b+='<div class="railnote">'+plural(S.rooms.length,'room')+'</div>';
+    for(const r of S.rooms){
+      const n=r.asks.length;
+      const mk=n? '<span class="mk n" title="'+n+' waiting for you">'+n+'</span>' : (r.kind==='hosted'&&r.armed&&!r.stalled&&!(r.trouble&&r.trouble.held)&&!r.paused)? '<span class="mk dot" title="Working"></span>' : (r.stalled||(r.trouble&&r.trouble.held))?'<span class="mk hold" title="On hold"></span>':'';
+      b+='<div class="room'+(S.sel===r.id&&!S.form?' sel':'')+'" tabindex="0" data-act="select" data-id="'+r.id+'"><div class="nm">'+esc(r.name)+'</div><div class="sub">'+(r.kind==='hosted'?'Live':'Read-only')+' · '+r.members+' members</div>'+mk+'</div>';
+    }
+  }
+  b+='</div>';
+  if(vis('rail.new')) b+='<div class="railfoot"><button class="linkbtn" data-act="newform">+ New room</button></div>';
+  return b+'</nav>';
+}
+
+function mainHTML(c){
+  if(S.engine==='starting') return '<div class="scroll"><div class="wrap empty"><div class="kick">Hermes</div><div class="big" style="margin-top:12px">Starting<br>Hermes…</div><p>The app is launching its own Hermes server. Rooms appear here as soon as it answers.</p><div class="starting"><i></i><i></i><i></i></div></div></div>';
+  if(S.engine==='failed') return '<div class="scroll"><div class="wrap empty"><div class="kick">Offline</div><div class="big" style="margin-top:12px">Hermes isn’t<br>answering.</div><p>Nothing can be read or sent until the connection is back. The app keeps trying on its own.</p><div class="err">connection refused (127.0.0.1:9119)</div></div></div>';
+  if(S.form) return formHTML(c);
+  if(!S.rooms.length) return '<div class="scroll"><div class="wrap empty"><div class="kick">No rooms yet</div><div class="big" style="margin-top:12px">Start a<br>council.</div><p>A room is a group of Hermes profiles that talk to each other. You read the summary; they do the arguing.</p><button class="btn pri" data-act="newform">New room</button></div></div>';
+  if(!c.r) return '<div class="scroll"><div class="wrap empty"><div class="kick">Rooms</div><div class="big" style="margin-top:12px">Pick a room.</div><p>Choose one on the left to see where it stands.</p></div></div>';
+  const r=c.r;
+  let h='<div class="scroll"><div class="wrap">';
+  /* header */
+  h+='<div class="hdr"><div class="kick"><span class="tag'+(c.hosted?' solid':'')+'">'+(c.hosted?'Live':'Read-only')+'</span><span>'+(c.hosted?r.members+' members':'Desktop group · '+r.members+' members')+'</span>'+(c.hosted&&!r.sends?'<span class="tag">Posting off</span>':'')+'</div>';
+  h+='<div class="title">'+esc(r.name)+'</div>';
+  const p=pri(c);
+  h+='<div class="statusrow"><div class="statusline">'+statusLine(c)+'</div><div class="hact">'+(p?'<button class="btn pri" data-act="'+p.act+'">'+p.label+'</button>':'')+'</div></div>';
+  if(vis('hdr.tabs')){
+    const nT=r.msgs.length;
+    h+='<div class="tabs" role="tablist">'+[['summary','Summary',r.asks.length||''],['transcript','Transcript',nT],['observer','Observer','']].map(([k,l,n])=>'<button class="tab'+(S.tab===k?' on':'')+'" role="tab" data-act="tab" data-id="'+k+'">'+l+(n?'<sup>'+n+'</sup>':'')+'</button>').join('')+'</div>';
+  } else h+='<div class="tabs"><button class="tab on">Transcript<sup>'+r.msgs.length+'</sup></button></div>';
+  h+='</div>';
+  h+='<div class="body">';
+  if(c.mirror) h+=transcriptHTML(c);
+  else if(S.tab==='summary') h+=summaryHTML(c);
+  else if(S.tab==='transcript') h+=transcriptHTML(c);
+  else h+=observerHTML(c);
+  h+='</div></div></div>';
+  if(vis('cmp.compose')&&S.tab!=='observer') h+='<div class="compose"><textarea id="draft" placeholder="Write to the room as you…" aria-label="Message">'+esc(S.draft)+'</textarea>'+(S.draft.trim()?'<button class="btn pri" id="sendbtn" data-act="send">Send</button>':'<span id="sendslot"></span>')+'</div>';
+  return h;
+}
+
+function statusLine(c){
+  const r=c.r;
+  if(c.mirror) return 'A <b>read-only copy</b> of a Desktop group; it may lag behind Desktop.'+(r.omitted?' At least '+r.omitted+' earlier messages are not in it.':'')+' Import it to follow and write to it.';
+  if(!c.up) return '<b>Offline.</b> You can read what is here; nothing can be sent.';
+  if(r.asks.length) return '<b>'+plural(r.asks.length,'question')+'</b> '+(r.asks.length===1?'is':'are')+' waiting for you.';
+  if(r.stalled) return '<b>On hold.</b> Hermes is holding a turn in this room.';
+  if(r.trouble&&r.trouble.held) return '<b>On hold.</b> '+esc(r.trouble.member)+' keeps failing, so no new rounds go out.';
+  if(r.stuck.length) return '<b>Waiting on stuck work.</b> '+plural(r.stuck.length,'card')+' nobody is moving.';
+  if(!r.armed&&r.paused) return '<b>Paused.</b> The observer sends nothing until you arm it again.';
+  if(!r.armed) return '<b>Observer off.</b> The app only reads this room.';
+  const run=r.cards.filter(x=>x.status==='running').length;
+  if(r.rounds.used>=r.rounds.cap) return '<b>Round allowance used up.</b> The council is waiting for more.';
+  if(run) return '<b>Working.</b> '+plural(run,'card')+' running · round '+r.rounds.used+' of '+r.rounds.cap+'.';
+  return '<b>Quiet.</b> Waiting for the council · round '+r.rounds.used+' of '+r.rounds.cap+'.';
+}
+
+function mirrorNote(c){
+  return '<div class="alert"><h3>You’re reading a copy.</h3><p>This group lives in Hermes Desktop; the mirror may lag behind it. To have the app follow it, drive it and write to it, import it as a hosted room.</p>'+(vis('hdr.import')?'<button class="btn pri" data-act="import">Import as hosted room…</button>':'<span class="mut">Reconnect to Hermes to import.</span>')+'</div>';
+}
+
+/* summary page: attention → briefing → numbers → history */
+function summaryHTML(c){
+  const r=c.r;let h='';
+  if(vis('sum.needs')){
+    h+='<section class="hot" id="needs"><div class="lbl">Needs you · '+r.asks.length+'</div>';
+    for(const a of r.asks){
+      h+='<div class="ask"><div class="who">'+esc(a.who)+' asked <span class="mut">· waiting '+a.waiting+'</span>'+(a.reminders?' <span class="chip" style="margin-left:6px">reminded '+a.reminders+'×</span>':'')+'</div><div class="q">'+esc(a.q)+'</div>';
+      if(S.confirm&&S.confirm.id===a.id){
+        h+='<div class="confirm"><div class="mut">This will be posted to the room as you:</div><div class="t">'+esc(S.confirm.text)+'</div><div class="btns"><button class="btn pri sm" data-act="confirmsend">Send</button><button class="btn sm" data-act="confirmedit">Edit first</button><button class="btn sm" data-act="confirmcancel">Cancel</button></div></div>';
+      }
+      h+='<div class="btns">';
+      if(vis('sum.reply')){
+        for(const o of a.options) h+='<button class="btn pri sm" data-act="opt" data-id="'+a.id+'" data-v="'+esc(o)+'">'+esc(o)+'</button>';
+        h+='<button class="btn sm" data-act="reply" data-id="'+a.id+'">Reply</button>';
+      }
+      h+='<button class="btn sm" data-act="show" data-id="'+a.seq+'">Show message</button><button class="btn sm" data-act="dismiss" data-id="'+a.id+'">Dismiss</button></div></div>';
+    }
+    if(!vis('sum.reply')) h+='<p class="mut" style="margin:14px 0 0">'+(c.up?'Posting is off for this room, so answer in Hermes Desktop — or turn posting on in the Observer tab.':'Reconnect to Hermes to answer.')+'</p>';
+    h+='</section>';
+  }
+  if(vis('sum.stalled')){
+    const s=r.stalled;
+    h+='<section class="alert"><div class="lbl em" style="margin-bottom:6px">Hermes is holding this room</div><h3>'+esc(s.text)+'</h3><p class="mut">Since '+s.since+'.</p>';
+    if(s.canRetry&&c.up){
+      h+='<p>The app can stop waiting for this turn and carry on with the council. Nothing changes in Hermes; the turn stays listed there.</p>';
+      if(S.ui.retryConfirm&&vis('sum.retry')) h+='<div class="confirm"><div class="mut">Hermes will run that turn again from its original prompt, so the member answers what was said back then. It may refuse. Continue?</div><div class="btns" style="margin-top:10px"><button class="btn pri sm" data-act="retryyes">Ask Hermes to retry</button><button class="btn sm" data-act="retryno">Cancel</button></div></div>';
+      h+='<div class="btns"><button class="btn pri" data-act="carry">Carry on without it</button>'+(vis('sum.retry')&&!S.ui.retryConfirm?'<button class="linkbtn sm" data-act="retry">Or ask Hermes to retry it…</button>':'')+'</div>';
+    } else h+='<p>Decide it in Hermes Desktop; the app keeps waiting for it.</p>';
+    h+='</section>';
+  }
+  if(vis('sum.trouble')){
+    const t=r.trouble;
+    h+='<section class="alert warn"><div class="lbl em" style="margin-bottom:6px">Members having trouble</div><h3>'+esc(t.member)+' — '+esc(t.cause)+'</h3><p class="mut">'+plural(t.failures,'turn')+' failed in a row · since '+t.since+'</p><p>'+esc(t.advice)+'</p><p class="mut mono" style="font-size:12px">“'+esc(t.err)+'”</p>';
+    if(vis('sum.resume')) h+='<p>The app has stopped starting new rounds, because another would only fail again. Discussion in the room is not affected.</p><div class="btns"><button class="btn pri" data-act="resume">Resume rounds — I fixed it</button></div>';
+    h+='</section>';
+  }
+  if(vis('sum.stuck')){
+    h+='<section class="alert warn"><div class="lbl em" style="margin-bottom:6px">Work the room waits on is stuck</div><p>Nobody is moving these cards, so waiting would hold the room indefinitely. You can carry on without one; nothing changes on the board.</p>';
+    for(const s of r.stuck){
+      h+='<div class="item"><b>'+s.id+'</b> · '+esc(s.title)+' <span class="mut">· '+esc(s.who)+' · '+s.status+' · '+s.age+'</span><div class="mut">'+esc(s.reason)+'</div><div class="btns" style="margin-top:8px">'+(s.released?'<span class="mut">Carrying on without it.</span><button class="linkbtn sm" data-act="wait" data-id="'+s.id+'">Wait for it again</button>':'<button class="btn pri sm" data-act="release" data-id="'+s.id+'">Carry on without it</button>')+'</div></div>';
+    }
+    h+='</section>';
+  }
+  /* briefing */
+  h+='<section class="brief"><div class="lbl">Where things stand</div>';
+  const b=r.briefing;
+  if(b){
+    h+='<div class="sum">'+esc(b.summary)+'</div><ul>'+b.points.map(([k,v])=>'<li><span class="k">'+esc(k)+'</span><span>'+esc(v)+'</span></li>').join('')+'</ul>';
+    h+='<div class="meta">The Chair’s summary, written '+b.when+' ago · '+plural(b.since,'message')+' since'+(vis('sum.stale')?' <span class="chip dash">May be out of date</span>':'')+'<button class="linkbtn sm" data-act="show" data-id="7">Show message</button></div>';
+  } else {
+    h+='<p class="mut" style="font-size:15px;margin:0 0 8px">The Chair hasn’t written a summary yet. What the app can tell you from what it sees:</p><ul>'+briefRules(c).map(t=>'<li style="grid-template-columns:1fr"><span>'+esc(t)+'</span></li>').join('')+'</ul>';
+  }
+  if(vis('sum.waiting')){
+    const o=r.askChair==='overdue';
+    h+='<div class="note" style="margin-top:14px">'+(o?'Asked the Chair '+r.askAgo+' ago; still no answer. The Chair may be busy, or Hermes may be holding the room.':'Asked the Chair '+r.askAgo+' ago — waiting for the answer…')+'</div>';
+  }
+  if(vis('sum.askchair')){
+    h+='<div style="margin-top:14px">'+(S.ui.briefConfirm?'<div class="confirm"><div class="mut">This posts one short message in the room, addressed to the Chair only. It does not count as a round and does not restart the council.</div><div class="btns" style="margin-top:10px"><button class="btn pri sm" data-act="askyes">Send the request</button><button class="btn sm" data-act="askno">Cancel</button></div></div>':'<button class="btn" data-act="ask">Ask the Chair for an update…</button>')+'</div>';
+  }
+  h+='</section>';
+  /* numbers */
+  const cells=[];
+  if(vis('sum.verdict')){const v=r.verdict;cells.push('<div class="stat"><div class="lbl" style="margin:0">Latest verdict</div><div class="v"><span class="chip '+(v.kind==='BLOCK'?'bad':v.kind==='GREEN'?'solid':'dash')+'" style="font-size:15px;padding:3px 10px">'+v.kind+'</span></div><div class="sub">'+esc(v.detail)+' · '+v.when+' ago</div></div>')}
+  if(vis('sum.rounds')){const f=r.rounds.used>=r.rounds.cap;cells.push('<div class="stat'+(f?' full':'')+'"><div class="lbl" style="margin:0">Rounds sent</div><div class="v">'+r.rounds.used+'<small> / '+r.rounds.cap+'</small></div><div class="bar'+(f?' full':'')+'"><i style="width:'+Math.min(100,r.rounds.used/r.rounds.cap*100)+'%"></i></div>'+(vis('sum.allow')?'<div class="btns" style="margin-top:12px"><button class="btn pri sm" data-act="allow">Allow +'+r.rounds.by+' more</button></div>':f?'<div class="sub">Posting is off — the allowance can’t be raised from here.</div>':'')+'</div>')}
+  if(r.cards.length&&r.armed) cells.push('<div class="stat"><div class="lbl" style="margin:0">Linked cards</div><div class="v">'+r.cards.filter(x=>x.status==='running').length+'<small> running / '+r.cards.length+'</small></div></div>');
+  if(cells.length) h+='<div class="stats">'+cells.join('')+'</div>';
+  if(vis('sum.unread')) h+='<div class="meta"><span class="chip solid">'+r.unread+' new</span>≈'+r.words+' words from the council since you last looked<button class="linkbtn sm" data-act="markread">Mark all read</button></div>';
+  /* history */
+  let hist='';
+  if(vis('sum.sent')){hist+='<details class="disc"><summary>What the app sent · '+r.sent.length+(r.sent.length===1?' round':' rounds')+'</summary><div class="rows">'+r.sent.map(s=>'<div class="drow"><span class="chip">#'+s.n+'</span><span class="mut">'+s.at+'</span><span>'+esc(s.why)+'</span><span class="mut">· '+s.outcome+'</span></div>').join('')+'</div></details>'}
+  if(vis('sum.decisions')){hist+='<details class="disc"><summary>Chair’s decisions · '+r.decisions.length+'</summary><div class="rows">'+r.decisions.map(d=>'<div class="drow"><span class="chip '+(d.k==='GREEN'?'solid':'dash')+'">'+d.k+'</span><span>'+esc(d.d)+'</span><span class="mut">· '+d.w+' ago</span></div>').join('')+'</div></details>'}
+  if(hist) h+='<div>'+hist+'</div>';
+  return h;
+}
+function briefRules(c){
+  const r=c.r,out=[];
+  out.push(r.armed?'The observer is on and has sent '+plural(r.rounds.used,'follow-up round')+'.':'The observer is off; the app is only reading.');
+  if(r.cards.length) out.push(plural(r.cards.filter(x=>x.status==='running').length,'linked card')+' running.');
+  out.push(r.msgs.length+' council messages so far.');
+  return out;
+}
+
+/* transcript */
+function transcriptHTML(c){
+  const r=c.r;let h='';
+  if(vis('tx.filters')){
+    const speakers=[...new Set(r.msgs.filter(m=>!m.user).map(m=>m.a))];
+    h+='<div class="filters">'+[['all','All'],['chair','Chair'],['asks','Needs you'],['cards','Cards']].map(([k,l])=>'<button class="fchip'+(S.filter===k?' on':'')+'" data-act="filter" data-id="'+k+'">'+l+'</button>').join('')+(speakers.length>1?'<span class="mut" style="margin:0 4px 0 8px">hide</span>'+speakers.map(s=>'<button class="fchip'+(S.hidden.includes(s)?' off':'')+'" data-act="hide" data-id="'+esc(s)+'">'+esc(s)+'</button>').join(''):'')+'</div>';
+  }
+  if(vis('sum.unread')&&S.tab==='transcript') h+='<div class="meta"><span class="chip solid">'+r.unread+' new</span>≈'+r.words+' words since you last looked<button class="linkbtn sm" data-act="markread">Mark all read</button></div>';
+  if(!r.msgs.length) return h+'<p class="mut">No messages yet.</p>';
+  const list=[...r.msgs].reverse().filter(m=>(S.filter==='all'||(S.filter==='chair'&&m.chair)||(S.filter==='asks'&&m.asks)||(S.filter==='cards'&&m.cards))&&!S.hidden.includes(m.a));
+  h+='<div>';
+  for(const m of list){
+    const open=S.expanded.includes(m.seq);
+    h+='<div class="msg'+(m.user?' user':'')+(m.chair?' chair':'')+(m.asks?' asks':'')+(m.auto?' auto':'')+(S.hl===m.seq?' hl':'')+'" id="m-'+m.seq+'">';
+    if(m.auto){
+      h+='<div class="line"><span>'+esc(m.head)+'</span><span class="mut">'+m.t+'</span><button class="linkbtn sm" data-act="expand" data-id="'+m.seq+'">'+(open?'hide':'show')+'</button></div>'+(open?'<div class="tx">'+rich(m.text)+'</div>':'');
+    } else {
+      h+='<div class="who">'+esc(m.a)+'<span class="t">03-11-2026 '+m.t+'</span>'+(m.verdict?'<span class="chip '+(m.verdict==='GREEN'?'solid':'dash')+'">'+m.verdict+'</span>':'')+(m.asks?'<span class="chip solid">asks you</span>':'')+'</div>';
+      if(m.long&&!open) h+='<div class="tx"><b>'+esc(m.head)+'</b> <span class="mut">· '+m.words+' words</span> <button class="linkbtn sm" data-act="expand" data-id="'+m.seq+'">Show full message</button></div>';
+      else h+='<div class="tx">'+rich(m.text)+(m.long?' <button class="linkbtn sm" data-act="expand" data-id="'+m.seq+'">Collapse</button>':'')+'</div>';
+    }
+    h+='</div>';
+    if(r.unread>0&&r.markerSeq===m.seq) h+='<div class="newmark">↑ New since you last looked · '+plural(r.unread,'message')+'</div>';
+  }
+  return h+'</div>';
+}
+
+/* observer tab */
+function observerHTML(c){
+  const r=c.r;let h='';
+  h+='<section><div class="lbl">Continuation observer</div><div class="statusline" style="font-size:22px;font-weight:700;font-family:var(--mono);letter-spacing:-.02em">'+(r.armed?'Armed — watching the latest request':r.paused?'Paused':'Not armed')+'</div><p class="mut" style="margin:8px 0 0">'+(r.sends?'Posting is <b>on</b>: the app may write in this room on your behalf — your messages and follow-up rounds.':'Posting is <b>off</b>: the app only reads and prepares; nothing is sent to the room. Allow it deliberately with <span class="mono">pp-app --allow-sends '+r.id.replace('hosted:','')+'</span>.')+'</p></section>';
+  h+='<section><div class="kv"><div><span class="k">Room position</span><span>seq '+r.msgs.length+'</span></div><div><span class="k">This app</span><span>Decision owner for this data directory</span></div>'+(r.armed?'<div><span class="k">Bound request</span><span>“Decide whether 0.9.2 ships Friday”</span></div><div><span class="k">Chair</span><span>'+esc(r.chair)+'</span></div><div><span class="k">Board</span><span>'+esc(r.board||'—')+'</span></div>':'')+'</div></section>';
+  const acts=[];
+  const hp=pri(c)&&pri(c).act; // the header already carries the primary action; never repeat it
+  if(vis('obs.arm')&&hp!=='arm') acts.push('<button class="btn pri" data-act="arm">'+(r.paused?'Arm again':'Arm observer')+'</button>');
+  if(c.hosted&&r.armed&&hp!=='pause') acts.push('<button class="btn" data-act="pause">Pause observer</button>');
+  if(vis('obs.check')) acts.push('<button class="btn" data-act="check">Check now</button>');
+  if(vis('obs.stop')) acts.push('<button class="btn danger" data-act="stop">Stop discussion</button>');
+  if(acts.length) h+='<section><div class="lbl">Controls</div><div class="btns">'+acts.join('')+'</div></section>';
+  if(vis('obs.link')) h+='<section><div class="lbl">Link line</div><div class="code">Patch-Parliament-Link: {"v":1,"room":"'+r.id+'","board":"'+esc(r.board)+'"}</div><p class="mut" style="margin:8px 0 0">Put this line in a Kanban card’s body to link the card to this room. When it finishes or blocks, it can trigger a continuation. The app never edits the board.</p></section>';
+  if(vis('obs.cards')) h+='<section><div class="lbl">Linked cards · '+r.cards.length+'</div><div class="kv">'+r.cards.map(x=>'<div><span class="k">'+x.id+'</span><span>'+esc(x.title)+' <span class="chip dash">'+x.status+'</span></span></div>').join('')+'</div></section>';
+  if(vis('obs.adopt')) h+='<section><div class="lbl">Adopt a card</div><div class="field" style="grid-template-columns:1fr auto"><input type="text" id="adopt" placeholder="t_5ecd3019"><button class="btn" data-act="adopt">Track this card</button></div>'+(r.mentioned.length?'<p class="mut" style="margin:0">Named in the room: '+r.mentioned.map(x=>'<span class="mono">'+x+'</span> <button class="linkbtn sm" data-act="adopt" data-id="'+x+'">Track</button>').join(' · ')+'</p>':'')+'</section>';
+  if(vis('obs.remove')) h+='<section class="zone"><div class="lbl" style="color:var(--dangertx)">Danger zone</div><button class="linkbtn danger" data-act="removeopen">Remove this room…</button><p class="mut" style="margin:8px 0 0">Disbands the room in Hermes and forgets it here.</p></section>';
+  if(!r.sends&&!acts.length&&!vis('obs.remove')) h+='<p class="mut">Nothing to control while Hermes is offline.</p>';
+  return h;
+}
+
+/* new room / import form */
+function formHTML(c){
+  const f=S.form;const imp=f.mode==='import';
+  let h='<div class="scroll"><div class="wrap form"><div class="hdr"><div class="kick">'+(imp?'Import':'New room')+'</div><h1>'+(imp?'Import “'+esc(f.from)+'”':'New room')+'</h1></div>';
+  for(const n of f.notes) h+='<div class="note">'+esc(n)+'</div>';
+  h+='<div class="row"><div class="lbl">Name</div><input type="text" id="f-name" value="'+esc(f.name)+'" placeholder="What is this council for?"></div>';
+  h+='<div class="row"><div class="lbl">Members</div>';
+  f.members.forEach((m,i)=>{
+    h+='<div class="mrow"><select data-f="profile" data-i="'+i+'"><option value="">Choose a profile</option>'+PROFILES.map(([p,mo])=>'<option value="'+p+'"'+(m.profile===p?' selected':'')+'>'+p+' — '+mo+'</option>').join('')+'</select><input type="text" data-f="handle" data-i="'+i+'" placeholder="@handle" value="'+esc(m.handle)+'"><input type="text" data-f="display" data-i="'+i+'" placeholder="Display name" value="'+esc(m.display)+'">'+(f.members.length>1?'<button class="linkbtn sm" data-act="rmmember" data-id="'+i+'">Remove</button>':'<span></span>')+'</div>';
+  });
+  h+='<button class="linkbtn sm" data-act="addmember">+ Add member</button></div>';
+  h+='<div class="row"><div class="lbl">Options</div><label class="check"><input type="checkbox" id="f-board"'+(f.makeBoard?' checked':'')+'><span><b>Give the room its own Kanban board</b><span class="mut">Keeps its cards apart from your other work.</span></span></label><div id="f-boardwrap">'+boardField(f)+'</div>';
+  h+='<label class="check"><input type="checkbox" id="f-allow"'+(f.allow?' checked':'')+'><span><b>Let this app post in the room</b><span class="mut">Your messages and follow-up rounds. Off by default; you can allow it later.</span></span></label></div>';
+  h+='<div class="row" id="f-foot">'+formFoot(f)+'</div></div></div>';
+  return h;
+}
+function boardField(f){return f.makeBoard?'<div class="field" style="grid-template-columns:140px 1fr;margin:-4px 0 14px 38px"><span class="k">Board name</span><input type="text" id="f-slug" value="'+esc(f.boardSlug)+'"></div>':''}
+function formFoot(f){
+  const p=formProblem(f);
+  return (p?'<span class="hint">'+esc(p)+'</span>':'<button class="btn pri" data-act="create">Create room</button>')+' <button class="linkbtn" style="margin-left:18px" data-act="cancelform">Cancel</button>';
+}
+
+/* modals */
+function modalHTML(c){
+  const r=c.r;
+  if(S.modal==='arm'){
+    return '<div class="scrim" data-act="closemodal"><div class="sheet"><div class="kick">Arm observer</div><h2 style="margin-top:8px">Watch the latest request.</h2><p class="mut">Read-only until you allow posting: the app tracks the council and prepares follow-ups; nothing is sent.</p><div class="field"><span class="k">Chair</span><select id="m-chair">'+(r.memberNames||[]).map(n=>'<option'+(n==='Chair'?' selected':'')+'>'+esc(n)+'</option>').join('')+'<option value="">No Chair</option></select></div><div class="field"><span class="k">Board</span><select id="m-board"><option>'+esc(r.board||'parliament-'+slug(r.name))+'</option><option value="">No board — cards aren’t tracked</option></select></div><div class="btns" style="margin-top:18px"><button class="btn pri" data-act="armgo">Arm on latest request</button><button class="linkbtn" style="margin-left:14px" data-act="closemodal">Cancel</button></div></div></div>';
+  }
+  if(S.modal==='remove'){
+    const ok=(S.removeTyped||'')===r.name;
+    return '<div class="scrim" data-act="closemodal"><div class="sheet" style="border-color:var(--danger)"><div class="kick" style="color:var(--dangertx)">Remove room</div><h2 style="margin-top:8px">Remove “'+esc(r.name)+'”?</h2><p class="mut">'+r.members+' members · '+r.msgs.length+' messages · '+r.id+'</p><ul><li>The room is disbanded in Hermes. This can’t be undone.</li><li>The app forgets it, along with its reading marks.</li><li>Kanban cards and the board stay as they are.</li></ul><div class="field" style="grid-template-columns:1fr"><span class="k">Type the room’s name to confirm</span><input type="text" id="rm-typed" placeholder="'+esc(r.name)+'" value="'+esc(S.removeTyped||'')+'"></div><div class="btns" id="rm-foot">'+(ok?'<button class="btn danger pri" data-act="removego">Remove this room for good</button>':'')+'<button class="linkbtn" data-act="closemodal">Cancel</button></div></div></div>';
+  }
+  return '';
+}
+
+/* ───────── events ───────── */
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-act]');if(!t) return;
+  if(t.classList.contains('scrim')&&e.target!==t) return;
+  const a=t.dataset.act,id=t.dataset.id,c=ctx(),r=c.r;
+  const A=()=>r;
+  switch(a){
+    case 'select':S.sel=id;S.form=null;S.tab='summary';S.confirm=null;S.ui={};render();break;
+    case 'tab':S.tab=id;render();break;
+    case 'newform':S.form=newForm();render();break;
+    case 'cancelform':S.form=null;render();break;
+    case 'import':S.form=importForm();render();break;
+    case 'addmember':S.form.members.push({profile:'',handle:'',display:''});render();break;
+    case 'rmmember':S.form.members.splice(+id,1);render();break;
+    case 'create':{const f=S.form;const nr={id:'hosted:'+slug(f.name),name:f.name.trim(),kind:'hosted',members:f.members.length,memberNames:f.members.map(m=>m.display||m.handle),armed:false,paused:false,sends:f.allow,chair:'',board:f.makeBoard?f.boardSlug:'',asks:[],mentions:0,unread:0,words:0,briefing:null,askChair:'idle',rounds:{used:0,cap:20,by:10},trouble:null,stuck:[],stalled:null,verdict:null,sent:[],decisions:[],cards:[],mentioned:[],msgs:[],markerSeq:null};S.rooms.push(nr);S.sel=nr.id;S.form=null;S.tab='summary';toast('Room created'+(f.makeBoard?' · board '+f.boardSlug:''));break;}
+    case 'arm':S.modal='arm';render();break;
+    case 'closemodal':S.modal=null;render();break;
+    case 'armgo':r.armed=true;r.paused=false;S.modal=null;toast('Armed on the latest request');break;
+    case 'pause':r.armed=false;r.paused=true;toast('Observer paused');break;
+    case 'check':toast('Checked — nothing new to decide');break;
+    case 'stop':toast('Stop request posted');break;
+    case 'adopt':toast('Tracking '+(id||($('#adopt')&&$('#adopt').value)||'card'));break;
+    case 'removeopen':S.modal='remove';S.removeTyped='';render();break;
+    case 'removego':S.rooms=S.rooms.filter(x=>x!==r);S.sel=null;S.modal=null;toast('Room removed');break;
+    case 'opt':{const q=r.asks.find(x=>x.id==+id);S.confirm={id:+id,text:'Re '+q.who+': “'+q.q+'” — '+t.dataset.v+'.'};render();break;}
+    case 'confirmsend':{const q=r.asks.find(x=>x.id===S.confirm.id);r.msgs.push({seq:r.msgs.length+1,a:'You',user:1,t:'15:41',text:S.confirm.text});r.asks=r.asks.filter(x=>x!==q);S.confirm=null;toast('Posted as you');break;}
+    case 'confirmedit':S.draft=S.confirm.text;S.confirm=null;render();$('#draft')&&$('#draft').focus();break;
+    case 'confirmcancel':S.confirm=null;render();break;
+    case 'reply':{const q=r.asks.find(x=>x.id==+id);S.draft='Re '+q.who+': ';render();const d=$('#draft');d.focus();d.setSelectionRange(d.value.length,d.value.length);break;}
+    case 'dismiss':r.asks=r.asks.filter(x=>x.id!==+id);render();break;
+    case 'show':{S.tab='transcript';S.hl=+id;S.expanded.push(+id);render();const m=$('#m-'+id);m&&m.scrollIntoView({block:'center'});break;}
+    case 'send':{const v=S.draft.trim();if(!v)break;r.msgs.push({seq:r.msgs.length+1,a:'You',user:1,t:'15:42',text:v});S.draft='';toast('Posted as you');break;}
+    case 'allow':r.rounds.cap+=r.rounds.by;toast('Allowed '+r.rounds.by+' more rounds');break;
+    case 'ask':S.ui.briefConfirm=true;render();break;
+    case 'askno':S.ui.briefConfirm=false;render();break;
+    case 'askyes':S.ui.briefConfirm=false;r.askChair='waiting';r.askAgo='0 min';toast('Asked the Chair');break;
+    case 'carry':r.stalled=null;toast('Carrying on without it');break;
+    case 'retry':S.ui.retryConfirm=true;render();break;
+    case 'retryno':S.ui.retryConfirm=false;render();break;
+    case 'retryyes':S.ui.retryConfirm=false;r.stalled=null;toast('Asked Hermes to retry');break;
+    case 'resume':r.trouble.held=false;toast('Rounds resumed');break;
+    case 'release':r.stuck.find(x=>x.id===id).released=true;render();break;
+    case 'wait':r.stuck.find(x=>x.id===id).released=false;render();break;
+    case 'markread':r.unread=0;render();break;
+    case 'filter':S.filter=id;render();break;
+    case 'hide':S.hidden=S.hidden.includes(id)?S.hidden.filter(x=>x!==id):[...S.hidden,id];render();break;
+    case 'expand':{const n=+id;S.expanded=S.expanded.includes(n)?S.expanded.filter(x=>x!==n):[...S.expanded,n];render();break;}
+    case 'theme':S.theme=id;render();break;
+    case 'scen':applyScen(id);break;
+    case 'insp':S.inspAll=!S.inspAll;render();break;
+  }
+});
+document.addEventListener('input',e=>{
+  const t=e.target;
+  if(t.id==='draft'){S.draft=t.value;const has=!!S.draft.trim();const slot=$('#sendslot'),b=$('#sendbtn');
+    if(has&&slot){slot.outerHTML='<button class="btn pri" id="sendbtn" data-act="send">Send</button>'}
+    else if(!has&&b){b.outerHTML='<span id="sendslot"></span>'}}
+  if(t.id==='rm-typed'){S.removeTyped=t.value;const ok=t.value===room().name;$('#rm-foot').innerHTML=(ok?'<button class="btn danger pri" data-act="removego">Remove this room for good</button>':'')+'<button class="linkbtn" data-act="closemodal">Cancel</button>'}
+  if(S.form){
+    const f=S.form;
+    if(t.id==='f-name'){f.name=t.value;if(!f.boardEdited){f.boardSlug='parliament-'+slug(t.value);const s=$('#f-slug');if(s)s.value=f.boardSlug}}
+    else if(t.id==='f-slug'){f.boardSlug=t.value;f.boardEdited=true}
+    else if(t.dataset.f&&t.tagName==='INPUT'){f.members[+t.dataset.i][t.dataset.f]=t.value}
+    $('#f-foot')&&($('#f-foot').innerHTML=formFoot(f));
+  }
+});
+document.addEventListener('change',e=>{
+  const t=e.target;if(!S.form) return;const f=S.form;
+  if(t.dataset.f==='profile'){f.members[+t.dataset.i].profile=t.value;const m=f.members[+t.dataset.i];if(t.value&&!m.handle){m.handle=t.value;m.display=t.value[0].toUpperCase()+t.value.slice(1);const row=t.closest('.mrow');row.querySelector('[data-f=handle]').value=m.handle;row.querySelector('[data-f=display]').value=m.display}
+    $('#f-foot').innerHTML=formFoot(f)}
+  if(t.id==='f-board'){f.makeBoard=t.checked;$('#f-boardwrap').innerHTML=boardField(f);$('#f-foot').innerHTML=formFoot(f)}
+  if(t.id==='f-allow'){f.allow=t.checked}
+});
+
+/* ───────── prototype controls + inspector ───────── */
+function renderCtl(c){
+  let h='<h2>Theme</h2><div class="row">'+['dark','light'].map(t=>'<button class="'+(S.theme===t?'on':'')+'" data-act="theme" data-id="'+t+'">'+t+'</button>').join('')+'</div>';
+  h+='<h2>State</h2>';
+  for(const [g,list] of SCEN){h+='<div class="grp">'+g+'</div><div class="row">'+list.map(([id,l])=>'<button class="'+(S.scen===id?'on':'')+'" data-act="scen" data-id="'+id+'">'+l+'</button>').join('')+'</div>'}
+  const page=c.page;
+  const items=Object.values(REG).filter(x=>x.pages.includes('any')||x.pages.includes(page));
+  const shown=items.filter(x=>x.f(c)),hid=items.filter(x=>!x.f(c));
+  h+='<h2>Visibility — page: '+page+'</h2><p>Hidden elements are removed, not disabled. Each states why.</p><div class="insp">';
+  for(const x of shown) h+='<div><span class="s">●</span><span class="n">'+esc(x.label)+'</span></div>';
+  for(const x of hid) h+='<div class="hid"><span class="s">○</span><span class="n">'+esc(x.label)+'</span><span class="w">'+esc(x.why(c))+'</span></div>';
+  h+='</div>';
+  $('#ctl').innerHTML=h;
+}
+
+/* boot: #scenario[,light] */
+(function(){
+  const parts=(location.hash||'').replace('#','').split(',').filter(Boolean);
+  S=null;
+  const sc=parts.find(p=>p!=='light'&&p!=='dark')||'working';
+  S={theme:parts.includes('light')?'light':'dark'};
+  applyScen(sc);
+})();
+</script>
+</body>
+</html>
