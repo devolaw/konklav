@@ -3,7 +3,7 @@
 Audited against `main` @ `fb788ef` (read-only; nothing under `crates/` touched, the running app untouched).
 
 ## Verdict
-**Not 100 % compatible yet.** The visual system, layout technique and data needs fit the app. But the v2 *spec* drops or contradicts 9 behaviours the app has today, and removes 7 pieces of information. None needs new backend data; all are fixable in the design. Items marked **DECIDE** need your call because I removed them on purpose.
+**Not 100 % compatible yet.** The visual system, layout technique and data needs fit the app. But the v2 *spec* gets 9 behaviours wrong or missing (section B) and removes 8 groups of information (section C). None needs new backend data; all are fixable in the design. Items marked **DECIDE** need your call because I removed them on purpose.
 
 ## How it was checked
 1. Read the code that produces every screen: `ui.rs`, `main.rs` (App + `selftest_js`), `observer_view.rs`, `readview.rs`, `roomform.rs`, `roomremove.rs`, `markdown.rs`, `uistore.rs`, tray/digest/notifier wiring.
@@ -45,7 +45,7 @@ Audited against `main` @ `fb788ef` (read-only; nothing under `crates/` touched, 
 ## D. Test and tooling impact (what a port must touch)
 - Prototype defines **3 of 87** app ids (it uses `data-act`) — expected; the port reuses the app's ids.
 - `ui.rs` unit tests: 38 tests / 126 asserts, 61 ids. Those asserting a section is on the *summary page* (`#observer`, `#stop`, `#chair`, `#board`, `#compose`) need a navigation step because v2 moves them to the Observer page; `#filters`/`.fchip` tests go if filters are dropped.
-- `scripts-ui-selftest.sh` (44 ids, 17 selectors): `li.item` → room row, `#observer` right after select, `#filters`, `.log` after "open transcript" change; roughly a third of its steps need re-pointing. Nothing else in the repo depends on the DOM.
+- `scripts-ui-selftest.sh` (44 ids, 17 selectors): `li.item` → room row, `#observer` right after select, `#filters`, `.log` after "open transcript" change; 24 of its 75 steps touch a selector that moves, is renamed or disappears (grep-based count). Only `ui.rs` and `main.rs` reference the DOM; no other script or crate does.
 - Add a pure `phase()` next to `status_line()` with unit tests, so state naming is tested like the rest of `readview.rs`.
 
 ## E. Proposed fix list (design-only, then re-run the audit)
