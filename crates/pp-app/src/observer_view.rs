@@ -2,7 +2,17 @@
 use pp_core::model::{DisarmReason, Ownership, RootOutcome};
 use pp_daemon::service::{MemberTroubleStatus, Phase, Status};
 
-#[derive(Clone, PartialEq, Debug)]
+/// Why the observer is not armed (drives Paused / Stopped / Fulfilled wording).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Disarm {
+    #[default]
+    None,
+    User,
+    Stop,
+    ChairDone,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
 pub struct ObserverView {
     pub headline: String,
     pub owner_note: String,
@@ -47,6 +57,13 @@ pub struct ObserverView {
     pub chair: Option<String>,
     /// Card ids named in the room that are not tracked yet (one-click adopt).
     pub mentioned: Vec<String>,
+    /// A goal has been armed in this room at least once (so "Arm again" rather than "Arm observer").
+    pub has_record: bool,
+    pub disarm: Disarm,
+    /// Another process may own decisions: this app only reads.
+    pub ownership_unverified: bool,
+    /// Something in the Details drawer deserves a look (unverified ownership, failed save, read failures, a hold reason, attention, an unconfirmed send).
+    pub needs_look: bool,
 }
 
 /// The sentence shown after the owner adopts a card.
@@ -158,7 +175,23 @@ pub fn from_status(s: &Status) -> ObserverView {
         facts.push(("State file".into(), "last save failed — decisions held until it succeeds".into()));
     }
     let attention = s.attention.iter().rev().take(4).map(|a| clip(&a.reason, 200)).collect();
+    let ownership_unverified = matches!(s.ownership, Ownership::Unverified);
+    let needs_look = ownership_unverified
+        || s.save_uncertain
+        || s.consecutive_failures > 0
+        || (s.has_record && s.last_error.is_some())
+        || !s.attention.is_empty()
+        || matches!(s.outstanding, Some((_, RootOutcome::Unknown)));
     ObserverView {
+        has_record: s.has_record,
+        disarm: match s.disarm_reason {
+            Some(DisarmReason::UserDisarm) => Disarm::User,
+            Some(DisarmReason::UserStop) => Disarm::Stop,
+            Some(DisarmReason::ChairDone) => Disarm::ChairDone,
+            _ => Disarm::None,
+        },
+        ownership_unverified,
+        needs_look,
         headline,
         owner_note,
         sends_note,

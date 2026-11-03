@@ -1,20 +1,15 @@
 use crate::markdown;
-use crate::observer_view::ObserverView;
-use crate::readview::{ask_state, option_reply_text, rule_briefing, AskState, StalledView, status_line, visible, Filter, ReadView, Tone};
-use std::collections::HashMap;
+use crate::observer_view::{Disarm, ObserverView};
+use crate::phase::{self, PaneKind, Phase, PhaseIn};
+use crate::readview::{ask_state, option_reply_text, rule_briefing, AskState, ReadView, StalledView};
+use crate::roomform::{self, FormEvent, RoomForm, Source};
 use crate::roomremove::RemoveForm;
-use crate::roomform::{FormEvent, RoomForm, Source};
 use dioxus::prelude::*;
-use pp_contracts::{GroupSource, GroupSummary, Line};
+use pp_contracts::{GroupSummary, Line};
+use std::collections::HashMap;
 
-pub const CSS: &str = include_str!("../assets/app.css");
-
-pub fn source_label(s: GroupSource) -> &'static str {
-    match s {
-        GroupSource::Hosted => "Hosted · live",
-        GroupSource::DesktopMirror => "Desktop · read-only",
-    }
-}
+/// Courier Prime subset (OFL, base64) + the Nous Alt stylesheet. See design/nous-alt/DESIGN.md.
+pub const CSS: &str = concat!(include_str!("../assets/fonts.css"), include_str!("../assets/app.css"));
 
 /// `DD-MM-YYYY HH:MM` in the DEVICE's time zone (daylight saving applied for that date).
 pub fn fmt_time(secs: f64) -> String {
@@ -47,6 +42,15 @@ pub enum Rail {
     Ready(Vec<GroupSummary>),
 }
 
+/// The three pages of a room. The room page is the summary; the others are one tap away.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Page {
+    #[default]
+    Room,
+    Transcript,
+    Observer,
+}
+
 #[derive(Props, Clone, PartialEq)]
 pub struct ViewProps {
     pub rail: Rail,
@@ -56,6 +60,7 @@ pub struct ViewProps {
     /// (member_id, label) of the selected hosted room, for choosing the Chair.
     pub members: Vec<(String, String)>,
     pub draft: String,
+    /// The app's last result message (sent, refused, created, removed …). Stays until dismissed or another room is opened.
     pub notice: Option<String>,
     /// Set while the Hermes engine is down / reconnecting / restarting.
     pub engine: Option<String>,
@@ -63,6 +68,9 @@ pub struct ViewProps {
     pub on_send: EventHandler<String>,
     pub on_stop: EventHandler<()>,
     pub on_select: EventHandler<String>,
+    /// Phone layout: back from a room to the room list.
+    pub on_back: EventHandler<()>,
+    pub on_dismiss_notice: EventHandler<()>,
     pub boards: Vec<String>,
     pub on_arm: EventHandler<(String, String)>,
     /// Open "Remove this room" confirmation (hosted rooms only).
@@ -76,7 +84,7 @@ pub struct ViewProps {
     pub on_adopt: EventHandler<String>,
     pub on_pause: EventHandler<()>,
     pub on_refresh: EventHandler<()>,
-    /// Open form (new room / import); replaces the transcript pane while open.
+    /// Open form (new room / import); replaces the room pane while open.
     pub form: Option<RoomForm>,
     pub on_new_room: EventHandler<()>,
     pub on_import: EventHandler<()>,
@@ -85,7 +93,7 @@ pub struct ViewProps {
     pub on_form_cancel: EventHandler<()>,
     /// Reading aids for the selected room (None until the transcript is loaded).
     pub read: Option<ReadView>,
-    /// Group key -> open questions waiting for the owner (rail badges).
+    /// Group key -> open questions waiting for the owner (room list highlight).
     pub badges: HashMap<String, usize>,
     /// Prefill the compose box (question reply / option click).
     pub on_reply: EventHandler<String>,
@@ -105,153 +113,16 @@ pub struct ViewProps {
     pub on_request_briefing: EventHandler<String>,
     /// Result of the last briefing request, shown inside the briefing card.
     pub briefing_msg: Option<String>,
-    /// Start with the full transcript open instead of the summary page (tests and deep links).
+    /// Open this page first (tests and deep links).
     #[props(default)]
-    pub open_transcript: bool,
+    pub open_page: Page,
     /// The Kanban board created with this room (pre-selected in the Arm picker).
     #[props(default)]
     pub default_board: String,
 }
 
-#[component]
-fn RemoveRoom(remove: Option<RemoveForm>, on_open: EventHandler<()>, on_typed: EventHandler<String>, on_cancel: EventHandler<()>, on_confirm: EventHandler<()>) -> Element {
-    rsx! {
-        div { class: "removeroom",
-            match remove {
-                None => rsx! { button { class: "linkbtn", id: "remove-room", title: "Disband this room in Hermes and forget it here", onclick: move |_| on_open.call(()), "Remove this room…" } },
-                Some(f) => rsx! {
-                    div { class: "confirm danger", id: "remove-box",
-                        h3 { "Remove “{f.expected()}”?" }
-                        div { class: "muted", "{f.members} members · {f.messages} messages · {f.room_id}" }
-                        ul { id: "remove-consequences",
-                            for c in f.consequences() { li { key: "{c}", "{c}" } }
-                        }
-                        div { class: "obs-row",
-                            span { class: "k", "Type the room's name to confirm" }
-                            input { id: "remove-typed", value: "{f.typed}", placeholder: "{f.expected()}", disabled: f.busy, oninput: move |e| on_typed.call(e.value()) }
-                        }
-                        if let Some(e) = f.error.clone() { div { class: "err", id: "remove-error", "{e}" } }
-                        div { class: "askbtns",
-                            button { class: "danger", id: "remove-confirm", disabled: !f.can_confirm(), onclick: move |_| on_confirm.call(()), if f.busy { "Removing…" } else { "Remove this room for good" } }
-                            button { id: "remove-cancel", disabled: f.busy, onclick: move |_| on_cancel.call(()), "Cancel" }
-                        }
-                    }
-                },
-            }
-        }
-    }
-}
-
-#[component]
-fn MemberTroubleCard(trouble: Vec<pp_daemon::service::MemberTroubleStatus>, held: bool, on_resume: EventHandler<()>) -> Element {
-    rsx! {
-        if !trouble.is_empty() {
-            section { class: "trouble", id: "member-trouble",
-                h3 { "Members having trouble" }
-                if held {
-                    div { class: "obs-note", id: "trouble-held", "The app has stopped starting new rounds, because another round would only fail again for the same reason. Discussion in the room is not affected." }
-                }
-                for m in trouble.clone() {
-                    div { class: "ask", key: "{m.member}", id: "trouble-{m.member}",
-                        div { class: "askhead",
-                            strong { "{m.member}" }
-                            span { class: "muted", " — {m.cause} · {m.failures} turn{plural(m.failures)} failed in a row" }
-                            if m.since_at > 0.0 { span { class: "muted", " · since {fmt_time_full(m.since_at)}" } }
-                        }
-                        div { class: "muted", "{m.advice}" }
-                        if !m.last_error.is_empty() { div { class: "muted small", title: "As reported by Hermes", "“{m.last_error}”" } }
-                    }
-                }
-                if held {
-                    div { class: "askbtns",
-                        button { class: "reply", id: "trouble-resume", title: "Sends nothing by itself: the next round goes out when something is due, and one more failure holds it again", onclick: move |_| on_resume.call(()), "Resume rounds — I have fixed it" }
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[component]
-fn StuckWorkCard(stuck: Vec<pp_daemon::service::StuckWorkStatus>, msg: Option<String>, on_release: EventHandler<(String, bool)>) -> Element {
-    rsx! {
-        if !stuck.is_empty() {
-            section { class: "trouble", id: "stuck-work",
-                h3 { "Work the room is waiting on is stuck" }
-                div { class: "obs-note", "Nobody is making these cards progress, so waiting for them would hold the room indefinitely. The app has told the council once so the Execution Manager can unblock them. You can also carry on without a card; nothing is changed on the board." }
-                for s in stuck.clone() {
-                    div { class: "ask", key: "{s.task_id}", id: "stuck-{s.task_id}",
-                        div { class: "askhead",
-                            strong { "{s.task_id}" }
-                            span { class: "muted", " — {s.title} · {s.assignee} · {s.status} · {s.age}" }
-                        }
-                        div { class: "muted", title: if s.source == "hermes" { "Hermes' own board diagnostic" } else { "The app's own finding: no board activity for a long time" }, "{s.reason}" }
-                        div { class: "askbtns",
-                            if s.released {
-                                span { class: "muted", id: "stuck-released-{s.task_id}", "Carrying on without it. " }
-                                button { id: "stuck-wait-{s.task_id}", onclick: { let t = s.task_id.clone(); move |_| on_release.call((t.clone(), false)) }, "Wait for it again" }
-                            } else {
-                                button { class: "reply", id: "stuck-release-{s.task_id}", title: "The room stops waiting for this card. The card is not touched; if it ever finishes, its result still reaches the council.", onclick: { let t = s.task_id.clone(); move |_| on_release.call((t.clone(), true)) }, "Carry on without it" }
-                            }
-                        }
-                    }
-                }
-                if let Some(m) = msg { div { class: "muted", id: "stuck-msg", "{m}" } }
-            }
-        }
-    }
-}
-
-fn plural(n: u32) -> &'static str {
-    if n == 1 { "" } else { "s" }
-}
-
-#[component]
-fn StalledCard(stalled: Vec<StalledView>, ignored: Vec<String>, sends_on: bool, msg: Option<String>, on_retry: EventHandler<String>, on_ignore: EventHandler<(String, bool)>) -> Element {
-    let mut confirm = use_signal(|| None::<String>);
-    rsx! {
-        if !stalled.is_empty() || !ignored.is_empty() {
-            section { class: "stalled", id: "stalled",
-                if !stalled.is_empty() { h3 { "Hermes is holding this room" } }
-                for s in stalled.clone() {
-                    div { class: "ask", key: "{s.task_id}", id: "stalled-{s.task_id}",
-                        div { class: "askq", "{s.text}" }
-                        if s.at > 0.0 { div { class: "muted", "since {fmt_time(s.at)}" } }
-                        if s.can_retry {
-                            div { class: "askbtns",
-                                button { class: "reply", id: "ignore", title: "The app stops waiting for this turn and goes on with the council. Nothing changes in Hermes.", onclick: { let t = s.task_id.clone(); move |_| on_ignore.call((t.clone(), true)) }, "Carry on without it" }
-                            }
-                            div { class: "muted", "The app stops waiting for this turn and sends the council its next round. Nothing is changed in Hermes; the turn stays listed there and you can hold for it again." }
-                            if sends_on {
-                                if confirm.read().as_deref() == Some(s.task_id.as_str()) {
-                                    div { class: "confirm", id: "retry-confirm",
-                                        div { class: "muted", "Hermes will run that turn again from its original prompt, so the member answers what was said back then. Hermes only lets the process that runs this room's turns do that, so it may be refused. Continue?" }
-                                        div { class: "askbtns",
-                                            button { id: "retry-yes", onclick: { let t = s.task_id.clone(); move |_| { confirm.set(None); on_retry.call(t.clone()); } }, "Ask Hermes to retry" }
-                                            button { id: "retry-no", onclick: move |_| confirm.set(None), "Cancel" }
-                                        }
-                                    }
-                                } else {
-                                    div { class: "askbtns",
-                                        button { id: "retry", onclick: { let t = s.task_id.clone(); move |_| confirm.set(Some(t.clone())) }, "Or ask Hermes to retry it…" }
-                                    }
-                                }
-                            }
-                        } else {
-                            div { class: "muted", "Decide it in Hermes Desktop; the app keeps waiting for it." }
-                        }
-                    }
-                }
-                if let Some(m) = msg.clone() { div { class: "obs-note", id: "stalled-msg", "{m}" } }
-                if !ignored.is_empty() {
-                    div { class: "muted", id: "ignored-note",
-                        "Carrying on without {ignored.len()} stalled turn(s) that Hermes still lists. "
-                        button { class: "linkbtn", id: "unignore", onclick: { let t = ignored[0].clone(); move |_| on_ignore.call((t.clone(), false)) }, "Hold for it again" }
-                    }
-                }
-            }
-        }
-    }
+fn plural(n: usize, w: &str) -> String {
+    format!("{n} {w}{}", if n == 1 { "" } else { "s" })
 }
 
 pub fn new_label(n: usize) -> String {
@@ -275,95 +146,130 @@ fn mins(secs: i64) -> String {
     if secs < 90 { format!("{secs} s") } else { format!("{} min", secs / 60) }
 }
 
+/// First member whose label says "chair" (explicit pick always wins; empty = no Chair).
+pub fn default_chair(members: &[(String, String)]) -> String {
+    members.iter().find(|(_, l)| l.to_lowercase().contains("chair")).map(|(id, _)| id.clone()).unwrap_or_default()
+}
+
+// ───────────────────────────── blocks on the room page ─────────────────────────────
+
 #[component]
-fn BriefingPanel(read: ReadView, observer: Option<ObserverView>, held: bool, msg: Option<String>, on_ask: EventHandler<String>, on_jump: EventHandler<i64>, on_continue: EventHandler<()>) -> Element {
-    let mut confirm = use_signal(|| false);
-    let now = now_secs();
-    let state = ask_state(&read, now);
-    let sends_on = observer.as_ref().is_some_and(|o| o.sends_on);
-    let chair = read.chair.clone();
-    let can_ask = read.hosted && sends_on && chair.is_some() && !held && state == AskState::Idle;
-    let why_not = if !read.hosted {
-        Some("This is a read-only view of a Desktop group, so the app cannot ask its Chair.".to_string())
-    } else if !sends_on {
-        Some("Sending is not allowed for this room, so the app cannot ask the Chair for an update.".to_string())
-    } else if chair.is_none() {
-        Some("No Chair is known for this room yet (arm the room with a Chair first).".to_string())
-    } else if held {
-        Some("Hermes is holding this room on a stalled turn; the Chair cannot answer until that is dealt with.".to_string())
-    } else {
-        None
-    };
-    let rules = if read.briefing.is_none() { rule_briefing(&read, observer.as_ref()) } else { vec![] };
+fn NoticeBar(notice: Option<String>, on_dismiss: EventHandler<()>) -> Element {
     rsx! {
-        section { class: "briefing", id: "briefing",
-            h3 { "Where things stand" }
-            if let Some(b) = read.briefing.clone() {
-                if !b.summary.is_empty() { div { class: "btext", id: "briefing-summary", "{b.summary}" } }
-                if !b.points.is_empty() {
-                    ul { class: "bpoints", id: "briefing-points",
-                        for (i, (label, text)) in b.points.clone().into_iter().enumerate() {
-                            li { key: "{i}",
-                                if !label.is_empty() { span { class: "k", "{label}" } }
-                                span { "{text}" }
+        if let Some(n) = notice {
+            div { class: "noticebar", id: "notice", role: "status",
+                span { "{n}" }
+                button { class: "linkbtn", id: "notice-dismiss", onclick: move |_| on_dismiss.call(()), "Dismiss" }
+            }
+        }
+    }
+}
+
+#[component]
+fn MemberTroubleCard(trouble: Vec<pp_daemon::service::MemberTroubleStatus>, held: bool, on_resume: EventHandler<()>) -> Element {
+    rsx! {
+        if !trouble.is_empty() {
+            section { class: "alert dash", id: "member-trouble",
+                div { class: "lbl", "Members having trouble" }
+                if held {
+                    p { id: "trouble-held", "The app has stopped starting new rounds, because another round would only fail again for the same reason. Discussion in the room is not affected." }
+                }
+                for m in trouble.clone() {
+                    div { class: "sitem", key: "{m.member}", id: "trouble-{m.member}",
+                        h3 { "{m.member} — {m.cause}" }
+                        div { class: "mut small",
+                            "{m.failures} turn{plural_s(m.failures)} failed in a row"
+                            if m.since_at > 0.0 { " · since {fmt_time_full(m.since_at)}" }
+                        }
+                        p { class: "advice", "{m.advice}" }
+                        if !m.last_error.is_empty() { div { class: "mut small mono", title: "As reported by Hermes", "“{m.last_error}”" } }
+                    }
+                }
+                if held {
+                    div { class: "btns",
+                        button { class: "btn pri", id: "trouble-resume", title: "Sends nothing by itself: the next round goes out when something is due, and one more failure holds it again", onclick: move |_| on_resume.call(()), "Resume rounds — I have fixed it" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn plural_s(n: u32) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
+#[component]
+fn StuckWorkCard(stuck: Vec<pp_daemon::service::StuckWorkStatus>, msg: Option<String>, on_release: EventHandler<(String, bool)>) -> Element {
+    rsx! {
+        if !stuck.is_empty() {
+            section { class: "alert dash", id: "stuck-work",
+                div { class: "lbl", "Work the room is waiting on is stuck" }
+                p { "Nobody is making these cards progress, so waiting for them would hold the room indefinitely. The app has told the council once so the Execution Manager can unblock them. You can also carry on without a card; nothing is changed on the board." }
+                for s in stuck.clone() {
+                    div { class: "sitem", key: "{s.task_id}", id: "stuck-{s.task_id}",
+                        b { class: "mono", "{s.task_id}" }
+                        " — {s.title}"
+                        div { class: "mut small", "{s.assignee} · {s.status} · {s.age}" }
+                        div { class: "mut small", title: if s.source == "hermes" { "Hermes' own board diagnostic" } else { "The app's own finding: no board activity for a long time" }, "{s.reason}" }
+                        div { class: "btns",
+                            if s.released {
+                                span { class: "mut", id: "stuck-released-{s.task_id}", "Carrying on without it." }
+                                button { class: "linkbtn", id: "stuck-wait-{s.task_id}", onclick: { let t = s.task_id.clone(); move |_| on_release.call((t.clone(), false)) }, "Wait for it again" }
+                            } else {
+                                button { class: "btn pri", id: "stuck-release-{s.task_id}", title: "The room stops waiting for this card. The card is not touched; if it ever finishes, its result still reaches the council.", onclick: { let t = s.task_id.clone(); move |_| on_release.call((t.clone(), true)) }, "Carry on without it" }
                             }
                         }
                     }
                 }
-                div { class: "muted", id: "briefing-meta",
-                    "The Chair's summary, written {b.when} ago ({fmt_time(b.at)}) · {b.since_messages} council message(s) since. "
-                    if b.stale { span { class: "chip warn", id: "briefing-stale", "may be out of date" } }
-                    button { class: "linkbtn", onclick: { let s = b.seq; move |_| on_jump.call(s) }, "show message" }
-                }
-                if !read.briefings_older.is_empty() {
-                    details { class: "decisions", id: "briefing-older",
-                        summary { "Earlier summaries ({read.briefings_older.len()})" }
-                        for o in read.briefings_older.clone() {
-                            div { class: "dec", key: "{o.seq}",
-                                div { class: "muted", "{fmt_time(o.at)} · {o.when} ago" }
-                                if !o.summary.is_empty() { div { "{o.summary}" } }
-                                for (label, text) in o.points.clone() { div { class: "muted", if !label.is_empty() { "{label}: " } "{text}" } }
+                if let Some(m) = msg { div { class: "inl", id: "stuck-msg", "{m}" } }
+            }
+        }
+    }
+}
+
+#[component]
+fn StalledCard(stalled: Vec<StalledView>, ignored: Vec<String>, sends_on: bool, msg: Option<String>, on_retry: EventHandler<String>, on_ignore: EventHandler<(String, bool)>) -> Element {
+    let mut confirm = use_signal(|| None::<String>);
+    rsx! {
+        if !stalled.is_empty() {
+            section { class: "alert", id: "stalled",
+                div { class: "lbl", "Hermes is holding this room" }
+                for s in stalled.clone() {
+                    div { class: "sitem", key: "{s.task_id}", id: "stalled-{s.task_id}",
+                        h3 { "{s.text}" }
+                        if s.at > 0.0 { div { class: "mut small", "since {fmt_time(s.at)}" } }
+                        if s.can_retry {
+                            p { "The app stops waiting for this turn and sends the council its next round. Nothing is changed in Hermes; the turn stays listed there and you can hold for it again." }
+                            if sends_on && confirm.read().as_deref() == Some(s.task_id.as_str()) {
+                                div { class: "confirm", id: "retry-confirm",
+                                    div { class: "mut", "Hermes will run that turn again from its original prompt, so the member answers what was said back then. Hermes only lets the process that runs this room's turns do that, so it may be refused. Continue?" }
+                                    div { class: "btns",
+                                        button { class: "btn pri", id: "retry-yes", onclick: { let t = s.task_id.clone(); move |_| { confirm.set(None); on_retry.call(t.clone()); } }, "Ask Hermes to retry" }
+                                        button { class: "linkbtn", id: "retry-no", onclick: move |_| confirm.set(None), "Cancel" }
+                                    }
+                                }
                             }
+                            div { class: "btns",
+                                button { class: "btn pri", id: "ignore", title: "The app stops waiting for this turn and goes on with the council. Nothing changes in Hermes.", onclick: { let t = s.task_id.clone(); move |_| on_ignore.call((t.clone(), true)) }, "Carry on without it" }
+                                if sends_on && confirm.read().is_none() {
+                                    button { class: "linkbtn", id: "retry", onclick: { let t = s.task_id.clone(); move |_| confirm.set(Some(t.clone())) }, "Or ask Hermes to retry it…" }
+                                }
+                            }
+                        } else {
+                            p { "Decide it in Hermes Desktop; the app keeps waiting for it." }
                         }
                     }
                 }
-            } else {
-                div { class: "muted", id: "briefing-none", "The Chair has not written a summary yet. What the app can tell you from what it sees:" }
-                ul { class: "bpoints", id: "briefing-rules",
-                    for (i, t) in rules.into_iter().enumerate() { li { key: "{i}", span { "{t}" } } }
-                }
             }
-            match state {
-                AskState::Waiting { at, secs } => rsx! { div { class: "obs-note", id: "briefing-waiting", "Asked the Chair at {fmt_time(at)} ({mins(secs)} ago) — waiting for the answer…" } },
-                AskState::Overdue { at, secs } => rsx! { div { class: "obs-note", id: "briefing-overdue", "Asked the Chair at {fmt_time(at)}; still no answer after {mins(secs)}. The Chair may be busy, or Hermes may be holding the room." } },
-                AskState::Idle => rsx! {},
-            }
-            if can_ask {
-                if *confirm.read() {
-                    div { class: "confirm", id: "briefing-confirm",
-                        div { class: "muted", "This posts one short message in the room, addressed to the Chair only. It does not count as a round and does not restart the council." }
-                        div { class: "askbtns",
-                            button { id: "briefing-yes", onclick: { let c = chair.clone().unwrap_or_default(); move |_| { confirm.set(false); on_ask.call(c.clone()); } }, "Send the request" }
-                            button { id: "briefing-no", onclick: move |_| confirm.set(false), "Cancel" }
-                        }
-                    }
-                } else {
-                    div { class: "askbtns", button { id: "briefing-ask", onclick: move |_| confirm.set(true), "Ask the Chair for an update…" } }
-                }
-            } else if state == AskState::Idle {
-                if let Some(w) = why_not { div { class: "muted", id: "briefing-why", "{w}" } }
-            }
-            if let Some(m) = msg { div { class: "obs-note", id: "briefing-msg", "{m}" } }
-            if let Some(o) = observer.clone().filter(|o| o.armed) {
-                div { class: if o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c) { "rounds full" } else { "rounds muted" }, id: "rounds-line",
-                    match o.rounds_cap {
-                        Some(c) => rsx! { span { "Follow-up rounds the app may send: {o.rounds_used} of {c} used" } },
-                        None => rsx! { span { "Follow-up rounds sent by the app: {o.rounds_used} (no limit)" } },
-                    }
-                    if o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c) && o.sends_on {
-                        button { class: "linkbtn", id: "rounds-continue", title: "Allow more follow-up rounds; nothing is sent by pressing this", onclick: move |_| on_continue.call(()), "Allow +{o.continue_by} more" }
-                    }
-                }
+        }
+        if (!stalled.is_empty() || !ignored.is_empty()) && msg.is_some() {
+            div { class: "inl", id: "stalled-msg", "{msg.clone().unwrap_or_default()}" }
+        }
+        if !ignored.is_empty() {
+            div { class: "mut", id: "ignored-note",
+                "Carrying on without {plural(ignored.len(), \"stalled turn\")} that Hermes still lists. "
+                button { class: "linkbtn", id: "unignore", onclick: { let t = ignored[0].clone(); move |_| on_ignore.call((t.clone(), false)) }, "Hold for it again" }
             }
         }
     }
@@ -374,196 +280,300 @@ fn NeedsYou(read: ReadView, can_reply: bool, on_reply: EventHandler<String>, on_
     // (ask seq, the exact text that would be posted) — nothing is sent until the owner confirms
     let mut confirm = use_signal(|| None::<(i64, String)>);
     rsx! {
-        if !read.asks.is_empty() || read.mentions > 0 {
-            section { class: "needsyou", id: "needs-you",
-                if !read.asks.is_empty() {
-                    h3 { "Needs you ({read.asks.len()})" }
-                }
+        if !read.asks.is_empty() {
+            section { class: "block hot", id: "needs-you",
+                div { class: "lbl", "Needs you ({read.asks.len()})" }
                 for a in read.asks.clone() {
                     div { class: "ask", key: "{a.seq}", id: "ask-{a.seq}",
-                        div { class: "askhead",
-                            strong { "{a.asker}" }
-                            span { class: "muted", " asked · waiting {a.waiting}" }
+                        div { class: "who", "{a.asker}" span { class: "mut", " asked · waiting {a.waiting}" } }
+                        div { class: "q", "{a.question}" }
+                        div { class: "chips",
                             if a.reminders > 0 { span { class: "chip", "reminded {a.reminders}×" } }
                             if a.explicit { span { class: "chip", "marked as a question" } }
                             if a.from_briefing { span { class: "chip", id: "from-briefing", title: "The Chair's summary says only you can decide this. It is the Chair's claim; answering in the room or Dismiss clears it.", "from the Chair's summary" } }
                         }
-                        div { class: "askq", "{a.question}" }
-                        if !a.options.is_empty() && can_reply {
-                            div { class: "opts",
-                                for o in a.options.clone() {
-                                    button { class: "opt", key: "{o}", onclick: { let (o, who, q, seq) = (o.clone(), a.asker.clone(), a.question.clone(), a.seq); move |_| confirm.set(Some((seq, option_reply_text(&who, &q, &o)))) }, "{o}" }
-                                }
-                            }
-                        }
                         if let Some((cs, text)) = confirm.read().clone().filter(|(s, _)| *s == a.seq) {
                             div { class: "confirm", id: "confirm-box",
-                                div { class: "muted", "This will be posted to the room as you:" }
-                                div { class: "askq", id: "confirm-text", "{text}" }
-                                div { class: "askbtns",
-                                    button { class: "reply", id: "confirm-send", onclick: { let t = text.clone(); move |_| { confirm.set(None); on_send.call(t.clone()); } }, "Send" }
-                                    button { id: "confirm-edit", onclick: { let t = text.clone(); move |_| { confirm.set(None); on_reply.call(t.clone()); } }, "Edit first" }
-                                    button { id: "confirm-cancel", onclick: move |_| { let _ = cs; confirm.set(None) }, "Cancel" }
+                                div { class: "mut", "This will be posted to the room as you:" }
+                                div { class: "t", id: "confirm-text", "{text}" }
+                                div { class: "btns",
+                                    button { class: "btn pri", id: "confirm-send", onclick: { let t = text.clone(); move |_| { confirm.set(None); on_send.call(t.clone()); } }, "Send" }
+                                    button { class: "btn", id: "confirm-edit", onclick: { let t = text.clone(); move |_| { confirm.set(None); on_reply.call(t.clone()); } }, "Edit first" }
+                                    button { class: "linkbtn", id: "confirm-cancel", onclick: move |_| { let _ = cs; confirm.set(None) }, "Cancel" }
                                 }
                             }
                         }
-                        div { class: "askbtns",
-                            if can_reply { button { class: "reply", onclick: { let who = a.asker.clone(); move |_| on_reply.call(format!("Re {who}: ")) }, "Reply" } }
-                            button { class: "jump", onclick: { let s = a.seq; move |_| on_jump.call(s) }, "Show message" }
-                            button { class: "dismiss", onclick: { let s = a.seq; move |_| on_dismiss.call(s) }, "Dismiss" }
+                        div { class: "btns",
+                            if can_reply {
+                                for o in a.options.clone() {
+                                    button { class: "btn pri opt", key: "{o}", onclick: { let (o, who, q, seq) = (o.clone(), a.asker.clone(), a.question.clone(), a.seq); move |_| confirm.set(Some((seq, option_reply_text(&who, &q, &o)))) }, "{o}" }
+                                }
+                                button { class: "btn reply", onclick: { let who = a.asker.clone(); move |_| on_reply.call(format!("Re {who}: ")) }, "Reply" }
+                            }
+                            button { class: "btn dismiss", onclick: { let s = a.seq; move |_| on_dismiss.call(s) }, "Dismiss" }
                         }
+                        div { button { class: "linkbtn jump", onclick: { let s = a.seq; move |_| on_jump.call(s) }, "Show message" } }
                     }
                 }
-                if !read.asks.is_empty() && !can_reply {
-                    div { class: "obs-note", "Answering from here needs sending to be allowed for this room (pp-app --allow-sends <room_id>), or answer in the Desktop app." }
-                }
-                if read.mentions > 0 {
-                    div { class: "muted", id: "tagged", "Also tagged you {read.mentions}× without a question." }
+                if !can_reply {
+                    p { class: "small", style: "margin:18px 0 0;opacity:.8", "Answering from here needs sending to be allowed for this room (pp-app --allow-sends <room_id>), or answer in the Desktop app." }
                 }
             }
+        }
+        if read.mentions > 0 {
+            div { class: "line", id: "tagged", "Also tagged you {read.mentions}× without a question." }
         }
     }
 }
 
 #[component]
-fn StatusStrip(read: ReadView, observer: Option<ObserverView>, on_mark_read: EventHandler<()>, on_jump: EventHandler<i64>) -> Element {
-    let (tone, text) = status_line(&read, observer.as_ref());
-    let tone_class = match tone {
-        Tone::NeedsYou => "needs",
-        Tone::Paused => "paused",
-        Tone::Working => "working",
-        Tone::Quiet => "quiet",
+fn BriefingPanel(read: ReadView, observer: Option<ObserverView>, held: bool, msg: Option<String>, on_ask: EventHandler<String>, on_jump: EventHandler<i64>) -> Element {
+    let mut confirm = use_signal(|| false);
+    let now = now_secs();
+    let state = ask_state(&read, now);
+    let sends_on = observer.as_ref().is_some_and(|o| o.sends_on);
+    let chair = read.chair.clone();
+    let can_ask = read.hosted && sends_on && chair.is_some() && !held && state == AskState::Idle;
+    // only reasons the owner can act on get a line; "posting is off" is already said by the tag on the page
+    let why_not = if state != AskState::Idle || !read.hosted || !sends_on || can_ask {
+        None
+    } else if chair.is_none() {
+        Some("No Chair is known for this room yet (arm the room with a Chair first).")
+    } else {
+        Some("Hermes is holding this room on a stalled turn; the Chair cannot answer until that is dealt with.")
     };
-    let latest = read.verdicts.first().cloned();
-    let sent_word = if read.sent_total == 1 { "round" } else { "rounds" };
+    let rules = if read.briefing.is_none() { rule_briefing(&read, observer.as_ref()) } else { vec![] };
     rsx! {
-        section { class: "statusbar {tone_class}", id: "statusbar",
-            div { class: "stat", id: "stat-line", "{text}" }
-            if let Some(v) = latest {
-                div { class: "stat-row",
-                    span { class: "k", "Chair's latest verdict" }
-                    span { class: "chip v-{v.kind.to_lowercase()}", "{v.kind}" }
-                    span { "{v.detail}" }
-                    span { class: "muted", " · {v.when} ago" }
-                    button { class: "linkbtn", onclick: { let s = v.seq; move |_| on_jump.call(s) }, "show" }
-                }
-            }
-            if let Some(c) = read.chair.clone() {
-                div { class: "stat-row muted", id: "chair-line", if read.chair_inferred { "Chair: {c} (guessed from who issues GREEN/BLOCK verdicts)" } else { "Chair: {c}" } }
-            }
-            if read.unread_messages > 0 && read.hosted {
-                div { class: "stat-row",
-                    span { class: "chip", id: "unread", "{read.unread_messages} new" }
-                    span { class: "muted", " ≈{read.unread_words} words from the council since you last looked" }
-                    button { class: "linkbtn", id: "mark-read", onclick: move |_| on_mark_read.call(()), "Mark all read" }
-                }
-            }
-            if read.sent_total > 0 {
-                details { class: "decisions", id: "sent-log",
-                    summary { "What the app sent ({read.sent_total} {sent_word})" }
-                    for s in read.sent.clone() {
-                        div { class: "dec sentrow", key: "{s.seq}",
-                            span { class: "chip", "#{s.n}" }
-                            span { class: "muted", "{fmt_time(s.at)}" }
-                            span { "{s.why}" }
-                            span { class: "muted", " · {s.outcome}" }
-                            button { class: "linkbtn", onclick: { let q = s.seq; move |_| on_jump.call(q) }, "show" }
-                        }
-                    }
-                    if read.sent_total > read.sent.len() { div { class: "muted", "…and {read.sent_total - read.sent.len()} older" } }
-                }
-            }
-            if read.verdicts.len() > 1 {
-                details { class: "decisions", id: "decisions",
-                    summary { "Chair's decisions ({read.verdicts.len()})" }
-                    for v in read.verdicts.clone() {
-                        div { class: "dec", key: "{v.seq}",
-                            span { class: "chip v-{v.kind.to_lowercase()}", "{v.kind}" }
-                            span { "{v.detail}" }
-                            span { class: "muted", " · {v.when} ago" }
-                            button { class: "linkbtn", onclick: { let s = v.seq; move |_| on_jump.call(s) }, "show" }
+        section { id: "briefing",
+            div { class: "lbl", "Where things stand" }
+            if let Some(b) = read.briefing.clone() {
+                if !b.summary.is_empty() { p { class: "sum", id: "briefing-summary", "{b.summary}" } }
+                if !b.points.is_empty() {
+                    ul { class: "pts", id: "briefing-points",
+                        for (i, (label, text)) in b.points.clone().into_iter().enumerate() {
+                            li { key: "{i}",
+                                if !label.is_empty() { span { class: "k", "{label}" } }
+                                "{text}"
+                            }
                         }
                     }
                 }
+                div { class: "meta", id: "briefing-meta",
+                    "The Chair's summary, written {b.when} ago ({fmt_time(b.at)}) · {b.since_messages} council message(s) since. "
+                    if b.stale { span { class: "chip dash", id: "briefing-stale", "may be out of date" } }
+                    " "
+                    button { class: "linkbtn", onclick: { let s = b.seq; move |_| on_jump.call(s) }, "Show message" }
+                }
+                if !read.briefings_older.is_empty() {
+                    details { class: "disc", id: "briefing-older",
+                        summary { "Earlier summaries · {read.briefings_older.len()}" }
+                        div { class: "rows",
+                            for o in read.briefings_older.clone() {
+                                div { class: "drow", key: "{o.seq}",
+                                    div { class: "mut small", "{fmt_time(o.at)} · {o.when} ago" }
+                                    if !o.summary.is_empty() { div { "{o.summary}" } }
+                                    for (label, text) in o.points.clone() { div { class: "mut small", if !label.is_empty() { "{label}: " } "{text}" } }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                p { class: "mut", id: "briefing-none", "The Chair has not written a summary yet. What the app can tell you from what it sees:" }
+                ul { class: "pts", id: "briefing-rules",
+                    for (i, t) in rules.into_iter().enumerate() { li { key: "{i}", "{t}" } }
+                }
+            }
+            match state {
+                AskState::Waiting { at, secs } => rsx! { div { class: "note", id: "briefing-waiting", "Asked the Chair at {fmt_time(at)} ({mins(secs)} ago) — waiting for the answer…" } },
+                AskState::Overdue { at, secs } => rsx! { div { class: "note", id: "briefing-overdue", "Asked the Chair at {fmt_time(at)}; still no answer after {mins(secs)}. The Chair may be busy, or Hermes may be holding the room." } },
+                AskState::Idle => rsx! {},
+            }
+            if let Some(m) = msg { div { class: "inl", id: "briefing-msg", "{m}" } }
+            if can_ask {
+                div { style: "margin-top:18px",
+                    if *confirm.read() {
+                        div { class: "confirm", id: "briefing-confirm",
+                            div { class: "mut", "This posts one short message in the room, addressed to the Chair only. It does not count as a round and does not restart the council." }
+                            div { class: "btns",
+                                button { class: "btn pri", id: "briefing-yes", onclick: { let c = chair.clone().unwrap_or_default(); move |_| { confirm.set(false); on_ask.call(c.clone()); } }, "Send the request" }
+                                button { class: "linkbtn", id: "briefing-no", onclick: move |_| confirm.set(false), "Cancel" }
+                            }
+                        }
+                    } else {
+                        button { class: "linkbtn", id: "briefing-ask", onclick: move |_| confirm.set(true), "Ask the Chair for an update…" }
+                    }
+                }
+            } else if let Some(w) = why_not {
+                p { class: "mut small", id: "briefing-why", "{w}" }
             }
         }
     }
 }
 
+// ───────────────────────────── forms and sheets ─────────────────────────────
+
 #[component]
-fn RoomFormView(form: RoomForm, on_form: EventHandler<FormEvent>, on_submit: EventHandler<()>, on_cancel: EventHandler<()>) -> Element {
+fn RoomFormView(form: RoomForm, notice: Option<String>, on_dismiss_notice: EventHandler<()>, on_form: EventHandler<FormEvent>, on_submit: EventHandler<()>, on_cancel: EventHandler<()>) -> Element {
+    let imp = matches!(form.source, Source::Import(_));
     let title = match &form.source {
-        Source::New => "New hosted room".to_string(),
+        Source::New => "New room".to_string(),
         Source::Import(n) => format!("Import “{n}” as a hosted room"),
     };
+    let problems = roomform::problems(&form);
     rsx! {
-        section { class: "roomform", id: "roomform",
-            h2 { "{title}" }
-            for n in form.notes.clone() { div { class: "obs-note", "{n}" } }
-            div { class: "obs-row",
-                span { class: "k", "Room name" }
-                input { id: "rf-name", value: "{form.name}", oninput: move |e| on_form.call(FormEvent::Name(e.value())) }
-            }
-            div { class: "obs-row", span { class: "k", "Members" } span { class: "muted", "a profile, a short handle (used for @mentions) and an optional display name" } }
-            for (i, m) in form.members.clone().into_iter().enumerate() {
-                div { class: "rf-member", key: "{i}",
-                    select { class: "rf-profile", value: "{m.profile}", onchange: move |e| on_form.call(FormEvent::Profile(i, e.value())),
-                        option { value: "", selected: m.profile.is_empty(), "(choose a profile)" }
-                        for p in form.profiles.clone() {
-                            option { value: "{p.name}", selected: m.profile == p.name, "{p.name} — {p.model}" }
+        div { class: "top", button { class: "back mobile", onclick: move |_| on_cancel.call(()), "← Cancel" } }
+        div { class: "scroll",
+            div { class: "wrap form", id: "roomform",
+                NoticeBar { notice, on_dismiss: on_dismiss_notice }
+                button { class: "back desk", style: "padding-left:0;margin-bottom:10px", id: "rf-cancel", onclick: move |_| on_cancel.call(()), "← Cancel" }
+                span { class: "tag", if imp { "Import" } else { "New room" } }
+                h1 { class: "form-h", "{title}" }
+                for n in form.notes.clone() { div { class: "note", style: "margin:0 0 18px", "{n}" } }
+                div { class: "field",
+                    span { class: "k", "Name" }
+                    input { id: "rf-name", r#type: "text", value: "{form.name}", placeholder: "What is this council for?", oninput: move |e| on_form.call(FormEvent::Name(e.value())) }
+                }
+                div { class: "lbl", style: "margin-top:30px", "Members" }
+                for (i, m) in form.members.clone().into_iter().enumerate() {
+                    div { class: "mem rf-member", key: "{i}",
+                        div { class: "field",
+                            select { class: "rf-profile", value: "{m.profile}", "aria-label": "Profile for member {i + 1}", onchange: move |e| on_form.call(FormEvent::Profile(i, e.value())),
+                                option { value: "", selected: m.profile.is_empty(), "Choose a profile" }
+                                for p in form.profiles.clone() {
+                                    option { value: "{p.name}", selected: m.profile == p.name, "{p.name} — {p.model}" }
+                                }
+                            }
+                        }
+                        div { class: "row2",
+                            input { class: "rf-handle", r#type: "text", placeholder: "@handle", "aria-label": "Handle", value: "{m.handle}", oninput: move |e| on_form.call(FormEvent::Handle(i, e.value())) }
+                            input { class: "rf-display", r#type: "text", placeholder: "Display name", "aria-label": "Display name", value: "{m.display}", oninput: move |e| on_form.call(FormEvent::Display(i, e.value())) }
+                        }
+                        div { class: "btns", button { class: "linkbtn rf-remove", onclick: move |_| on_form.call(FormEvent::Remove(i)), "Remove" } }
+                    }
+                }
+                button { class: "linkbtn", id: "rf-add", onclick: move |_| on_form.call(FormEvent::Add), "+ Add member" }
+                div { style: "margin-top:30px",
+                    button { class: "switch", id: "rf-makeboard", role: "switch", "aria-checked": if form.make_board { "true" } else { "false" }, onclick: { let on = !form.make_board; move |_| on_form.call(FormEvent::MakeBoard(on)) },
+                        span { class: "box" }
+                        span { b { "Own Kanban board" } span { class: "mut small", "Keeps its cards apart from your other work. Ticked by default; untick to use an existing board (choose it when arming)." } }
+                    }
+                    if form.make_board {
+                        div { class: "field", style: "padding:4px 0 6px 42px",
+                            span { class: "k", "Board name" }
+                            input { id: "rf-boardslug", r#type: "text", value: "{form.board_slug}", oninput: move |e| on_form.call(FormEvent::BoardSlug(e.value())) }
+                            if let Some(p) = form.board_problem() { div { class: "err", id: "rf-board-problem", style: "margin-top:8px", "{p}" } }
                         }
                     }
-                    input { class: "rf-handle", placeholder: "handle", value: "{m.handle}", oninput: move |e| on_form.call(FormEvent::Handle(i, e.value())) }
-                    input { class: "rf-display", placeholder: "display name", value: "{m.display}", oninput: move |e| on_form.call(FormEvent::Display(i, e.value())) }
-                    button { class: "rf-remove", onclick: move |_| on_form.call(FormEvent::Remove(i)), "Remove" }
+                    button { class: "switch", id: "rf-allow", style: "border-bottom:1px solid var(--line)", role: "switch", "aria-checked": if form.allow_sends { "true" } else { "false" }, onclick: { let on = !form.allow_sends; move |_| on_form.call(FormEvent::Allow(on)) },
+                        span { class: "box" }
+                        span { b { "Let this app post here" } span { class: "mut small", "Your messages and automatic continuation rounds. Off by default; you can also allow it later with pp-app --allow-sends." } }
+                    }
                 }
-            }
-            div { class: "obs-actions", button { id: "rf-add", onclick: move |_| on_form.call(FormEvent::Add), "Add member" } }
-            label { class: "rf-board",
-                input { id: "rf-makeboard", r#type: "checkbox", checked: form.make_board, onchange: move |e| on_form.call(FormEvent::MakeBoard(e.checked())) }
-                " Create a Kanban board for this room, so its cards stay apart from your other work. Ticked by default; untick to use an existing board (choose it when arming)."
-            }
-            if form.make_board {
-                div { class: "obs-row",
-                    span { class: "k", "Board name" }
-                    input { id: "rf-boardslug", value: "{form.board_slug}", oninput: move |e| on_form.call(FormEvent::BoardSlug(e.value())) }
+                div { style: "margin-top:30px",
+                    if let Some(err) = form.error.clone() { div { class: "err", id: "rf-error", style: "margin-bottom:14px", "{err}" } }
+                    if form.busy {
+                        button { class: "btn pri full", id: "rf-create", disabled: true, "Creating…" }
+                    } else if let Some(p) = problems.first() {
+                        span { class: "hint", id: "rf-problem", "{p}" }
+                    } else {
+                        button { class: "btn pri full", id: "rf-create", onclick: move |_| on_submit.call(()), "Create room" }
+                    }
                 }
-                if let Some(p) = form.board_problem() { div { class: "err", id: "rf-board-problem", "{p}" } }
-            }
-            label { class: "rf-allow",
-                input { id: "rf-allow", r#type: "checkbox", checked: form.allow_sends, onchange: move |e| on_form.call(FormEvent::Allow(e.checked())) }
-                " Allow this app to post in this room (your messages and automatic continuation rounds). Off by default; you can also allow it later with pp-app --allow-sends."
-            }
-            if let Some(err) = form.error.clone() { div { class: "err", id: "rf-error", "{err}" } }
-            div { class: "obs-actions",
-                button { id: "rf-create", disabled: form.busy, onclick: move |_| on_submit.call(()), if form.busy { "Creating…" } else { "Create room" } }
-                button { id: "rf-cancel", onclick: move |_| on_cancel.call(()), "Cancel" }
             }
         }
     }
 }
 
-/// First member whose label says "chair" (explicit pick always wins; empty = no Chair).
-pub fn default_chair(members: &[(String, String)]) -> String {
-    members.iter().find(|(_, l)| l.to_lowercase().contains("chair")).map(|(id, _)| id.clone()).unwrap_or_default()
+#[component]
+fn RemoveSheet(remove: RemoveForm, on_typed: EventHandler<String>, on_cancel: EventHandler<()>, on_confirm: EventHandler<()>) -> Element {
+    rsx! {
+        div { class: "scrim",
+            div { class: "sheet", id: "remove-box", style: "border-color:var(--danger)",
+                span { class: "tag", style: "color:var(--dangertx)", "Remove room" }
+                h2 { "Remove “{remove.expected()}”?" }
+                p { class: "mut", "{remove.members} members · {remove.messages} messages · {remove.room_id}" }
+                ul { id: "remove-consequences",
+                    for c in remove.consequences() { li { key: "{c}", "{c}" } }
+                }
+                div { class: "field",
+                    span { class: "k", "Type the room's name to confirm" }
+                    input { id: "remove-typed", r#type: "text", value: "{remove.typed}", placeholder: "{remove.expected()}", disabled: remove.busy, oninput: move |e| on_typed.call(e.value()) }
+                }
+                if let Some(e) = remove.error.clone() { div { class: "err", id: "remove-error", style: "margin-bottom:14px", "{e}" } }
+                div { class: "btns",
+                    if remove.busy {
+                        button { class: "btn danger pri", disabled: true, "Removing…" }
+                    } else if remove.can_confirm() {
+                        button { class: "btn danger pri", id: "remove-confirm", onclick: move |_| on_confirm.call(()), "Remove this room for good" }
+                    }
+                    button { class: "linkbtn", id: "remove-cancel", disabled: remove.busy, onclick: move |_| on_cancel.call(()), "Cancel" }
+                }
+            }
+        }
+    }
+}
+
+// ───────────────────────────── the view ─────────────────────────────
+
+fn sentence(ph: Phase, o: Option<&ObserverView>, asks: usize, omitted: Option<u64>) -> Element {
+    let has_observer = o.is_some();
+    let o_default = ObserverView::default();
+    let o = o.unwrap_or(&o_default);
+    match ph {
+        Phase::Mirror => rsx! { b { "A read-only copy" } " of a Desktop group. It may lag behind." if let Some(n) = omitted { " At least {n} earlier messages are missing." } " Import it to follow it and write to it." },
+        Phase::Loading => rsx! { "Loading…" },
+        Phase::Failed => rsx! { b { "Could not open this room." } " Pick it again from the list to retry." },
+        Phase::Offline => rsx! { b { "Engine offline." } " You can read what is here; nothing can be sent until it is back." },
+        Phase::Holding => rsx! { b { "On hold." } " Hermes is waiting for your decision on a stalled turn." },
+        Phase::Trouble => {
+            let who = o.member_trouble.iter().find(|m| m.persistent).or(o.member_trouble.first()).map_or("A member".to_string(), |m| format!("{} ({})", m.member, m.cause));
+            rsx! { b { "On hold." } " {who} cannot run, so no new rounds go out. Fix it in Hermes, then resume." }
+        }
+        Phase::Needs => { let q = plural(asks, "question"); let be = if asks == 1 { "is" } else { "are" }; rsx! { b { "{q}" } " {be} waiting for you." } }
+        Phase::Stuck => rsx! { b { "Waiting on stuck work." } " {plural(o.stuck_work.len(), \"card\")} nobody is moving." },
+        Phase::RoundsFull => rsx! { b { "Round allowance used up" } " ({o.rounds_used} of {o.rounds_cap.unwrap_or(0)}). The app won't start new rounds until you allow more." },
+        Phase::Fulfilled => rsx! { b { "Fulfilled." } " The Chair declared the target done." },
+        Phase::Stopped => rsx! { b { "Stopped." } " Native Stop disarmed the observer." },
+        Phase::Paused => rsx! { b { "Paused." } " The observer sends nothing until you arm it again." },
+        Phase::Off => rsx! { b { "Observer off." } " The app only reads this room." },
+        Phase::Working => rsx! { b { "Working." } " The council is waiting on {plural(o.cards_running, \"running card\")}." },
+        Phase::Quiet if !has_observer => rsx! { b { "Observer unavailable." } " You can still read the room." },
+        Phase::Quiet => rsx! { b { "Quiet." } " Nothing needs you right now." },
+    }
+}
+
+fn posting_word(o: &ObserverView) -> &'static str {
+    if o.sends_on { " · posting on" } else { " · posting off" }
+}
+
+fn observer_word(o: &ObserverView) -> &'static str {
+    if o.armed { "Armed" } else {
+        match o.disarm {
+            Disarm::ChairDone => "Fulfilled",
+            Disarm::Stop => "Stopped",
+            _ if o.has_record => "Paused",
+            _ => "Not armed",
+        }
+    }
 }
 
 #[component]
 pub fn View(props: ViewProps) -> Element {
     // The owner's pick, tied to the room it was made in; otherwise the room's own board (if it was created with one).
     let mut board_pick = use_signal(|| None::<(String, String)>);
-    // The user's explicit pick (None = never touched). The default is derived from the CURRENT members on every
-    // render: the first render happens before a room is selected, so a value computed once would stay empty.
+    // The user's explicit pick (None = never touched). The default is derived from the CURRENT members on every render.
     let mut chair_pick = use_signal(|| None::<String>);
-    let mut adopt_text = use_signal(String::new);
+    let adopt_text = use_signal(String::new);
     let mut expanded = use_signal(Vec::<i64>::new);
-    let mut filter = use_signal(|| Filter::All);
-    let mut hidden = use_signal(Vec::<String>::new);
-    // The full chat is a separate page: the room whose transcript is open (None = the briefing page).
-    let mut transcript_of = use_signal(|| if props.open_transcript { props.selected.clone() } else { None });
+    let mut arming = use_signal(|| false);
+    // (room the page belongs to, page): a different room always starts on its room page.
+    let mut page_of = use_signal({ let (k, p) = (props.selected.clone(), props.open_page); move || (k, p) });
     let selected_key = props.selected.clone();
+    let go = use_callback({ let k = props.selected.clone(); move |p: Page| page_of.set((k.clone(), p)) });
+    let page = if page_of.read().0 == props.selected { page_of.read().1 } else { Page::Room };
     let on_jump = use_callback(move |seq: i64| {
-        transcript_of.set(selected_key.clone());
+        page_of.set((selected_key.clone(), Page::Transcript));
         expanded.with_mut(|v| {
             if !v.contains(&seq) {
                 v.push(seq)
@@ -579,217 +589,467 @@ pub fn View(props: ViewProps) -> Element {
         Some((k, b)) if Some(&k) == props.selected.as_ref() => b,
         _ => props.default_board.clone(),
     };
+
     let is_mirror = props.selected.as_deref().is_some_and(|k| k.starts_with("mirror:"));
-    // The briefing page is the default; the full chat opens on request (and is shown directly while the reading aids are not loaded).
-    let transcript_open = props.selected.is_some() && transcript_of.read().as_deref() == props.selected.as_deref();
+    let is_hosted = props.selected.as_deref().is_some_and(|k| k.starts_with("hosted:"));
+    let groups: Vec<GroupSummary> = match &props.rail {
+        Rail::Ready(g) => g.clone(),
+        _ => vec![],
+    };
+    let room_name = props.selected.as_ref().and_then(|k| groups.iter().find(|g| &g.key == k)).map(|g| g.name.clone()).unwrap_or_default();
+    let pane_kind = match &props.pane {
+        Pane::Loading => PaneKind::Loading,
+        Pane::Failed(_) => PaneKind::Failed,
+        _ => PaneKind::Ready,
+    };
+    let offline = props.engine.is_some();
+    let asks = props.read.as_ref().map_or(0, |r| r.asks.len());
+    let ph = if is_mirror {
+        if pane_kind == PaneKind::Ready { Phase::Mirror } else { phase::phase(&PhaseIn { pane: pane_kind, ..PhaseIn::mirror() }) }
+    } else {
+        match &props.observer {
+            Some(o) => phase::phase(&PhaseIn::hosted(o, asks, pane_kind, offline)),
+            // the observation service has not answered (yet): the room can still be read, and questions still show
+            None if pane_kind == PaneKind::Ready && props.read.is_some() => if asks > 0 { Phase::Needs } else { Phase::Quiet },
+            None => if pane_kind == PaneKind::Ready { Phase::Loading } else { phase::phase(&PhaseIn { pane: pane_kind, ..PhaseIn::mirror() }) },
+        }
+    };
+    let sends_on = is_hosted && props.observer.as_ref().is_some_and(|o| o.sends_on) && !offline && pane_kind == PaneKind::Ready;
+    let can_reply = props.observer.as_ref().is_some_and(|o| o.sends_on) && !offline;
+    let held = !props.stalled.is_empty() || props.observer.as_ref().is_some_and(|o| !o.native_pending.is_empty());
+    let omitted = match &props.pane {
+        Pane::Ready { omitted, .. } => *omitted,
+        _ => None,
+    };
+
+    let draft = props.draft.clone();
+    let conn = matches!(props.rail, Rail::Starting | Rail::Failed(_)) || groups.is_empty();
+    let view = if conn && props.form.is_none() { "conn" } else if props.selected.is_some() || props.form.is_some() { "room" } else { "home" };
+
     rsx! {
         style { "{CSS}" }
-        div { class: "shell",
-            nav { class: "rail",
-                h1 { "Patch Parliament" }
-                if let Some(b) = props.engine.clone() { div { class: "engine-banner", id: "engine-banner", "{b}" } }
-                button { id: "new-room", class: "newroom", onclick: move |_| props.on_new_room.call(()), "+ New room" }
-                match &props.rail {
-                    Rail::Starting => rsx! { p { class: "muted", id: "status", "Starting Hermes…" } },
-                    Rail::Failed(e) => rsx! { p { class: "err", id: "status", "Cannot reach Hermes: {e}" } },
-                    Rail::Ready(groups) => rsx! {
-                        p { class: "muted", id: "status", "{groups.len()} groups" }
-                        ul {
-                            for g in groups.clone() {
-                                li {
-                                    key: "{g.key}",
-                                    class: if props.selected.as_deref() == Some(g.key.as_str()) { "item sel" } else { "item" },
-                                    onclick: {
-                                        let k = g.key.clone();
-                                        move |_| props.on_select.call(k.clone())
-                                    },
-                                    div { class: "name", "{g.name}"
-                                        if let Some(n) = props.badges.get(&g.key).copied().filter(|n| *n > 0) { span { class: "badge", title: "{n} question(s) waiting for you", "{n}" } }
+        div { class: "frame",
+            div { class: "app",
+                if let Some(b) = props.engine.clone() { div { class: "gbanner", id: "engine-banner", "{b}" } }
+                div { class: "cols", "data-view": "{view}",
+                    if view != "conn" {
+                        nav { class: "rail",
+                            div { class: "rhead", "Patch Parliament" }
+                            if props.selected.is_none() && props.notice.is_some() {
+                                div { class: "railnotice", style: "padding:0 24px", NoticeBar { notice: props.notice.clone(), on_dismiss: props.on_dismiss_notice } }
+                            }
+                            ul { class: "rooms",
+                                for g in groups.clone() {
+                                    {
+                                        let open = props.selected.as_deref() == Some(g.key.as_str()) && props.form.is_none();
+                                        let n = props.badges.get(&g.key).copied().unwrap_or(0);
+                                        let is_sel = props.selected.as_deref() == Some(g.key.as_str());
+                                        let hot = n > 0 && !offline && g.source == pp_contracts::GroupSource::Hosted;
+                                        // only the open room's state is known; the others say what the app knows without opening them
+                                        let label = if n > 0 && !(is_sel && matches!(ph, Phase::Holding | Phase::Trouble | Phase::Loading | Phase::Failed)) { phase::blurb(Phase::Needs, n) }
+                                            else if is_sel { phase::blurb(ph, n) }
+                                            else if g.source == pp_contracts::GroupSource::Hosted { "Live room".to_string() } else { phase::blurb(Phase::Mirror, 0) };
+                                        rsx! {
+                                            li { key: "{g.key}", class: "item", onclick: { let k = g.key.clone(); move |_| props.on_select.call(k.clone()) },
+                                                button { class: format!("room{}{}", if open { " sel" } else { "" }, if hot { " hot" } else { "" }), title: "{g.name}",
+                                                    span { class: "nm", "{g.name}" }
+                                                    span { class: "st", "{label}" }
+                                                }
+                                            }
+                                        }
                                     }
-                                    div { class: "meta", "{source_label(g.source)} · {g.members} members" }
+                                }
+                            }
+                            if !offline {
+                                button { id: "new-room", class: "newrow", onclick: move |_| props.on_new_room.call(()), "+ New room" }
+                            }
+                        }
+                    }
+                    main { class: "main",
+                        if let Rail::Starting = &props.rail {
+                            div { class: "scroll", div { class: "center", id: "status",
+                                span { class: "tag", "Hermes" }
+                                div { class: "big", "Starting Hermes…" }
+                                p { class: "sentence mut", "Rooms appear as soon as it answers." }
+                                div { class: "dots", i {} i {} i {} }
+                            } }
+                        } else if let Rail::Failed(e) = &props.rail {
+                            div { class: "scroll", div { class: "center", id: "status",
+                                span { class: "tag", "Offline" }
+                                div { class: "big", "Cannot reach Hermes." }
+                                p { class: "sentence mut", "Nothing can be read or sent. The app keeps trying on its own." }
+                                p { class: "err", "Cannot reach Hermes: {e}" }
+                            } }
+                        } else if let Some(f) = props.form.clone() {
+                            RoomFormView { form: f, notice: props.notice.clone(), on_dismiss_notice: props.on_dismiss_notice, on_form: props.on_form, on_submit: props.on_form_submit, on_cancel: props.on_form_cancel }
+                        } else if groups.is_empty() {
+                            div { class: "scroll", div { class: "center",
+                                NoticeBar { notice: props.notice.clone(), on_dismiss: props.on_dismiss_notice }
+                                span { class: "tag", "No rooms yet" }
+                                div { class: "big", "Start a council." }
+                                p { class: "sentence mut", style: "margin-bottom:28px", "A room is a group of Hermes profiles that talk to each other. You read the summary; they do the arguing." }
+                                if !offline { button { class: "btn pri", id: "new-room", onclick: move |_| props.on_new_room.call(()), "New room" } }
+                            } }
+                        } else if props.selected.is_none() {
+                            div { class: "scroll", div { class: "center",
+                                NoticeBar { notice: props.notice.clone(), on_dismiss: props.on_dismiss_notice }
+                                div { class: "big", "Pick a room." }
+                            } }
+                        } else {
+                            div { class: "top",
+                                if page == Page::Room {
+                                    button { class: "back mobile", id: "back-rooms", onclick: move |_| props.on_back.call(()), "← Rooms" }
+                                } else {
+                                    button { class: "back mobile", id: "back-briefing", onclick: move |_| go.call(Page::Room), "← {room_name}" }
+                                }
+                            }
+                            div { class: "scroll", div { class: "wrap",
+                                NoticeBar { notice: props.notice.clone(), on_dismiss: props.on_dismiss_notice }
+                                match page {
+                                    Page::Transcript => rsx! { TranscriptPage { room_name: room_name.clone(), pane: props.pane.clone(), read: props.read.clone(), hosted: is_hosted, expanded, on_back: move |_| go.call(Page::Room), on_mark_read: props.on_mark_read } },
+                                    Page::Observer if is_hosted && pane_kind == PaneKind::Ready && props.observer.is_some() => rsx! {
+                                        ObserverPage {
+                                            room_name: room_name.clone(), o: props.observer.clone().unwrap_or_default(), read: props.read.clone(), engine_down: offline,
+                                            adopt_text, arming, remove: props.remove.clone(), notice_for_nothing: (),
+                                            on_back: move |_| go.call(Page::Room),
+                                            on_pause: props.on_pause, on_refresh: props.on_refresh, on_stop: props.on_stop, on_adopt: props.on_adopt,
+                                            on_remove_open: props.on_remove_open, on_jump,
+                                        }
+                                    },
+                                    _ => rsx! {
+                                        // ───── the room page ─────
+                                        if is_mirror { span { class: "tag", "Read-only" } }
+                                        else if is_hosted && props.observer.as_ref().is_some_and(|o| !o.sends_on) && ph != Phase::Loading { span { class: "tag posting", "Posting off" } }
+                                        div { id: "statusbar",
+                                            h1 { class: "title", "{room_name}" }
+                                            p { class: "sentence", id: "stat-line", {sentence(ph, props.observer.as_ref(), asks, omitted)} }
+                                        }
+                                        if let Pane::Failed(e) = &props.pane { p { class: "err", style: "margin-top:18px", "{e}" } }
+                                        if pane_kind == PaneKind::Ready && !offline && ph != Phase::Loading && (is_mirror || props.observer.is_some()) {
+                                            if let Some((id, label)) = phase::primary(ph, props.observer.as_ref().is_some_and(|o| o.has_record)) {
+                                                div { class: "btns hact", style: "margin-top:26px",
+                                                    if id == "arm" { button { class: "btn pri", id: "arm", onclick: move |_| arming.set(true), "{label}" } }
+                                                    else if id == "pause" { button { class: "btn pri", id: "pause", onclick: move |_| props.on_pause.call(()), "{label}" } }
+                                                    else { button { class: "btn pri", id: "import-room", onclick: move |_| props.on_import.call(()), "{label}" } }
+                                                }
+                                            }
+                                        }
+                                        if pane_kind == PaneKind::Ready && ph != Phase::Loading {
+                                            div { class: "stack",
+                                                if is_hosted {
+                                                    StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: can_reply, msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
+                                                    if props.observer.as_ref().is_some_and(|o| o.armed && o.ownership_unverified) {
+                                                        section { class: "alert dash", id: "owner-unverified",
+                                                            div { class: "lbl", "Decisions are held" }
+                                                            h3 { "Another Patch Parliament process may own decisions." }
+                                                            p { "This app only reads this room until that is sorted out. Nothing will be sent automatically." }
+                                                        }
+                                                    }
+                                                    MemberTroubleCard { trouble: props.observer.as_ref().map(|o| o.member_trouble.clone()).unwrap_or_default(), held: props.observer.as_ref().is_some_and(|o| o.armed && o.trouble_held), on_resume: props.on_resume_members }
+                                                    if let Some(r) = props.read.clone() {
+                                                        NeedsYou { read: r, can_reply, on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
+                                                    }
+                                                    StuckWorkCard { stuck: props.observer.as_ref().map(|o| o.stuck_work.clone()).unwrap_or_default(), msg: props.release_msg.clone(), on_release: props.on_release_card }
+                                                    if let Some(o) = props.observer.clone().filter(|o| o.armed && (o.limit_hit || o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c))) {
+                                                        section { class: "alert", id: "rounds-block",
+                                                            div { class: "lbl", "Round allowance" }
+                                                            h3 { "{o.rounds_used} of {o.rounds_cap.unwrap_or(0)} follow-up rounds used." }
+                                                            p { "The app won't start more rounds on its own." }
+                                                            if o.sends_on && !offline {
+                                                                div { class: "btns",
+                                                                    button { class: "btn pri", id: "rounds-continue", title: "Allow more follow-up rounds; nothing is sent by pressing this", onclick: move |_| props.on_continue.call(()), span { id: "continue-rounds", "Allow +{o.continue_by} more" } }
+                                                                }
+                                                            } else { p { class: "mut small", "Posting is off, so the allowance can't be raised here." } }
+                                                        }
+                                                    }
+                                                    if let Some(r) = props.read.clone() {
+                                                        BriefingPanel { read: r.clone(), observer: props.observer.clone(), held, msg: props.briefing_msg.clone(), on_ask: props.on_request_briefing, on_jump }
+                                                        if let Some(v) = r.verdicts.first().cloned() {
+                                                            div { class: "verdictline", id: "verdictline",
+                                                                span { class: "lbl", style: "display:inline;margin-right:8px", "Chair's latest verdict" }
+                                                                span { class: format!("chip v-{}{}", v.kind.to_lowercase(), if v.kind == "GREEN" { " solid" } else { " dash" }), "{v.kind}" }
+                                                                " {v.detail} "
+                                                                span { class: "mut", "· {v.who}, {v.when} ago " }
+                                                                button { class: "linkbtn", onclick: { let s = v.seq; move |_| on_jump.call(s) }, "Show" }
+                                                            }
+                                                        }
+                                                        if let Some(c) = r.chair.clone() {
+                                                            div { class: "line", id: "chair-line", if r.chair_inferred { "Chair: {c} (guessed from who issues GREEN/BLOCK verdicts)" } else { "Chair: {c}" } }
+                                                        }
+                                                        if r.unread_messages > 0 && r.hosted {
+                                                            div { class: "unread",
+                                                                span { class: "chip solid", id: "unread", "{r.unread_messages} new" }
+                                                                span { class: "mut small", "≈{r.unread_words} words from the council since you last looked" }
+                                                                button { class: "linkbtn", id: "mark-read", onclick: move |_| props.on_mark_read.call(()), "Mark all read" }
+                                                            }
+                                                        }
+                                                    }
+                                                    if let Some(o) = props.observer.clone().filter(|o| o.armed) {
+                                                        div { class: "line", id: "rounds-line",
+                                                            match o.rounds_cap {
+                                                                Some(c) => rsx! { "Follow-up rounds the app may send: {o.rounds_used} of {c} used" },
+                                                                None => rsx! { "Follow-up rounds sent by the app: {o.rounds_used} (no limit)" },
+                                                            }
+                                                            if o.cards_total > 0 { " · {o.cards_running} of {o.cards_total} cards running" }
+                                                        }
+                                                    }
+                                                }
+                                                nav { class: "nav",
+                                                    button { class: "navrow", id: "open-transcript", onclick: move |_| go.call(Page::Transcript),
+                                                        span { class: "l", b { "Transcript" } span { class: "r",
+                                                            {match &props.pane { Pane::Ready { lines, .. } => plural(lines.len(), "message"), _ => String::new() }}
+                                                            if let Some(r) = props.read.as_ref().filter(|r| r.hosted && r.unread_messages > 0) { " · " em { "{r.unread_messages} new" } }
+                                                        } }
+                                                    }
+                                                    if is_hosted {
+                                                        if let Some(o) = props.observer.clone() {
+                                                            button { class: "navrow", id: "open-observer", onclick: move |_| go.call(Page::Observer),
+                                                                span { class: "l", b { "Observer" } span { class: "r",
+                                                                    "{observer_word(&o)}{posting_word(&o)}"
+                                                                    if o.needs_look { " · " em { "needs a look" } }
+                                                                } }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                }
+                            } }
+                            if sends_on && page != Page::Observer {
+                                div { class: "compose",
+                                    textarea { id: "compose", placeholder: "Write to the room…", "aria-label": "Message to the room", value: "{draft}", oninput: move |e| props.on_draft.call(e.value()) }
+                                    if !draft.trim().is_empty() {
+                                        button { class: "btn pri", id: "send", onclick: { let d = draft.clone(); move |_| props.on_send.call(d.clone()) }, "Send" }
+                                    }
                                 }
                             }
                         }
-                    },
+                    }
+                }
+                if arming() {
+                    div { class: "scrim", onclick: move |_| arming.set(false),
+                        div { class: "sheet", id: "arm-sheet", onclick: move |e| e.stop_propagation(),
+                            span { class: "tag", "Arm observer" }
+                            h2 { "Watch the latest request." }
+                            p { class: "mut", "Read-only: arming reads the room log and binds the latest human request. It posts nothing." }
+                            div { class: "field",
+                                span { class: "k", "Chair" }
+                                select { id: "chair", value: "{chair}", onchange: move |e| chair_pick.set(Some(e.value())),
+                                    option { value: "", "(no Chair — fulfilment tokens will not be accepted)" }
+                                    for (id, label) in props.members.clone() { option { value: "{id}", selected: chair == id, "{label}" } }
+                                }
+                            }
+                            div { class: "field",
+                                span { class: "k", "Board" }
+                                select { id: "board", value: "{board}", onchange: { let k = props.selected.clone().unwrap_or_default(); move |e| board_pick.set(Some((k.clone(), e.value()))) },
+                                    option { value: "", "(no board — cards are not tracked)" }
+                                    for b in props.boards.clone() { option { value: "{b}", selected: board == b, "{b}" } }
+                                }
+                            }
+                            div { class: "btns",
+                                button { class: "btn pri", id: "arm-confirm", onclick: move |_| { arming.set(false); props.on_arm.call((chair.clone(), board.clone())); }, "Arm on latest request" }
+                                button { class: "linkbtn", id: "arm-cancel", onclick: move |_| arming.set(false), "Cancel" }
+                            }
+                        }
+                    }
+                }
+                if let Some(r) = props.remove.clone() {
+                    RemoveSheet { remove: r, on_typed: props.on_remove_typed, on_cancel: props.on_remove_cancel, on_confirm: props.on_remove_confirm }
                 }
             }
-            main { class: "pane",
-                if let Some(f) = props.form.clone() {
-                    RoomFormView { form: f, on_form: props.on_form, on_submit: props.on_form_submit, on_cancel: props.on_form_cancel }
-                } else {
-                match &props.pane {
-                    Pane::Idle => rsx! {
-                        p { class: "muted", "Select a group." }
-                        if let Some(n) = props.notice.clone() { div { class: "obs-note", id: "notice", "{n}" } }
-                    },
-                    Pane::Loading => rsx! { p { class: "muted", "Loading…" } },
-                    Pane::Failed(e) => rsx! { p { class: "err", "{e}" } },
-                    Pane::Ready { lines, omitted } => rsx! {
-                        if props.read.is_some() {
-                            div { class: "pagebar",
-                                if transcript_open {
-                                    button { id: "back-briefing", onclick: move |_| transcript_of.set(None), "← Back to the summary" }
-                                } else {
-                                    button { id: "open-transcript", title: "Every message the council wrote, newest first", onclick: { let k = props.selected.clone(); move |_| transcript_of.set(k.clone()) }, "Full transcript ({lines.len()} messages)" }
-                                }
+        }
+    }
+}
+
+#[component]
+fn TranscriptPage(room_name: String, pane: Pane, read: Option<ReadView>, hosted: bool, expanded: Signal<Vec<i64>>, on_back: EventHandler<()>, on_mark_read: EventHandler<()>) -> Element {
+    let mut expanded = expanded;
+    let (lines, omitted) = match &pane {
+        Pane::Ready { lines, omitted } => (lines.clone(), *omitted),
+        _ => (vec![], None),
+    };
+    let r = read.clone().filter(|r| r.rows.len() == lines.len());
+    let count_label = plural(lines.len(), "message");
+    let copy_label = if hosted { "" } else { " · read-only copy" };
+    rsx! {
+        button { class: "back desk", style: "padding-left:0;margin-bottom:10px", id: "back-briefing", onclick: move |_| on_back.call(()), "← {room_name}" }
+        h1 { class: "title", "Transcript" }
+        p { class: "sentence mut", "{room_name} · {count_label}{copy_label}" }
+        if !hosted {
+            div { class: "banner note",
+                "Read-only view of a Desktop bot group (synced mirror; may lag the Desktop)."
+                if let Some(n) = omitted { " At least {n} earlier messages are not in the mirror." }
+            }
+        }
+        if let Some(r) = r.clone().filter(|r| r.hosted && r.unread_messages > 0) {
+            div { class: "unread", style: "margin-top:22px",
+                span { class: "chip solid", id: "unread", "{r.unread_messages} new" }
+                span { class: "mut small", "≈{r.unread_words} words from the council since you last looked" }
+                button { class: "linkbtn", id: "mark-read", onclick: move |_| on_mark_read.call(()), "Mark all read" }
+            }
+        }
+        div { class: "log", style: "margin-top:28px",
+            if lines.is_empty() { p { class: "mut", "No messages." } }
+            if let Some(r) = r {
+                for (i, (l, m)) in lines.iter().zip(r.rows.clone().into_iter()).enumerate().rev() {
+                    div { key: "{l.id}-{i}", id: "m-{m.seq}",
+                        class: format!("msg{}{}{}{}", if l.is_user { " user" } else { "" }, if m.kind == pp_core::digest::RowKind::AutoRound { " auto" } else { "" }, if m.asks_you { " asksyou" } else { "" }, if m.chair { " chair" } else { "" }),
+                        if m.kind == pp_core::digest::RowKind::AutoRound {
+                            div { class: "autoline line",
+                                span { "{m.headline}" }
+                                span { class: "time", title: "{fmt_time_full(l.at)}", " · {fmt_time(l.at)} " }
+                                button { class: "linkbtn", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, if expanded.read().contains(&m.seq) { "hide" } else { "show" } }
                             }
-                        }
-                        if !transcript_open || props.read.is_none() {
-                        MemberTroubleCard { trouble: props.observer.as_ref().map(|o| o.member_trouble.clone()).unwrap_or_default(), held: props.observer.as_ref().is_some_and(|o| o.trouble_held), on_resume: props.on_resume_members }
-                        StuckWorkCard { stuck: props.observer.as_ref().map(|o| o.stuck_work.clone()).unwrap_or_default(), msg: props.release_msg.clone(), on_release: props.on_release_card }
-                        StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: props.observer.as_ref().is_some_and(|o| o.sends_on), msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
-                        if let Some(r) = props.read.clone() {
-                            NeedsYou { read: r.clone(), can_reply: props.observer.as_ref().is_some_and(|o| o.sends_on), on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
-                            BriefingPanel { read: r.clone(), observer: props.observer.clone(), held: !props.stalled.is_empty() || props.observer.as_ref().is_some_and(|o| !o.native_pending.is_empty()), msg: props.briefing_msg.clone(), on_ask: props.on_request_briefing, on_jump, on_continue: props.on_continue }
-                            StatusStrip { read: r, observer: props.observer.clone(), on_mark_read: props.on_mark_read, on_jump }
-                        }
-                        if let Some(o) = props.observer.clone() {
-                            section { class: "observer", id: "observer",
-                                div { class: "obs-head",
-                                    span { class: "obs-title", "Continuation observer" }
-                                    span { class: "obs-state", "{o.headline}" }
-                                }
-                                div { class: "obs-note off", "{o.sends_note}" }
-                                div { class: "obs-note", "{o.owner_note}" }
-                                div { class: "obs-note", "{o.activity}" }
-                                if let Some(t) = o.target.clone() { div { class: "obs-row", span { class: "k", "Bound request" } span { "{t}" } } }
-                                if let Some(x) = o.outstanding.clone() { div { class: "obs-row", span { class: "k", "Root" } span { "{x}" } } }
-                                if let Some(h) = o.hold.clone() { div { class: "obs-row", span { class: "k", "Hold" } span { "{h}" } } }
-                                for (k, v) in o.facts.clone() { div { class: "obs-row", span { class: "k", "{k}" } span { "{v}" } } }
-                                for a in o.attention.clone() { div { class: "obs-att", "{a}" } }
-                                if o.can_arm {
-                                    div { class: "obs-row",
-                                        span { class: "k", "Chair" }
-                                        select { id: "chair", value: "{chair}", onchange: move |e| chair_pick.set(Some(e.value())),
-                                            option { value: "", "(no Chair — fulfilment tokens will not be accepted)" }
-                                            for (id, label) in props.members.clone() {
-                                                option { value: "{id}", selected: chair == id, "{label}" }
-                                            }
-                                        }
-                                    }
-                                    div { class: "obs-row",
-                                        span { class: "k", "Board" }
-                                        select { id: "board", value: "{board}", onchange: { let k = props.selected.clone().unwrap_or_default(); move |e| board_pick.set(Some((k.clone(), e.value()))) },
-                                            option { value: "", "(no board — cards are not tracked)" }
-                                            for b in props.boards.clone() {
-                                                option { value: "{b}", selected: board == b, "{b}" }
-                                            }
-                                        }
-                                    }
-                                }
-                                if let Some(m) = o.link_marker.clone() {
-                                    div { class: "obs-row", span { class: "k", "Link line" } code { id: "link-marker", "{m}" } }
-                                    div { class: "obs-note", "Put this line in a Kanban card's body to link the card to this goal; the card then appears below and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board." }
-                                }
-                                if o.adopt_ok {
-                                    div { class: "obs-row adopt",
-                                        span { class: "k", "Adopt a card" }
-                                        input { id: "adopt-id", placeholder: "t_5ecd3019", value: "{adopt_text}", oninput: move |e| adopt_text.set(e.value()) }
-                                        button { id: "adopt", disabled: adopt_text.read().trim().is_empty(), onclick: move |_| { props.on_adopt.call(adopt_text.read().clone()); adopt_text.set(String::new()); }, "Track this card" }
-                                    }
-                                    div { class: "obs-note", "Cards without the link line (made before arming, or by an agent that ignored it) are invisible to the app. Adopting one starts tracking it and, if it already finished, delivers its result to the council. The card itself is never edited." }
-                                    for id in o.mentioned.clone() {
-                                        div { class: "obs-row", key: "{id}",
-                                            span { class: "k", "Named in the room" }
-                                            code { "{id}" }
-                                            button { class: "adopt-chip", onclick: { let id = id.clone(); move |_| props.on_adopt.call(id.clone()) }, "Track" }
-                                        }
-                                    }
-                                }
-                                if !o.tasks.is_empty() {
-                                    div { class: "obs-row", span { class: "k", "Linked cards" } }
-                                    for t in o.tasks.clone() { div { class: "obs-card", "{t}" } }
-                                }
-                                div { class: "obs-actions",
-                                    if o.can_arm { button { id: "arm", onclick: move |_| props.on_arm.call((chair.clone(), board.clone())), "Arm on latest request (read-only)" } }
-                                    if o.can_pause { button { id: "pause", onclick: move |_| props.on_pause.call(()), "Pause continuation" } }
-                                    button { id: "refresh", onclick: move |_| props.on_refresh.call(()), "Check now" }
-                                    if o.limit_hit { button { id: "continue-rounds", onclick: move |_| props.on_continue.call(()), "Continue +{o.continue_by} rounds" } }
-                                    if o.sends_on { button { id: "stop", class: "danger", onclick: move |_| props.on_stop.call(()), "Stop discussion (native)" } }
-                                }
-                                if o.sends_on {
-                                    div { class: "compose",
-                                        textarea { id: "compose", rows: "3", placeholder: "Write to the room as yourself…", value: "{props.draft}",
-                                            oninput: move |e| props.on_draft.call(e.value()) }
-                                        button { id: "send", disabled: props.draft.trim().is_empty(), onclick: move |_| props.on_send.call(props.draft.clone()), "Send as you" }
-                                    }
-                                } else {
-                                    div { class: "obs-note", id: "compose-off", "Sending is not allowed for this room. Allow it deliberately with: pp-app --allow-sends <room_id>" }
-                                }
-                                if let Some(n) = props.notice.clone() { div { class: "obs-note", id: "notice", "{n}" } }
-                                if props.selected.as_deref().is_some_and(|k| k.starts_with("hosted:")) {
-                                    RemoveRoom { remove: props.remove.clone(), on_open: props.on_remove_open, on_typed: props.on_remove_typed, on_cancel: props.on_remove_cancel, on_confirm: props.on_remove_confirm }
-                                }
+                            if expanded.read().contains(&m.seq) { div { class: "body tx prose", dangerous_inner_html: markdown::render(&l.text) } }
+                        } else {
+                            div { class: "who", "{l.author}" span { class: "t time", title: "{fmt_time_full(l.at)}", "{fmt_time(l.at)}" }
+                                if let Some(v) = m.verdict.clone() { span { class: format!("chip v-{}{}", v.to_lowercase(), if v == "GREEN" { " solid" } else { " dash" }), "{v}" } }
+                                if m.asks_you { span { class: "chip solid ask-chip", "asks you" } }
+                                else if m.mentions_you { span { class: "chip", "tags you" } }
                             }
-                        }
-                        if is_mirror {
-                            div { class: "banner",
-                                button { id: "import-room", class: "importbtn", onclick: move |_| props.on_import.call(()), "Import as hosted room…" }
-                                "Read-only view of a Desktop bot group (synced mirror; may lag the Desktop)."
-                                if let Some(n) = omitted { " At least {n} earlier messages are not in the mirror." }
-                            }
-                        }
-                        }
-                        if transcript_open || props.read.is_none() {
-                        if let Some(r) = props.read.clone().filter(|r| r.rows.len() == lines.len() && !lines.is_empty()) {
-                            div { class: "filters", id: "filters",
-                                for (f, label) in [(Filter::All, "All"), (Filter::Chair, "Chair"), (Filter::NeedsYou, "Needs you"), (Filter::Cards, "Cards")] {
-                                    button { key: "{label}", class: if *filter.read() == f { "fchip on" } else { "fchip" }, onclick: move |_| filter.set(f), "{label}" }
-                                }
-                                span { class: "muted", " hide:" }
-                                for s in r.speakers.clone() {
-                                    button { key: "{s}", class: if hidden.read().contains(&s) { "fchip on" } else { "fchip" }, title: "hide / show {s}",
-                                        onclick: { let s = s.clone(); move |_| hidden.with_mut(|h| { if let Some(p) = h.iter().position(|x| *x == s) { h.remove(p); } else { h.push(s.clone()); } }) }, "{s}" }
-                                }
-                            }
-                        }
-                        div { class: "log",
-                            if lines.is_empty() { p { class: "muted", "No messages." } }
-                            if let Some(r) = props.read.clone().filter(|r| r.rows.len() == lines.len()) {
-                                for (i, (l, m)) in lines.iter().zip(r.rows.clone().into_iter()).enumerate().rev() {
-                                    if visible(&m, *filter.read(), &hidden.read()) {
-                                        div { key: "{l.id}-{i}", id: "m-{m.seq}",
-                                            class: format!("msg{}{}{}{}", if l.is_user { " user" } else { "" }, if m.kind == pp_core::digest::RowKind::AutoRound { " auto" } else { "" }, if m.asks_you { " asks" } else { "" }, if m.chair { " chairmsg" } else { "" }),
-                                            if m.kind == pp_core::digest::RowKind::AutoRound {
-                                                div { class: "autoline",
-                                                    span { "{m.headline}" }
-                                                    span { class: "time", title: "{fmt_time_full(l.at)}", " {fmt_time(l.at)}" }
-                                                    button { class: "linkbtn", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, if expanded.read().contains(&m.seq) { "hide" } else { "show" } }
-                                                }
-                                                if expanded.read().contains(&m.seq) { div { class: "body", dangerous_inner_html: markdown::render(&l.text) } }
-                                            } else {
-                                                div { class: "who", "{l.author}" span { class: "time", title: "{fmt_time_full(l.at)}", " {fmt_time(l.at)}" }
-                                                    if let Some(v) = m.verdict.clone() { span { class: "chip v-{v.to_lowercase()}", "{v}" } }
-                                                    if m.asks_you { span { class: "chip ask-chip", "asks you" } }
-                                                    else if m.mentions_you { span { class: "chip", "tags you" } }
-                                                }
-                                                if m.long && !expanded.read().contains(&m.seq) {
-                                                    div { class: "body collapsedmsg",
-                                                        span { class: "hl", "{m.headline}" }
-                                                        span { class: "muted", " · {m.words} words" }
-                                                        button { class: "linkbtn expand", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, "Show full message" }
-                                                    }
-                                                } else {
-                                                    div { class: "body", dangerous_inner_html: markdown::render(&l.text) }
-                                                    if m.long { button { class: "linkbtn collapse", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, "Collapse" } }
-                                                }
-                                            }
-                                            if r.marker_seq == Some(m.seq) { div { class: "newmark", id: "newmark", "{new_label(r.unread_messages)}" } }
-                                        }
-                                    }
+                            if m.long && !expanded.read().contains(&m.seq) {
+                                div { class: "body tx collapsedmsg",
+                                    b { class: "hl", "{m.headline}" }
+                                    span { class: "mut", " · {m.words} words" }
+                                    br {}
+                                    button { class: "linkbtn expand", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, "Show full message" }
                                 }
                             } else {
-                                for (i, l) in lines.iter().enumerate().rev() {
-                                    div { key: "{l.id}-{i}", class: if l.is_user { "msg user" } else { "msg" },
-                                        div { class: "who", "{l.author}" span { class: "time", title: "{fmt_time_full(l.at)}", " {fmt_time(l.at)}" } }
-                                        div { class: "body", dangerous_inner_html: markdown::render(&l.text) }
+                                div { class: "body tx prose", dangerous_inner_html: markdown::render(&l.text) }
+                                if m.long { button { class: "linkbtn collapse", onclick: { let s = m.seq; move |_| expanded.with_mut(|v| toggle(v, s)) }, "Collapse" } }
+                            }
+                        }
+                        if r.marker_seq == Some(m.seq) { div { class: "newmark", id: "newmark", "{new_label(r.unread_messages)}" } }
+                    }
+                }
+            } else {
+                for (i, l) in lines.iter().enumerate().rev() {
+                    div { key: "{l.id}-{i}", class: if l.is_user { "msg user" } else { "msg" },
+                        div { class: "who", "{l.author}" span { class: "t time", title: "{fmt_time_full(l.at)}", "{fmt_time(l.at)}" } }
+                        div { class: "body tx prose", dangerous_inner_html: markdown::render(&l.text) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[component]
+fn ObserverPage(
+    room_name: String, o: ObserverView, read: Option<ReadView>, engine_down: bool, adopt_text: Signal<String>, arming: Signal<bool>, remove: Option<RemoveForm>, notice_for_nothing: (),
+    on_back: EventHandler<()>, on_pause: EventHandler<()>, on_refresh: EventHandler<()>, on_stop: EventHandler<()>, on_adopt: EventHandler<String>, on_remove_open: EventHandler<()>, on_jump: Callback<i64>,
+) -> Element {
+    let _ = (notice_for_nothing, &remove);
+    let mut arming = arming;
+    let mut adopt_text = adopt_text;
+    let show_cards = !o.tasks.is_empty() || o.link_marker.is_some() || o.adopt_ok;
+    let (sent, sent_total, verdicts) = read.as_ref().map(|r| (r.sent.clone(), r.sent_total, r.verdicts.clone())).unwrap_or_default();
+    let show_history = sent_total > 0 || verdicts.len() > 1;
+    let rounds_word = if sent_total == 1 { "round" } else { "rounds" };
+    rsx! {
+        button { class: "back desk", style: "padding-left:0;margin-bottom:10px", onclick: move |_| on_back.call(()), "← {room_name}" }
+        div { id: "observer",
+            h1 { class: "title", "Observer" }
+            p { class: "sentence obs-state", "{o.headline}" }
+            if o.sends_on {
+                p { class: "mut", style: "margin:10px 0 0;max-width:560px", id: "sends-note", "{o.sends_note}" }
+            } else {
+                p { class: "mut", style: "margin:10px 0 0;max-width:560px", id: "compose-off", "{o.sends_note} Allow it deliberately with: pp-app --allow-sends <room_id>" }
+            }
+            div { class: "stack", style: "margin-top:28px",
+                if !engine_down || o.sends_on {
+                    section {
+                        div { class: "lbl", "Controls" }
+                        div { class: "btns",
+                            if o.can_arm && !engine_down { button { class: "btn pri", id: "arm", onclick: move |_| arming.set(true), if o.has_record { "Arm again" } else { "Arm observer" } } }
+                            if o.can_pause && !engine_down { button { class: "btn", id: "pause", onclick: move |_| on_pause.call(()), "Pause observer" } }
+                            if !engine_down { button { class: "btn", id: "refresh", onclick: move |_| on_refresh.call(()), "Check now" } }
+                            if o.sends_on && !engine_down { button { class: "btn danger", id: "stop", onclick: move |_| on_stop.call(()), "Stop discussion (native)" } }
+                        }
+                    }
+                }
+                section {
+                    details { class: "disc", id: "observer-details",
+                        summary { "Details" }
+                        div { class: "rows",
+                            div { class: "kv",
+                                div { span { class: "k", "Ownership" } span { "{o.owner_note}" } }
+                                div { span { class: "k", "Activity" } span { "{o.activity}" } }
+                                if let Some(t) = o.target.clone() { div { span { class: "k", "Bound request" } span { "{t}" } } }
+                                if let Some(x) = o.outstanding.clone() { div { span { class: "k", "Root" } span { "{x}" } } }
+                                if let Some(h) = o.hold.clone() { div { span { class: "k", "Hold" } span { "{h}" } } }
+                                for (k, v) in o.facts.clone() { div { key: "{k}", span { class: "k", "{k}" } span { "{v}" } } }
+                            }
+                            for a in o.attention.clone() { div { class: "note", "{a}" } }
+                        }
+                    }
+                    if show_cards {
+                        details { class: "disc", id: "cards-drawer",
+                            summary { "Linked cards · {o.cards_total}" }
+                            div { class: "rows",
+                                if o.tasks.is_empty() { p { class: "mut", "None yet." } }
+                                for t in o.tasks.clone() { div { class: "drow obs-card", "{t}" } }
+                                if let Some(m) = o.link_marker.clone() {
+                                    div { class: "lbl", style: "margin-top:20px", "Link line" }
+                                    div { class: "code", id: "link-marker", "{m}" }
+                                    p { class: "mut small", "Put this line in a Kanban card's body to link the card to this goal; the card then appears here and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board." }
+                                }
+                                if o.adopt_ok && !engine_down {
+                                    div { class: "field", style: "margin-top:18px",
+                                        span { class: "k", "Adopt a card" }
+                                        input { id: "adopt-id", r#type: "text", placeholder: "t_5ecd3019", value: "{adopt_text}", oninput: move |e| adopt_text.set(e.value()) }
+                                    }
+                                    if !adopt_text.read().trim().is_empty() {
+                                        button { class: "btn", id: "adopt", onclick: move |_| { on_adopt.call(adopt_text.read().clone()); adopt_text.set(String::new()); }, "Track this card" }
+                                    }
+                                    p { class: "mut small", "Cards without the link line (made before arming, or by an agent that ignored it) are invisible to the app. Adopting one starts tracking it and, if it already finished, delivers its result to the council. The card itself is never edited." }
+                                    for id in o.mentioned.clone() {
+                                        div { class: "drow", key: "{id}",
+                                            "Named in the room: " code { "{id}" } " "
+                                            button { class: "linkbtn adopt-chip", onclick: { let id = id.clone(); move |_| on_adopt.call(id.clone()) }, "Track" }
+                                        }
                                     }
                                 }
                             }
                         }
+                    }
+                    if show_history {
+                        details { class: "disc", id: "history-drawer",
+                            summary { "History" }
+                            div { class: "rows",
+                                if sent_total > 0 {
+                                    div { class: "lbl", id: "sent-log", "What the app sent · {sent_total} {rounds_word}" }
+                                    for s in sent.clone() {
+                                        div { class: "drow", key: "{s.seq}",
+                                            span { class: "chip", "#{s.n}" } " " span { class: "mut", "{fmt_time(s.at)}" }
+                                            br {}
+                                            "{s.why}" span { class: "mut", " · {s.outcome} " }
+                                            button { class: "linkbtn", onclick: { let q = s.seq; move |_| on_jump.call(q) }, "Show" }
+                                        }
+                                    }
+                                    if sent_total > sent.len() { div { class: "mut", "…and {sent_total - sent.len()} older" } }
+                                }
+                                if verdicts.len() > 1 {
+                                    div { class: "lbl", id: "decisions", style: "margin-top:18px", "Chair's decisions · {verdicts.len()}" }
+                                    for v in verdicts.clone() {
+                                        div { class: "drow", key: "{v.seq}",
+                                            span { class: format!("chip v-{}{}", v.kind.to_lowercase(), if v.kind == "GREEN" { " solid" } else { " dash" }), "{v.kind}" } " {v.detail} "
+                                            span { class: "mut", "· {v.when} ago " }
+                                            button { class: "linkbtn", onclick: { let s = v.seq; move |_| on_jump.call(s) }, "Show" }
+                                        }
+                                    }
+                                }
+                            }
                         }
-                    },
+                    }
                 }
+                if !engine_down {
+                    section { class: "zone removeroom",
+                        button { class: "linkbtn danger", id: "remove-room", title: "Disband this room in Hermes and forget it here", onclick: move |_| on_remove_open.call(()), "Remove this room…" }
+                        p { class: "mut small", style: "margin:6px 0 0", "Disbands the room in Hermes and forgets it here." }
+                    }
                 }
             }
         }
@@ -799,6 +1059,7 @@ pub fn View(props: ViewProps) -> Element {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use pp_contracts::GroupSource;
 
     pub fn render(rail: Rail, selected: Option<&str>, pane: Pane) -> String {
         render_with(rail, selected, pane, None)
@@ -833,6 +1094,15 @@ pub mod tests {
 
     thread_local! {
         static TEST_REMOVE: std::cell::RefCell<Option<RemoveForm>> = const { std::cell::RefCell::new(None) };
+        static TEST_PAGE: std::cell::Cell<Page> = const { std::cell::Cell::new(Page::Room) };
+    }
+
+    /// Render the selected hosted room on its Observer page.
+    pub fn observer_page(lines: Vec<Line>, read: Option<ReadView>, o: ObserverView) -> String {
+        TEST_PAGE.with(|p| p.set(Page::Observer));
+        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, Some(o), None, read, HashMap::new(), None, vec![], false, None);
+        TEST_PAGE.with(|p| p.set(Page::Room));
+        h
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -852,11 +1122,16 @@ pub mod tests {
             briefing_msg: Option<String>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, release_msg: None, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_transcript: p.open } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, release_msg: None, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_page: if p.open { Page::Transcript } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, briefing_msg });
         vd.rebuild_in_place();
-        dioxus_ssr::render(&vd)
+        // the stylesheet (with the embedded font) would drown every assertion message
+        let html = dioxus_ssr::render(&vd);
+        match (html.find("<style>"), html.find("</style>")) {
+            (Some(a), Some(b)) if b > a => format!("{}{}", &html[..a], &html[b + 8..]),
+            _ => html,
+        }
     }
 
     fn groups() -> Vec<GroupSummary> {
@@ -902,19 +1177,24 @@ pub mod tests {
             cards_total: 1,
             chair: None,
             mentioned: vec!["t_5ecd3019".into()],
+            has_record: !can_arm,
+            disarm: Disarm::None,
+            ownership_unverified: false,
+            needs_look: false,
         }
     }
 
     #[test]
-    fn observer_panel_shows_sends_off_state_buttons_and_escapes_attention_text() {
-        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(true)));
-        assert!(h.contains("Continuation observer") && h.contains("Automated sends are OFF"));
-        assert!(h.contains("id=\"arm\"") && !h.contains("id=\"pause\""));
+    fn observer_page_shows_sends_off_state_buttons_and_escapes_attention_text() {
+        let h = observer_page(vec![], None, obs(true));
+        assert!(h.contains("id=\"observer\"") && h.contains("Not armed") && h.contains("Automated sends are OFF") && h.contains("pp-app --allow-sends"));
+        assert!(h.contains("id=\"arm\"") && !h.contains("id=\"pause\"") && !h.contains("id=\"stop\""), "unarmed: Arm, never Pause; sends off: never Stop");
         assert!(h.contains("Check now") && h.contains("seq 9") && h.contains("Bound request"));
-        assert!(h.contains("id=\"chair\"") && h.contains("value=\"m-chair\"") && h.contains("no Chair"));
+        assert!(!h.contains("id=\"chair\""), "the Chair/board picker exists only in the Arm sheet");
         assert!(!h.contains("<b>x</b>") && h.contains("&#60;b&#62;x&#60;/b&#62; hostile"), "attention text must be escaped as text");
-        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(false)));
-        assert!(h.contains("id=\"pause\"") && !h.contains("id=\"arm\""));
+        let h = observer_page(vec![], None, obs(false));
+        assert!(h.contains("id=\"pause\"") && !h.contains("id=\"arm\"") && h.contains("id=\"stop\""));
+        assert!(!h.contains("id=\"compose-off\"") && h.contains("id=\"sends-note\""));
     }
 
     #[test]
@@ -937,14 +1217,23 @@ pub mod tests {
         let h = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![line("bob", false, "TRANSCRIPT")], omitted: None }, None, Some(f.clone()));
         assert!(h.contains("id=\"roomform\"") && !h.contains("TRANSCRIPT"), "form replaces the transcript");
         assert!(h.contains("forge — qwen") && h.contains("id=\"rf-create\"") && h.contains("id=\"rf-cancel\"") && h.contains("id=\"rf-add\""));
-        assert!(h.contains("id=\"rf-error\"") && h.contains("pick a profile"));
+        assert!(h.contains("id=\"rf-error\"") && h.contains("pick a profile"), "a server error is shown beside Create");
         assert!(!h.contains("<b>x</b>") && !h.contains("<i>one</i>"), "user/room text is escaped");
-        let input = |id: &str| { let at = h.find(&format!("id=\"{id}\"")).unwrap(); let from = h[..at].rfind("<input").unwrap(); h[from..at + h[at..].find('>').unwrap()].to_string() };
-        assert!(h.contains("id=\"rf-allow\"") && !input("rf-allow").contains("checked"), "sending is unticked by default");
-        assert!(input("rf-makeboard").contains("checked") && h.contains("id=\"rf-boardslug\"") && h.contains("value=\"parliament-room\""), "a board is offered by default");
+        let switch = |h: &str, id: &str| { let at = h.find(&format!("id=\"{id}\"")).unwrap(); h[at..at + h[at..].find('>').unwrap()].to_string() };
+        assert!(h.contains("id=\"rf-allow\"") && switch(&h, "rf-allow").contains("aria-checked=\"false\""), "sending is off by default");
+        assert!(switch(&h, "rf-makeboard").contains("aria-checked=\"true\"") && h.contains("id=\"rf-boardslug\"") && h.contains("value=\"parliament-room\""), "a board is offered by default");
         f.allow_sends = true;
-        let on = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f));
-        assert!(on.contains("checked"));
+        let on = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f.clone()));
+        assert!(switch(&on, "rf-allow").contains("aria-checked=\"true\""));
+        // Create is drawn only while the form is valid; otherwise the first problem stands in its place
+        assert!(h.contains("id=\"rf-create\"") && !h.contains("id=\"rf-problem\""));
+        f.name = "".into();
+        let bad = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f.clone()));
+        assert!(!bad.contains("id=\"rf-create\"") && bad.contains("id=\"rf-problem\"") && bad.contains("Give the room a name."));
+        f.name = "x".into();
+        f.members.clear();
+        let none = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f));
+        assert!(!none.contains("id=\"rf-create\"") && none.contains("Add at least one member."));
         let imp = RoomForm::from_mirror("Zed", &pp_contracts::MirrorRoom { name: Some("Zed".into()), room_id: None, members: vec![], log: vec![], omitted: None }, vec![]);
         let h = render_full(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Idle, None, Some(imp));
         assert!(h.contains("Import “Zed” as a hosted room") && h.contains("Chat history is not copied"));
@@ -985,11 +1274,11 @@ pub mod tests {
         let h = page(lines.clone(), rv(&lines, 0), Some(obs(false))); // sends on
         assert!(h.contains("id=\"needs-you\"") && h.contains("Needs you (1)") && h.contains("waiting 3 min"), "{h}");
         assert!(h.contains("yes or no: may the Executor edit") && !h.contains("<b>the file</b>"), "question text is escaped");
-        assert!(h.contains("class=\"reply\"") && h.contains("class=\"dismiss\"") && h.contains("class=\"jump\""));
+        assert!(h.contains("btn reply") && h.contains("btn dismiss") && h.contains("linkbtn jump"));
         assert!(h.contains("reminded 1×"));
         let off = page(lines.clone(), rv(&lines, 0), Some(obs(true))); // sends off
-        assert!(off.contains("Needs you (1)") && !off.contains("class=\"reply\"") && off.contains("needs sending to be allowed"));
-        assert!(off.contains("class=\"dismiss\""), "dismissing never needs send permission");
+        assert!(off.contains("Needs you (1)") && !off.contains("btn reply") && off.contains("needs sending to be allowed"));
+        assert!(off.contains("btn dismiss"), "dismissing never needs send permission");
         let none = page(lines.clone(), crate::readview::build(&lines, Some("m-lead"), "hosted:a", true, 0, 1300.0, &|_| true), Some(obs(false)));
         assert!(!none.contains("id=\"needs-you\"") && !none.contains("Needs you ("), "dismissed asks leave the inbox");
     }
@@ -998,26 +1287,31 @@ pub mod tests {
     fn an_explicit_ask_shows_options_as_one_click_replies() {
         let lines = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
         let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(h.contains("class=\"opt\"") && h.contains("Ship Friday") && h.contains("marked as a question"));
+        assert!(h.contains("btn pri opt") && h.contains("Ship Friday") && h.contains("marked as a question"));
     }
 
     #[test]
     fn the_status_strip_answers_whether_you_are_needed_and_lists_decisions() {
         let lines = council();
-        let h = page(lines.clone(), rv(&lines, 0), None);
-        assert!(h.contains("id=\"statusbar\"") && h.contains("Waiting for you — 1 open question"), "{h}");
-        assert!(h.contains("latest verdict"));
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(h.contains("id=\"statusbar\"") && h.contains("1 question") && h.contains("waiting for you"), "{h}");
+        assert!(h.contains("Chair&#39;s latest verdict") || h.contains("Chair's latest verdict"));
         assert!(h.contains("v-green") && h.contains("go ahead with the edit."));
         let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        let h2 = page(lines[..3].to_vec(), calm, None);
+        let mut o = obs(false);
+        o.cards_running = 0;
+        let h2 = page(lines[..3].to_vec(), calm, Some(o));
         assert!(h2.contains("Nothing needs you right now") && !h2.contains("id=\"needs-you\""));
+        // the observation service has not answered: questions still show and the room can still be opened
+        let h3 = page(lines.clone(), rv(&lines, 0), None);
+        assert!(h3.contains("id=\"needs-you\"") && h3.contains("id=\"open-transcript\"") && !h3.contains("id=\"pause\""), "{h3}");
     }
 
     #[test]
     fn long_messages_and_app_rounds_are_collapsed_and_nothing_hostile_leaks() {
         let lines = council();
         let h = tpage(lines.clone(), rv(&lines, 0), None);
-        assert!(h.contains("class=\"body collapsedmsg\"") && h.contains("Show full message") && h.contains("words"));
+        assert!(h.contains("body tx collapsedmsg") && h.contains("Show full message") && h.contains("words"));
         assert!(!h.contains("<script>alert(1)</script>"), "collapsed text is plain and the full text is never raw HTML");
         assert!(h.contains("App round · t_5ecd3019 completed") && h.contains("autoline"), "the app round is one line");
         assert!(!h.contains("Pending linked-work milestones"), "the round's full text stays hidden until expanded");
@@ -1064,19 +1358,19 @@ pub mod tests {
         assert!(pos("6") < pos("5") && pos("5") < pos("3") && pos("3") < pos("2") && pos("2") < pos("1"), "newest message first");
         let mark = h.find("id=\"newmark\"").unwrap();
         assert!(pos("5") < mark && mark < pos("3"), "marker is under the oldest unread (5) and above the already-read (3)");
-        let plain = render(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![line("a", false, "FIRST"), line("b", false, "SECOND")], omitted: None });
+        let plain = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![line("a", false, "FIRST"), line("b", false, "SECOND")], omitted: None }, None, None, None, HashMap::new(), None, vec![], true, None);
         assert!(plain.find("SECOND").unwrap() < plain.find("FIRST").unwrap(), "the fallback list is newest-first too");
     }
 
     #[test]
-    fn unread_marker_filters_and_rail_badge_render() {
+    fn unread_marker_and_room_list_count_render() {
         let lines = council();
         let h = tpage(lines.clone(), rv(&lines, 3), None);
         assert!(h.contains("id=\"newmark\"") && h.contains("New since you last looked (2 messages)"), "first unread council message is seq 5");
-        let summary = page(lines.clone(), rv(&lines, 3), None);
+        let summary = page(lines.clone(), rv(&lines, 3), Some(obs(false)));
         assert!(summary.contains("id=\"unread\"") && summary.contains("2 new") && summary.contains("id=\"mark-read\""));
-        assert!(h.contains("id=\"filters\"") && h.contains(">Needs you<") && h.contains(">Chair<") && h.contains(">Cards<") && h.contains("hide:"));
-        assert!(h.contains("class=\"badge\"") && h.contains("2 question(s) waiting for you"));
+        assert!(!h.contains("id=\"filters\"") && !h.contains("fchip"), "the owner never filters the transcript");
+        assert!(h.contains("2 questions for you"), "the room list says how many questions wait");
         let fresh = page(lines.clone(), rv(&lines, 0), None);
         assert!(!fresh.contains("id=\"newmark\""), "first visit: everything is new, so no marker line");
     }
@@ -1085,20 +1379,20 @@ pub mod tests {
     fn option_buttons_render_but_nothing_is_confirmed_or_sent_until_clicked() {
         let lines = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
         let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(h.contains("class=\"opt\"") && !h.contains("id=\"confirm-box\"") && !h.contains("id=\"confirm-send\""));
+        assert!(h.contains("btn pri opt") && !h.contains("id=\"confirm-box\"") && !h.contains("id=\"confirm-send\""));
     }
 
     #[test]
     fn the_sent_log_panel_lists_each_app_round_with_why_and_outcome() {
         let mut lines = council();
         lines.push(hline(7, "scout", false, "reply one two", 1190.0));
-        let h = page(lines.clone(), rv(&lines, 0), None);
+        let h = observer_page(lines.clone(), Some(rv(&lines, 0)), obs(false));
         // the council fixture has one app round at seq 4 followed by an ask, so it must be listed
-        assert!(h.contains("id=\"sent-log\"") && h.contains("What the app sent (1 round)"), "{h}");
+        assert!(h.contains("id=\"history-drawer\"") && h.contains("id=\"sent-log\"") && h.contains("What the app sent · 1 round"), "{h}");
         assert!(h.contains("t_5ecd3019") || h.contains("The app asked the council to continue") || h.contains("told the council"));
         assert!(h.contains("repl"), "outcome text is shown");
-        let none = page(lines[..3].to_vec(), crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 1300.0, &|_| false), None);
-        assert!(!none.contains("id=\"sent-log\""), "no section when the app has sent nothing");
+        let none = observer_page(lines[..3].to_vec(), Some(crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 1300.0, &|_| false)), obs(false));
+        assert!(!none.contains("id=\"sent-log\"") && !none.contains("id=\"history-drawer\""), "no section when the app has sent nothing");
     }
 
     #[test]
@@ -1107,7 +1401,7 @@ pub mod tests {
         let mut r = rv(&lines, 0);
         r.rows.pop();
         let h = tpage(lines, r, None);
-        assert!(h.contains("long attestation text.") && !h.contains("class=\"body collapsedmsg\""), "plain fallback (the CSS text itself mentions the class)");
+        assert!(h.contains("long attestation text.") && !h.contains("body tx collapsedmsg"), "plain fallback");
     }
 
     #[test]
@@ -1115,21 +1409,29 @@ pub mod tests {
         let mut o = obs(true);
         o.adopt_ok = true;
         o.mentioned = vec!["t_5ecd3019".into()];
-        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o.clone()));
-        assert!(h.contains("id=\"adopt-id\"") && h.contains("id=\"adopt\"") && h.contains("Named in the room") && h.contains("t_5ecd3019") && h.contains("never edited"));
+        let h = observer_page(vec![], None, o.clone());
+        assert!(h.contains("id=\"adopt-id\"") && h.contains("Named in the room") && h.contains("t_5ecd3019") && h.contains("never edited"));
+        assert!(!h.contains("id=\"adopt\""), "the Track button is drawn only once an id is typed");
         o.adopt_ok = false;
-        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+        let h = observer_page(vec![], None, o);
         assert!(!h.contains("adopt-id") && !h.contains("Named in the room"));
     }
 
     #[test]
     fn continue_button_appears_only_when_the_limit_holds() {
-        let mut o = obs(true);
-        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o.clone()));
-        assert!(!h.contains("continue-rounds"));
-        o.limit_hit = true;
-        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
-        assert!(h.contains("id=\"continue-rounds\"") && h.contains("Continue +10 rounds"));
+        let mut o = obs(false);
+        let room = |o: ObserverView| render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+        assert!(!room(o.clone()).contains("continue-rounds"));
+        o.rounds_used = 20; // the cap
+        let h = room(o.clone());
+        assert!(h.contains("id=\"rounds-block\"") && h.contains("id=\"continue-rounds\"") && h.contains("Allow +10 more"));
+        o.rounds_cap = None; // "no limit" never shows it
+        assert!(!room(o.clone()).contains("continue-rounds"));
+        o.limit_hit = true; // unless the daemon is holding the next root
+        assert!(room(o.clone()).contains("continue-rounds"));
+        o.sends_on = false; // posting off: it can't be raised from here
+        let off = room(o);
+        assert!(!off.contains("id=\"rounds-continue\"") && off.contains("Posting is off"));
     }
 
     #[test]
@@ -1142,21 +1444,21 @@ pub mod tests {
 
     #[test]
     fn link_line_and_cards_render_and_card_text_is_escaped() {
-        let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(true)));
-        assert!(h.contains("id=\"board\"") && h.contains("no board"));
-        assert!(h.contains("id=\"link-marker\"") && h.contains("Patch-Parliament-Link"));
+        let h = observer_page(vec![], None, obs(true));
+        assert!(h.contains("id=\"cards-drawer\"") && h.contains("id=\"link-marker\"") && h.contains("Patch-Parliament-Link"));
         assert!(h.contains("t1 — running") && !h.contains("<i>x</i>"));
     }
 
     #[test]
     fn compose_and_stop_only_appear_when_sends_are_on() {
-        let off = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(true)));
-        assert!(!off.contains("id=\"compose\"") && !off.contains("id=\"stop\"") && !off.contains("id=\"send\""));
-        assert!(off.contains("pp-app --allow-sends"));
-        let on = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(obs(false)));
-        assert!(on.contains("id=\"compose\"") && on.contains("id=\"stop\"") && on.contains("Send as you"));
-        assert!(on.contains("id=\"send\"") && on.contains("disabled"), "send is disabled with an empty draft");
-        assert!(!on.contains("compose-off"));
+        let room = |o: ObserverView| render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+        let off = room(obs(true));
+        assert!(!off.contains("id=\"compose\"") && !off.contains("id=\"stop\"") && !off.contains("id=\"send\"") && off.contains("Posting off"));
+        assert!(observer_page(vec![], None, obs(true)).contains("pp-app --allow-sends"));
+        let on = room(obs(false));
+        assert!(on.contains("id=\"compose\"") && on.contains("Write to the room…") && !on.contains("Posting off"));
+        assert!(!on.contains("id=\"send\""), "Send is drawn only when there is something to send");
+        assert!(observer_page(vec![], None, obs(false)).contains("id=\"stop\""));
     }
 
     #[test]
@@ -1168,9 +1470,9 @@ pub mod tests {
     #[test]
     fn rail_lists_groups_with_source_labels() {
         let h = render(Rail::Ready(groups()), None, Pane::Idle);
-        assert!(h.contains("Alpha") && h.contains("Hosted · live · 2 members"));
-        assert!(h.contains("Zed") && h.contains("Desktop · read-only · 3 members"));
-        assert!(h.contains("Select a group."));
+        assert!(h.contains("Alpha") && h.contains("Live room"));
+        assert!(h.contains("Zed") && h.contains("Read-only copy"));
+        assert!(h.contains("Pick a room."));
     }
 
     #[test]
@@ -1181,11 +1483,10 @@ pub mod tests {
 
     #[test]
     fn mirror_pane_shows_readonly_banner_and_omitted() {
-        let h = render(
-            Rail::Ready(groups()),
-            Some("mirror:id:z"),
-            Pane::Ready { lines: vec![line("You", true, "hi **there**")], omitted: Some(5) },
-        );
+        let lines = vec![line("You", true, "hi **there**")];
+        let room = render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: lines.clone(), omitted: Some(5) });
+        assert!(room.contains("read-only copy") && room.contains("At least 5 earlier messages") && room.contains("id=\"import-room\""));
+        let h = render_all_o(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines, omitted: Some(5) }, None, None, None, HashMap::new(), None, vec![], true, None);
         assert!(h.contains("Read-only view of a Desktop bot group"));
         assert!(h.contains("At least 5 earlier messages"));
         assert!(h.contains("<strong>there</strong>"));
@@ -1196,8 +1497,8 @@ pub mod tests {
     #[test]
     fn hosted_pane_has_no_readonly_banner() {
         let h = render(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![line("snape", false, "x")], omitted: None });
-        assert!(!h.contains("Read-only view"));
-        assert!(h.contains("class=\"item sel\""));
+        assert!(!h.contains("Read-only view") && !h.contains("read-only copy"));
+        assert!(h.contains("room sel"));
     }
 
     #[test]
@@ -1209,7 +1510,7 @@ pub mod tests {
 
     #[test]
     fn empty_transcript_says_so() {
-        let h = render(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None });
+        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, None, None, None, HashMap::new(), None, vec![], true, None);
         assert!(h.contains("No messages."));
     }
 
@@ -1228,7 +1529,7 @@ pub mod tests {
         assert!(h.contains("id=\"briefing\"") && h.contains("Where things stand"));
         assert!(h.contains("The shipping plan is chosen") && h.contains("id=\"briefing-points\"") && h.contains("Building part one"));
         assert!(h.contains("id=\"briefing-meta\"") && h.contains("The Chair&#39;s summary") || h.contains("The Chair's summary"));
-        assert!(h.contains("id=\"open-transcript\"") && h.contains("Full transcript (7 messages)"), "{}", h.find("open-transcript").map(|i| h[i..i + 200].to_string()).unwrap_or_default());
+        assert!(h.contains("id=\"open-transcript\"") && h.contains("7 messages"), "{}", h.find("open-transcript").map(|i| h[i..i + 200].to_string()).unwrap_or_default());
         assert!(!h.contains("class=\"log\"") && !h.contains("id=\"m-1\"") && !h.contains("id=\"filters\""), "no chat on the main page");
         assert!(h.contains("id=\"needs-you\"") && h.contains("id=\"statusbar\""), "what needs you stays on the main page");
         let t = tpage(lines.clone(), rv(&lines, 0), Some(obs(false)));
@@ -1252,11 +1553,13 @@ pub mod tests {
         let on = go(Some(obs(false)), vec![]);
         assert!(on.contains("id=\"briefing-ask\"") && !on.contains("id=\"briefing-yes\""), "asks first; nothing is sent by default");
         let off = go(Some(obs(true)), vec![]); // sends off
-        assert!(!off.contains("id=\"briefing-ask\"") && off.contains("id=\"briefing-why\"") && off.contains("Sending is not allowed"));
+        assert!(!off.contains("id=\"briefing-ask\"") && !off.contains("id=\"briefing-why\""), "posting off is said by the tag, not repeated");
+        let nochair = { let mut o = obs(false); o.chair = None; let l = council(); render_all(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: l.clone(), omitted: None }, Some(o), None, Some(crate::readview::build(&l[..1], None, "hosted:a", true, 0, 1300.0, &|_| false)), HashMap::new(), None, vec![]) };
+        assert!(!nochair.contains("id=\"briefing-ask\"") && nochair.contains("No Chair is known"));
         let held = go(Some(obs(false)), vec![crate::readview::stalled_view("retry", "dtask:x", None)]);
         assert!(!held.contains("id=\"briefing-ask\"") && held.contains("holding this room"));
         let mirror = render_all(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(crate::readview::build(&lines_to_mirror(&lines), None, "mirror:id:z", false, 0, 9e9, &|_| false)), HashMap::new(), None, vec![]);
-        assert!(!mirror.contains("id=\"briefing-ask\"") && mirror.contains("read-only view of a Desktop group"));
+        assert!(!mirror.contains("id=\"briefing-ask\"") && mirror.contains("read-only copy"));
     }
 
     fn lines_to_mirror(l: &[Line]) -> Vec<Line> {
@@ -1350,7 +1653,7 @@ pub mod tests {
         let lines = council();
         let hosted = |remove: Option<RemoveForm>| {
             TEST_REMOVE.with(|r| *r.borrow_mut() = remove);
-            let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(rv(&lines, 0)), HashMap::new(), None, vec![], false, None);
+            let h = observer_page(lines.clone(), Some(rv(&lines, 0)), obs(false));
             TEST_REMOVE.with(|r| *r.borrow_mut() = None);
             h
         };
@@ -1359,14 +1662,13 @@ pub mod tests {
         let mut f = RemoveForm { room_id: "pp-a-1".into(), name: "Alpha <b>".into(), members: 6, messages: 40, armed: true, cards_running: 1, sends_on: true, typed: String::new(), busy: false, error: None };
         let h = hosted(Some(f.clone()));
         assert!(h.contains("id=\"remove-box\"") && h.contains("6 members") && h.contains("cannot be undone") && h.contains("currently armed") && h.contains("1 linked card is still running"));
-        assert!(h.contains("id=\"remove-confirm\"") && h.contains("disabled"), "disabled until the name is typed");
+        assert!(!h.contains("id=\"remove-confirm\""), "the confirm button is not drawn until the name is typed");
         assert!(!h.contains("Alpha <b>"), "the room name is escaped");
         f.typed = "Alpha <b>".into();
-        let h = hosted(Some(f.clone()));
-        let at = h.find("id=\"remove-confirm\"").unwrap();
-        let tag_start = h[..at].rfind("<button").unwrap();
-        let tag = &h[tag_start..at + h[at..].find('>').unwrap()];
-        assert!(!tag.contains("disabled"), "enabled once typed: {tag}");
+        assert!(hosted(Some(f.clone())).contains("id=\"remove-confirm\""), "drawn once the exact name is typed");
+        f.busy = true;
+        assert!(!hosted(Some(f.clone())).contains("id=\"remove-confirm\"") && hosted(Some(f.clone())).contains("Removing…"));
+        f.busy = false;
         f.error = Some("Could not remove the room: Hermes refused".into());
         assert!(hosted(Some(f)).contains("id=\"remove-error\""));
         // a read-only Desktop mirror never offers it
@@ -1378,6 +1680,7 @@ pub mod tests {
 #[cfg(test)]
 mod dump {
     use super::tests::render;
+    use pp_contracts::GroupSource;
     use super::*;
 
     /// PP_DUMP_HTML=/path/file.html cargo test -p pp-app dump_demo -- --ignored  (visual check only)
@@ -1403,6 +1706,7 @@ mod dump {
 #[cfg(test)]
 mod perf {
     use super::tests::render;
+    use pp_contracts::GroupSource;
     use super::*;
 
     /// Spike S3: a 2,000-message markdown transcript must build its full VDOM→HTML quickly even in a debug build.
@@ -1418,7 +1722,8 @@ mod perf {
             })
             .collect();
         let t = std::time::Instant::now();
-        let h = render(Rail::Ready(vec![]), Some("hosted:a"), Pane::Ready { lines, omitted: None });
+        let groups = vec![GroupSummary { key: "hosted:a".into(), name: "A".into(), source: GroupSource::Hosted, members: 2, omitted: None }];
+        let h = super::tests::render_all_o(Rail::Ready(groups), Some("hosted:a"), Pane::Ready { lines, omitted: None }, None, None, None, HashMap::new(), None, vec![], true, None);
         let dt = t.elapsed();
         eprintln!("2000 msgs -> {} KiB html in {:?}", h.len() / 1024, dt);
         assert!(h.matches("class=\"msg").count() == 2000);

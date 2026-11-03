@@ -219,8 +219,8 @@ pub struct Plan {
     pub default_board: Option<String>,
 }
 
-/// Validate everything the gateway would reject, with messages a person can act on. `suffix` makes the room id unique.
-pub fn plan(f: &RoomForm, suffix: &str) -> Result<Plan, Vec<String>> {
+/// Every problem with the form, in the order a person should fix them (empty = valid). `plan` returns these as its error.
+pub fn problems(f: &RoomForm) -> Vec<String> {
     let mut errs: Vec<String> = vec![];
     let name = f.name.trim();
     if name.is_empty() {
@@ -235,7 +235,6 @@ pub fn plan(f: &RoomForm, suffix: &str) -> Result<Plan, Vec<String>> {
     if let Some(p) = f.board_problem() {
         errs.push(p);
     }
-    let mut specs = vec![];
     let mut seen: Vec<String> = vec![];
     for (i, m) in f.members.iter().enumerate() {
         let n = i + 1;
@@ -254,6 +253,17 @@ pub fn plan(f: &RoomForm, suffix: &str) -> Result<Plan, Vec<String>> {
             errs.push(format!("Member {n}: the display name is too long."));
         }
         seen.push(handle.to_ascii_lowercase());
+    }
+    errs
+}
+
+/// Validate everything the gateway would reject, with messages a person can act on. `suffix` makes the room id unique.
+pub fn plan(f: &RoomForm, suffix: &str) -> Result<Plan, Vec<String>> {
+    let errs = problems(f);
+    let name = f.name.trim();
+    let mut specs = vec![];
+    for m in f.members.iter() {
+        let handle = m.handle.trim().to_string();
         specs.push(RoomMemberSpec { member_id: format!("m-{handle}"), profile: m.profile.clone(), handle: handle.clone(), display_name: m.display.trim().to_string() });
     }
     if !errs.is_empty() {

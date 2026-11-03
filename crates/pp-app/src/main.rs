@@ -4,6 +4,7 @@ mod instance;
 mod markdown;
 mod notifier;
 mod observer_view;
+mod phase;
 mod digestwatch;
 mod readview;
 mod roomform;
@@ -365,6 +366,8 @@ fn App() -> Element {
             default_board: selected().map(|k| uistore::default_board(&k)).unwrap_or_default(),
             read: read.clone(),
             badges,
+            on_back: move |_| selected.set(None),
+            on_dismiss_notice: move |_| notice.set(None),
             on_reply: move |text: String| {
                 draft.set(text);
                 notice.set(Some("Reply drafted in the box below — edit it and press Send.".into()));
