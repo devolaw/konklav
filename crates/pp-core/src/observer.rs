@@ -127,6 +127,14 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         } else {
             crate::directive::open_requests(&caught.events, &rec.chair_member_id, &rec.requests_told).iter().map(|q| q.key()).collect()
         };
+        // A round that Hermes failed entirely (busy / restarting) is asked again after a pause: the clock bucket moves the signature so the
+        // engine looks at it again; the engine itself enforces the pause and the retry limit.
+        let mut open_reqs = open_reqs;
+        if let Some(d) = rec.pending_terminals.iter().filter(|t| t.status == EpisodeStatus::Settled).last().and_then(|t| t.discussion_event_id.as_deref()) {
+            if crate::health::transient_failed_round(&caught.events, d).is_some() {
+                open_reqs.push(format!("retry:{}", (self.engine.now_secs() / crate::health::TRANSIENT_RETRY_SECS) as i64));
+            }
+        }
         let pending = rec.pending_terminals.len() + rec.pending_board_events.len() > 0 || fresh_stuck;
         if !rec.armed || rec.stop_hold || !pending {
             self.persist_now();

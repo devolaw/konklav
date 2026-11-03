@@ -18,6 +18,12 @@ impl TestClock {
     pub fn new() -> Self {
         Self(Arc::new(AtomicI64::new(1_700_000_000_000)), Arc::new(AtomicI64::new(0)))
     }
+    pub fn advance_secs(&self, s: i64) {
+        self.0.fetch_add(s * 1000, Ordering::SeqCst);
+    }
+    pub fn now_secs_peek(&self) -> f64 {
+        self.0.load(Ordering::SeqCst) as f64 / 1000.0
+    }
 }
 impl Clock for TestClock {
     fn now_ms(&self) -> i64 {
@@ -139,6 +145,17 @@ impl FakeRoom {
         let aid = format!("act{}", s.events.len() + 1);
         Self::push(&mut s, "room.activity", &aid, ("system", "driver"), json!({ "status": status, "discussion_event_id": root }));
         s.driver.working = false;
+    }
+
+    /// A member's turn failed in the round rooted at the latest message.user, at `at_secs` (as Hermes writes it: with the discussion id).
+    pub fn fail_turn_in_round(&self, member: &str, error: &str, at_secs: f64) {
+        let mut s = self.0.lock().unwrap();
+        let root = s.events.iter().rev().find(|e| e.kind == "message.user").map(|e| e.event_id.clone()).unwrap_or_default();
+        let id = format!("tf{}", s.events.len() + 1);
+        Self::push(&mut s, "turn.failed", &id, ("system", "driver"), json!({ "member_id": member, "error": error, "discussion_event_id": root }));
+        if let Some(e) = s.events.last_mut() {
+            e.created_at = at_secs;
+        }
     }
 
     /// A member's model call failed (`turn.failed` with an error text).

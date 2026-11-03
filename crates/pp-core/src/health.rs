@@ -21,6 +21,8 @@ pub enum ErrorClass {
     Policy,
     /// The turn ran too long or timed out.
     Timeout,
+    /// Hermes itself was busy, restarting or not ready (`runtime_draining`, `control_timeout`, ...): the turn never ran. Retrying later works.
+    Transient,
     Other,
 }
 
@@ -36,6 +38,7 @@ impl ErrorClass {
             Self::Auth => "the provider rejected its key",
             Self::Policy => "blocked by the provider's content filter",
             Self::Timeout => "its turn ran too long",
+            Self::Transient => "Hermes was busy or restarting",
             Self::Other => "its turn failed",
         }
     }
@@ -46,6 +49,7 @@ impl ErrorClass {
             Self::Credits => "Top up the provider or switch this member's profile to a model that has quota (Hermes → profile → model).",
             Self::Auth => "Check this member's provider key or switch its model (Hermes → profile → model).",
             Self::Policy => "Intermittent: the provider refuses some inputs. The council goes on without this member; a different model for this profile avoids it.",
+            Self::Transient => "The turn never ran (Hermes was draining, restarting or overloaded). The app retries by itself.",
             Self::Timeout => "Usually passes by itself. If it repeats, give this member a faster model.",
             Self::Other => "See the room log in Hermes for the error.",
         }
@@ -56,7 +60,9 @@ impl ErrorClass {
 pub fn classify(error: &str) -> ErrorClass {
     let e = error.to_ascii_lowercase();
     let has = |needles: &[&str]| needles.iter().any(|n| e.contains(n));
-    if has(&["http 402", "spending-limit", "spending limit", "out of credits", "run out of credits", "insufficient", "quota", "billing", "payment required", "credits"]) {
+    if has(&["runtime_draining", "control_timeout", "not ready yet", "storage_unavailable", "runtime_unavailable"]) {
+        ErrorClass::Transient
+    } else if has(&["http 402", "spending-limit", "spending limit", "out of credits", "run out of credits", "insufficient", "quota", "billing", "payment required", "credits"]) {
         ErrorClass::Credits
     } else if has(&["http 401", "http 403", "invalid api key", "invalid_api_key", "unauthorized", "authentication"]) {
         ErrorClass::Auth
@@ -122,6 +128,46 @@ pub fn member_health(events: &[RoomEvent], after_seq: i64) -> Vec<MemberHealth> 
 pub fn blocking(health: &[MemberHealth], after_seq: i64) -> Option<&MemberHealth> {
     let need = if after_seq > 0 { 1 } else { TROUBLE_AFTER };
     health.iter().find(|h| h.class.persistent() && h.failures >= need)
+}
+
+/// Wait before the app re-asks a round in which every turn failed on a transient Hermes error, and how many such rounds in a row it will try.
+pub const TRANSIENT_RETRY_SECS: f64 = 300.0;
+pub const TRANSIENT_MAX_ROUNDS: usize = 4;
+
+/// A round (`discussion_event_id`) that produced nothing because Hermes failed its turns: at least one transient `turn.failed`, no failed turn of another
+/// class, and no member message or settled turn. Returns (time of the last failure, how many such rounds in a row ended the log).
+/// Without this a "silent round" caused by a restarting Hermes is read as "the council has nothing to say" and the room waits forever.
+pub fn transient_failed_round(events: &[RoomEvent], discussion: &str) -> Option<(f64, usize)> {
+    let of = |e: &RoomEvent, d: &str| e.payload.get("discussion_event_id").and_then(|v| v.as_str()) == Some(d);
+    let mut last = None;
+    for e in events.iter().filter(|e| of(e, discussion)) {
+        match e.kind.as_str() {
+            "message.member" | "turn.settled" => return None,
+            "turn.failed" => {
+                if classify(e.payload.get("error").and_then(|v| v.as_str()).unwrap_or("")) != ErrorClass::Transient {
+                    return None;
+                }
+                last = Some(last.map_or(e.created_at, |l: f64| l.max(e.created_at)));
+            }
+            _ => {}
+        }
+    }
+    let last = last?;
+    // rounds in a row: distinct discussions with transient failures after the newest member message
+    let mut sorted: Vec<&RoomEvent> = events.iter().collect();
+    sorted.sort_by_key(|e| e.seq);
+    let from = sorted.iter().rposition(|e| e.kind == "message.member").map_or(0, |i| i + 1);
+    let mut ds: Vec<&str> = vec![];
+    for e in &sorted[from..] {
+        if e.kind == "turn.failed" {
+            if let Some(d) = e.payload.get("discussion_event_id").and_then(|v| v.as_str()) {
+                if !ds.contains(&d) {
+                    ds.push(d);
+                }
+            }
+        }
+    }
+    Some((last, ds.len()))
 }
 
 #[cfg(test)]
@@ -194,5 +240,31 @@ mod tests {
         let long = format!("HTTP 402 {}", "x ".repeat(300));
         let h = member_health(&[ev(9, "turn.failed", "m-a", Some(&long)), ev(8, "turn.failed", "m-a", Some(&long))], 0);
         assert!(h[0].last_error.chars().count() <= 161 && h[0].first_seq == 8 && h[0].last_seq == 9);
+    }
+
+    fn dev(seq: i64, kind: &str, member: &str, disc: &str, error: Option<&str>) -> RoomEvent {
+        let mut e = ev(seq, kind, member, error);
+        e.payload.insert("discussion_event_id".into(), json!(disc));
+        e
+    }
+
+    #[test]
+    fn a_round_where_hermes_failed_every_turn_is_a_transient_failed_round_and_anything_else_is_not() {
+        assert_eq!(classify("runtime_draining"), ErrorClass::Transient);
+        assert_eq!(classify("rpc error 5124: The Hermes gateway is not ready yet (control_timeout)."), ErrorClass::Transient);
+        let all = vec![dev(1, "turn.failed", "m-a", "d1", Some("runtime_draining")), dev(2, "turn.failed", "m-b", "d1", Some("runtime_draining"))];
+        assert_eq!(transient_failed_round(&all, "d1"), Some((20.0, 1)));
+        let mut spoke = all.clone();
+        spoke.push(dev(3, "message.member", "m-c", "d1", None));
+        assert_eq!(transient_failed_round(&spoke, "d1"), None);
+        let mut passed = all.clone();
+        passed.push(dev(3, "turn.settled", "m-c", "d1", None));
+        assert_eq!(transient_failed_round(&passed, "d1"), None);
+        let mut mixed = all.clone();
+        mixed.push(dev(3, "turn.failed", "m-c", "d1", Some(CREDITS)));
+        assert_eq!(transient_failed_round(&mixed, "d1"), None);
+        let mut two = all.clone();
+        two.push(dev(4, "turn.failed", "m-a", "d2", Some("runtime_draining")));
+        assert_eq!(transient_failed_round(&two, "d2"), Some((40.0, 2)));
     }
 }

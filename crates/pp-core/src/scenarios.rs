@@ -1289,3 +1289,59 @@ async fn an_answered_request_is_not_put_back() {
     assert!(!root.text.contains("Requests still open"), "{}", root.text);
     assert!(h.rec().requests_told.is_empty());
 }
+
+// ───────────── a round Hermes failed entirely (found live: every turn "runtime_draining" while Hermes restarted; the round settled as a silent round and the room waited for ever) ─────────────
+
+#[tokio::test]
+async fn a_round_where_hermes_failed_every_turn_is_asked_again_after_a_pause_not_parked_as_a_silent_council() {
+    let mut h = h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "staged")]);
+    assert!(h.tick().await.appended.is_some(), "round 1 goes out");
+    let sends = h.room.send_count();
+    // our round: every member's turn fails because Hermes is draining, then the round settles with nothing in it
+    let now = h.clock.now_secs_peek();
+    for who in [EM, CHAIR] {
+        h.room.fail_turn_in_round(who, "runtime_draining", now);
+    }
+    h.settle("settled", &[]);
+    let wait = h.tick().await;
+    assert_eq!(wait.appended, None);
+    assert!(h.rec().no_change_wait.is_none(), "a Hermes failure is not 'the council has nothing to say'");
+    assert_eq!(h.room.send_count(), sends, "not before the pause");
+    // after the pause the same round is asked again
+    h.clock.advance_secs(301);
+    let again = h.tick().await;
+    assert!(again.appended.is_some(), "asked again after the pause: {:?}", again.hold);
+    assert_eq!(h.room.send_count(), sends + 1);
+}
+
+#[tokio::test]
+async fn a_genuinely_silent_round_still_waits_and_repeated_hermes_failures_stop_after_a_few_rounds() {
+    let mut h = h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "(pass)")]);
+    assert!(h.tick().await.appended.is_some());
+    h.settle("settled", &[]); // truly silent: no failures
+    assert_eq!(h.tick().await.hold, Some(HoldReason::NoChangeWait));
+    // now a fresh scene: failures every round, 6 times
+    let mut h = self::h();
+    let m = h.room.human("build it");
+    h.arm(Some(m)).await;
+    h.settle("settled", &[(EM, "staged")]);
+    assert!(h.tick().await.appended.is_some());
+    let mut sent = 1;
+    for _ in 0..8 {
+        let now = h.clock.now_secs_peek();
+        h.room.fail_turn_in_round(EM, "runtime_draining", now);
+        h.settle("settled", &[]);
+        h.clock.advance_secs(301);
+        if h.tick().await.appended.is_some() {
+            sent += 1;
+        }
+    }
+    assert!(sent <= 1 + 5, "retries are bounded, sent {sent}");
+    assert!(sent >= 3, "but it does try again, sent {sent}");
+}

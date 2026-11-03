@@ -659,6 +659,10 @@ impl<C: Clock> Engine<C> {
     }
 
     /// Every stuck enrolled card with whether the owner already released it (display + the Release/Wait buttons).
+    pub fn now_secs(&self) -> f64 {
+        self.clock.now_ms() as f64 / 1000.0
+    }
+
     pub fn stuck_view(&self, b: &Binding, tasks: &[(String, Option<BoardTaskRow>)]) -> Vec<(crate::stuck::StuckCard, bool)> {
         let Some(rec) = self.store.record(b) else { return vec![] };
         let now = self.clock.now_ms() as f64 / 1000.0;
@@ -894,6 +898,21 @@ impl<C: Clock> Engine<C> {
         }
         if let Some(last) = settled.last() {
             let sig = last.event_id.clone();
+            // The last round was empty because Hermes failed every turn (restarting / draining / overloaded), not because the council had nothing to say:
+            // never park it in the no-change wait. Ask again after a pause, a few times in a row at most.
+            if !actionable && !fresh_stuck && !fresh_reqs {
+                if let Some((failed_at, rounds)) = last.discussion_event_id.as_deref().and_then(|d| crate::health::transient_failed_round(&ctx.catchup.events, d)) {
+                    if rounds > crate::health::TRANSIENT_MAX_ROUNDS {
+                        return self.hold(b, Some(HoldReason::NoChangeWait), "Hermes failed every turn of the last rounds (it was busy or restarting). Waiting for the owner.");
+                    }
+                    if now_secs - failed_at < crate::health::TRANSIENT_RETRY_SECS {
+                        self.update(b, |r| r.no_change_wait = None);
+                        return self.hold(b, Some(HoldReason::NoChangeWait), "Hermes failed every turn of the last round (busy or restarting). Asking again shortly.");
+                    }
+                    self.update(b, |r| r.no_change_wait = None);
+                    return self.emit_root(b, RootReason::EpisodeSettledDecision, ctx, latest_human);
+                }
+            }
             if !actionable
                 && !fresh_stuck
                 && !fresh_reqs

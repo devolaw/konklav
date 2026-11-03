@@ -64,3 +64,14 @@ The app refuses any authority change ("recovery needed, no cursor reset"), so it
 authority change **only** when the page carries an unbroken chain of `authority.lost` / `authority.claimed` records, each naming the owner we know as `previous_gateway_id`
 with epoch + 1, ending at the page's authority. Another lineage, a skipped epoch, a broken link or no record still means "recovery needed".
 Tested in `catchup::tests` (1-step, 2-step, 5 refusals) and live read-only against the real room (authority epoch 3, cursor 1638, decision reached).
+
+## Fifth quiet period (2026-11-02 23:22 -> 11-03): Hermes failed every turn with `runtime_draining`
+The authority fix worked (the app sent its round, seq 1639), but all six members' turns failed with `runtime_draining` (Hermes was restarting / the Mac was swapping:
+56 of 57 GB swap, load ~200, `control_timeout` "gateway is not ready yet"). The round then settled with no message, and the engine read that as a *silent council*
+and parked it in the no-change wait for good.
+- `health::ErrorClass::Transient` (`runtime_draining`, `control_timeout`, "not ready yet", `storage_unavailable`): a failure where the turn never ran.
+- `health::transient_failed_round`: a round with transient failures and no member message / settled turn.
+- Engine: such a round is never parked in the no-change wait; it is asked again after `TRANSIENT_RETRY_SECS` (5 min), at most `TRANSIENT_MAX_ROUNDS` (4) rounds in a row, then it holds for the owner.
+- Observer: the signature carries a 5-minute clock bucket while such a round is pending, so the idle room is looked at again.
+- Tests: health unit test + 2 scenarios (RED on the old behaviour). A genuinely silent round still waits.
+Not an app bug: the host. VideoProc ffmpeg and a VM were running again while swap was full.
