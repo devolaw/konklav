@@ -1,0 +1,8 @@
+{
+ "removed_ids": {
+  "filters": "Transcript filters (All / Chair / Needs you / Cards, hide speaker) were removed on purpose (owner decision: the user never filters state); the data stays, the UI is not drawn."
+ },
+ "removed_selectors": {
+  ".fchip": "Part of the transcript filters, see 'filters'."
+ }
+}
