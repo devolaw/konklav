@@ -635,7 +635,11 @@ fn App() -> Element {
                 if let Some(h) = handle() {
                     spawn(async move {
                         // local state only: arming reads the log and binds the latest human request; it posts nothing
-                        let _ = h.arm(ArmRequest { chair, board, target: ArmTarget::LatestHuman }).await;
+                        match h.arm(ArmRequest { chair, board, target: ArmTarget::LatestHuman }).await {
+                            Ok(o) if !o.ok => notice.set(Some(format!("Could not arm: {}. Nothing was sent.", o.hold.map_or("unknown reason", |h| h.as_str())))),
+                            Ok(_) => {}
+                            Err(_) => notice.set(Some("The observation service is not running.".into())),
+                        }
                     });
                 }
             },
@@ -1248,41 +1252,52 @@ function pick(el, value) {{
   set.call(el, value); el.dispatchEvent(new Event('change', {{bubbles: true}}));
 }}
 try {{
+  function typeInput(el, text) {{
+    const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
+    set.call(el, text); el.dispatchEvent(new Event('input', {{bubbles: true}}));
+  }}
+  const goObserver = async () => {{ $('#open-observer')?.click(); return await until(() => $('#observer')); }};
+  const goRoom = async () => {{ $('#back-briefing')?.click(); return await until(() => $('#briefing') && !document.querySelector('.log') && !$('#observer')); }};
+  const aria = el => el?.getAttribute('aria-checked');
   const item = await until(() => [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(NAME)));
   report('rail lists the throwaway room', item, item ? item.textContent.slice(0, 60) : 'not found');
   if (!item) {{ report('done', true); return; }}
   item.click();
-  const obs = await until(() => $('#observer'));
-  report('selecting it shows the observer panel', obs, obs ? $('.obs-state')?.textContent : 'no panel');
+  const room = await until(() => $('#statusbar') && $('#open-observer'));
+  report('selecting it opens the room page with a state sentence', room, $('#stat-line')?.textContent ?? 'no page');
   report('sends are shown as ON (allowlisted)', await until(() => $('#compose')), $('#compose') ? 'compose box present' : 'compose box missing');
-  report('Stop button present (sends on)', $('#stop'), '');
-  report('Send disabled while draft is empty', $('#send')?.disabled === true, '');
+  report('Send is not drawn while the draft is empty', !$('#send'), '');
 
   // compose + send
   type($('#compose'), 'Patch Parliament UI self-test: please reply with one short word.');
-  const enabled = await until(() => $('#send') && !$('#send').disabled);
-  report('typing enables Send', enabled, '');
+  const enabled = await until(() => $('#send'));
+  report('typing makes Send appear', enabled, '');
   $('#send').click();
   const sent = await until(() => $('#notice')?.textContent.includes('Sent'));
   report('Send posts and shows "Sent."', sent, $('#notice')?.textContent ?? 'no notice');
   report('draft cleared after send', await until(() => $('#compose').value === ''), '');
   report('the main page is the summary, not the chat', !!$('#briefing') && !document.querySelector('.log') && !!$('#open-transcript'), '');
 
-  // board picker + arm
+  // observer page: controls, then the Arm sheet with the board picker
+  report('Observer opens as its own page', await goObserver(), $('.obs-state')?.textContent ?? 'none');
+  report('Stop button present (sends on)', $('#stop'), '');
+  $('#arm').click();
+  report('Arm opens a sheet with Chair and Board', await until(() => $('#arm-sheet') && $('#chair') && $('#board')), '');
   const sel = $('#board');
   report('board picker lists the boards', sel && [...sel.options].some(o => o.value === 'default'), sel ? [...sel.options].map(o => o.value).join(',') : 'missing');
   pick(sel, 'default');
   await sleep(300);
   report('board selection sticks', $('#board').value === 'default', $('#board').value);
   report('Chair defaults to the room chair', $('#chair').value && $('#chair').value.length > 0, $('#chair').value);
-  $('#arm').click();
-  const armed = await until(() => $('#pause') && !$('#arm'));
-  report('Arm -> Pause button replaces Arm', armed, $('.obs-state')?.textContent);
+  $('#arm-confirm').click();
+  const armed = await until(() => $('#pause') && !$('#arm') && !$('#arm-sheet'));
+  report('Arm -> Pause button replaces Arm', armed, ($('.obs-state')?.textContent ?? '') + ' | ' + ($('#notice')?.textContent ?? 'no notice') + ' | ' + ($('#observer-details')?.textContent ?? '').slice(0, 400));
   const marker = await until(() => $('#link-marker')?.textContent.includes('"board":"default"'));
   report('link line shows the chosen board', marker, $('#link-marker')?.textContent.slice(0, 90) ?? 'none');
 
   // reading aids on a real transcript
-  report('status strip answers "do I need to do anything"', await until(() => $('#stat-line')?.textContent.length > 5), $('#stat-line')?.textContent ?? 'none');
+  report('Back returns to the room page', await goRoom(), '');
+  report('status sentence answers "do I need to do anything"', await until(() => $('#stat-line')?.textContent.length > 5), $('#stat-line')?.textContent ?? 'none');
   report('summary card shows what the app knows or the Chair wrote', await until(() => $('#briefing-summary') || $('#briefing-rules')), $('#briefing-summary')?.textContent ?? ($('#briefing-rules')?.textContent ?? 'none').slice(0, 80));
   const ask = $('#briefing-ask');
   if (ask) {{
@@ -1291,12 +1306,12 @@ try {{
     $('#briefing-no')?.click();
     report('Cancel closes the request', !!(await until(() => !$('#briefing-confirm') && $('#briefing-ask'))), '');
   }} else {{
-    report('Ask the Chair (skipped: no Chair known yet in this room)', true, $('#briefing-why')?.textContent ?? '');
+    report('Ask the Chair (skipped: not offered in this room right now)', true, $('#briefing-why')?.textContent ?? '');
   }}
   $('#open-transcript').click();
   report('Full transcript opens as its own page', !!(await until(() => $('.log') && $('#back-briefing') && !$('#observer'))), '');
   report('sent message appears in the transcript', !!(await until(() => document.body.textContent.includes('UI self-test: please reply'))), '');
-  report('filter chips are shown', !!$('#filters') && document.querySelectorAll('.fchip').length >= 4, '');
+  report('no transcript filters are drawn (the app decides what matters)', !$('#filters') && document.querySelectorAll('.fchip').length === 0, '');
   const autos = document.querySelectorAll('.msg.auto').length;
   report('app rounds are collapsed to one line', document.querySelectorAll('.msg.auto .autoline').length === autos && document.querySelectorAll('.msg.auto > .body').length === 0, autos + ' app rounds');
   const exp = document.querySelector('.expand');
@@ -1308,16 +1323,7 @@ try {{
     if (col) col.click();
     report('Collapse folds it again', !!(await until(() => document.querySelector('#' + mid + ' .expand'))), mid);
   }}
-  const before = document.querySelectorAll('.log .msg').length;
-  [...document.querySelectorAll('.fchip')].find(b => b.textContent === 'Needs you').click();
-  await sleep(400);
-  const after = document.querySelectorAll('.log .msg').length;
-  report('Needs you filter narrows the transcript', after < before, before + ' -> ' + after);
-  [...document.querySelectorAll('.fchip')].find(b => b.textContent === 'All').click();
-  await sleep(400);
-  report('All restores it', document.querySelectorAll('.log .msg').length === before, '');
-  $('#back-briefing').click();
-  report('Back returns to the summary page', !!(await until(() => $('#briefing') && $('#observer') && !document.querySelector('.log'))), '');
+  report('Back returns to the summary page', await goRoom(), '');
 
   // one-click answer: only exercised when this room happens to have an option-style question; it NEVER presses Send
   const opt = document.querySelector('.ask .opt');
@@ -1331,12 +1337,15 @@ try {{
     report('option click (skipped: no option-style question in this room)', true, '');
   }}
 
+  // Everything below needs an armed room. If Arm was refused (the notice says why) the steps are reported as SKIPPED, never as passed.
+  if (armed) {{
   // adopt a card by id (read-only lookups only: bad and unknown ids change nothing)
-  report('Adopt box is offered when armed with a board', !!($('#adopt-id') && $('#adopt')), '');
-  report('Track is disabled while the box is empty', $('#adopt').disabled === true, '');
+  await goObserver();
+  report('Adopt box is offered when armed with a board', !!$('#adopt-id'), '');
+  report('Track is not drawn while the box is empty', !$('#adopt'), '');
   typeInput($('#adopt-id'), 'nonsense');
   await sleep(200);
-  report('Track enables once something is typed', await until(() => $('#adopt') && !$('#adopt').disabled), '');
+  report('Track appears once something is typed', await until(() => $('#adopt')), '');
   $('#adopt').click();
   report('a non-card id is explained, not sent', await until(() => /not a card id/.test($('#notice')?.textContent ?? '')), $('#notice')?.textContent ?? 'no notice');
   typeInput($('#adopt-id'), 't_deadbeef');
@@ -1355,28 +1364,27 @@ try {{
   const paused = await until(() => $('#arm') && !$('#pause'));
   report('Pause -> Arm button returns', paused, $('.obs-state')?.textContent);
   $('#arm').click();
+  await until(() => $('#arm-confirm'));
+  $('#arm-confirm').click();
   report('re-Arm works', await until(() => $('#pause') && !$('#arm')), $('.obs-state')?.textContent);
   $('#stop').click();
   const stopped = await until(() => /Native Stop requested/.test($('#notice')?.textContent ?? ''), 30000);
   report('Stop reports the native result', stopped, $('#notice')?.textContent ?? 'no notice');
   report('Stop disarms continuation', await until(() => $('#arm') && !$('#pause')), $('.obs-state')?.textContent);
-
-  // ---- room creation form ----
-  function typeInput(el, text) {{
-    const set = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;
-    set.call(el, text); el.dispatchEvent(new Event('input', {{bubbles: true}}));
+  }} else {{
+  report('adopt / check now / pause / re-arm / stop (SKIPPED: Arm was refused in this room)', true, 'SKIPPED - ' + ($('#notice')?.textContent ?? 'no notice'));
   }}
+
+  // ---- room creation form: Create is drawn only while the form is valid; the first problem stands in its place ----
   const RN = 'UI selftest room (auto-removed)';
   $('#new-room').click();
   report('+ New room opens the form', await until(() => $('#roomform')), '');
   typeInput($('#rf-name'), RN);
-  $('#rf-create').click();
-  report('empty member list is rejected with a clear message', await until(() => /at least one member/.test($('#rf-error')?.textContent ?? '')), $('#rf-error')?.textContent ?? 'no error');
+  report('an empty member list is explained, and Create is not offered', await until(() => /at least one member/.test($('#rf-problem')?.textContent ?? '') && !$('#rf-create')), $('#rf-problem')?.textContent ?? 'no hint');
   $('#rf-add').click(); $('#rf-add').click();
   const profs = await until(() => document.querySelectorAll('.rf-profile').length === 2 && document.querySelectorAll('.rf-profile'));
   report('Add member adds rows', profs, '');
-  $('#rf-create').click();
-  report('a member without a profile is rejected', await until(() => /pick a profile/.test($('#rf-error')?.textContent ?? '')), $('#rf-error')?.textContent ?? '');
+  report('a member without a profile is explained', await until(() => /pick a profile/.test($('#rf-problem')?.textContent ?? '') && !$('#rf-create')), $('#rf-problem')?.textContent ?? '');
   pick(document.querySelectorAll('.rf-profile')[0], 'forge');
   pick(document.querySelectorAll('.rf-profile')[1], 'scout');
   await sleep(300);
@@ -1384,17 +1392,21 @@ try {{
   report('choosing a profile fills the handle', hs[0] === 'forge' && hs[1] === 'scout', hs.join(','));
   typeInput(document.querySelectorAll('.rf-handle')[0], 'chair');
   typeInput(document.querySelectorAll('.rf-display')[0], 'Chair (forge)');
-  report('a board is offered, ticked by default, named parliament-<room name>', $('#rf-makeboard')?.checked === true && $('#rf-boardslug')?.value === 'parliament-ui-selftest-room-auto-removed', $('#rf-boardslug')?.value ?? 'none');
+  report('a board is offered, ticked by default, named parliament-<room name>', aria($('#rf-makeboard')) === 'true' && $('#rf-boardslug')?.value === 'parliament-ui-selftest-room-auto-removed', $('#rf-boardslug')?.value ?? 'none');
   $('#rf-makeboard').click();
-  report('unticking hides the board name', await until(() => $('#rf-makeboard').checked === false && !$('#rf-boardslug')), '');
-  report('send box is unticked by default', $('#rf-allow').checked === false, '');
+  report('unticking hides the board name', await until(() => aria($('#rf-makeboard')) === 'false' && !$('#rf-boardslug')), '');
+  report('send box is unticked by default', aria($('#rf-allow')) === 'false', '');
   $('#rf-allow').click();
-  report('the owner can tick it', await until(() => $('#rf-allow').checked === true), '');
+  report('the owner can tick it', await until(() => aria($('#rf-allow')) === 'true'), '');
+  report('once valid, Create is offered', await until(() => $('#rf-create') && !$('#rf-problem')), $('#rf-problem')?.textContent ?? '');
   $('#rf-create').click();
   const made = await until(() => !$('#roomform') && [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(RN)), 40000);
   report('Create makes the room, closes the form and lists it', made, made ? made.textContent.slice(0, 60) : ($('#rf-error')?.textContent ?? 'timeout'));
-  report('the new room is selected with compose enabled (allowed in the form)', await until(() => $('#compose') && $('#observer')), '');
+  report('the new room is selected with compose enabled (allowed in the form)', await until(() => $('#compose') && $('#statusbar')), '');
+  await goObserver();
+  $('#arm').click();
   report('Chair defaults to the member labelled chair', await until(() => $('#chair')?.value === 'm-chair'), $('#chair')?.value);
+  $('#arm-cancel').click();
   report('creation notice survives the selection', await until(() => /Created/.test($('#notice')?.textContent ?? '')), $('#notice')?.textContent ?? 'no notice');
 
   // ---- import a Desktop group ----
@@ -1404,7 +1416,7 @@ try {{
     dg.click();
     report('Desktop group offers Import', await until(() => $('#import-room')), '');
     $('#import-room').click();
-    report('Import opens the prefilled form', await until(() => $('#roomform') && /Import/.test($('#roomform h2')?.textContent ?? '')), $('#roomform h2')?.textContent ?? '');
+    report('Import opens the prefilled form', await until(() => $('#roomform') && /Import/.test($('#roomform .form-h')?.textContent ?? '')), $('#roomform .form-h')?.textContent ?? '');
     report('import says history is not copied', /history is not copied/.test($('#roomform')?.textContent ?? ''), '');
     const rows = document.querySelectorAll('.rf-member').length;
     report('import carries the members over', rows >= 1, rows + ' members');
@@ -1413,26 +1425,30 @@ try {{
     // an archived board keeps its slug forever, so earlier runs' boards clash with the default: use a fresh slug each run
     const SLUG = 'parliament-ui-selftest-room-auto-removed-import-' + Date.now().toString(36);
     typeInput($('#rf-boardslug'), SLUG);
-    report('a slug that clashes with an existing board is refused before anything is created', await (async () => {{ typeInput($('#rf-boardslug'), 'default'); return !!(await until(() => /already exists/.test($('#rf-board-problem')?.textContent ?? ''))); }})(), $('#rf-board-problem')?.textContent ?? 'no message');
+    report('a slug that clashes with an existing board is refused before anything is created', await (async () => {{ typeInput($('#rf-boardslug'), 'default'); return !!(await until(() => /already exists/.test($('#rf-board-problem')?.textContent ?? '') && !$('#rf-create'))); }})(), $('#rf-board-problem')?.textContent ?? 'no message');
     typeInput($('#rf-boardslug'), SLUG);
-    await until(() => !$('#rf-board-problem'));
+    await until(() => !$('#rf-board-problem') && $('#rf-create'));
     $('#rf-create').click();
     const made2 = await until(() => !$('#roomform') && [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(RN + ' import')), 40000);
     report('importing creates a hosted room', made2, made2 ? '' : ($('#rf-error')?.textContent ?? 'timeout'));
-    report('sending stays OFF for an import unless ticked', await until(() => $('#compose-off')), '');
+    report('sending stays OFF for an import unless ticked', await until(() => !$('#compose') && [...document.querySelectorAll('.tag')].some(t => /Posting off/.test(t.textContent))), '');
     report('the notice names the board that was created', await until(() => ($('#notice')?.textContent ?? '').includes("Kanban board '" + SLUG + "'"), 20000), $('#notice')?.textContent ?? 'no notice');
+    await goObserver();
+    $('#arm').click();
     report('the new board is pre-selected for arming', await until(() => $('#board')?.value === SLUG, 20000), $('#board')?.value ?? 'no picker');
+    $('#arm-cancel').click();
     // remove the import room again, through the UI, with the typed confirmation
     $('#remove-room').click();
-    report('Remove opens a confirmation that states the consequences and starts disabled', await until(() => $('#remove-box') && $('#remove-confirm')?.disabled === true && /cannot be undone/.test($('#remove-consequences')?.textContent ?? '')), '');
+    report('Remove opens a confirmation that states the consequences and offers no confirm yet', await until(() => $('#remove-box') && !$('#remove-confirm') && /cannot be undone/.test($('#remove-consequences')?.textContent ?? '')), '');
     typeInput($('#remove-typed'), 'some other name');
-    report('a wrong name keeps the button disabled', await until(() => $('#remove-confirm')?.disabled === true), '');
+    await sleep(300);
+    report('a wrong name keeps the confirm button away', !$('#remove-confirm'), '');
     $('#remove-cancel').click();
     report('Cancel closes the confirmation and removes nothing', await until(() => !$('#remove-box') && [...document.querySelectorAll('li.item')].some(l => l.textContent.includes(RN + ' import'))), '');
     $('#remove-room').click();
     await until(() => $('#remove-typed'));
     typeInput($('#remove-typed'), RN + ' import');
-    report('the exact name enables the button', await until(() => $('#remove-confirm')?.disabled === false), '');
+    report('the exact name offers the button', await until(() => $('#remove-confirm')), '');
     $('#remove-confirm').click();
     report('the room leaves the list and the notice says it was removed', await until(() => ![...document.querySelectorAll('li.item')].some(l => l.textContent.includes(RN + ' import')) && /Removed/.test($('#notice')?.textContent ?? ''), 40000), $('#notice')?.textContent ?? 'no notice');
   }}

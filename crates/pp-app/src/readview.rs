@@ -219,28 +219,6 @@ pub fn sent_view(r: &AppRound) -> SentView {
     SentView { seq: r.seq, n: r.n, at: r.at, why: r.why.clone(), cards: r.cards.clone(), outcome }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Filter {
-    All,
-    Chair,
-    NeedsYou,
-    Cards,
-}
-
-/// Your own messages are always kept so the thread still reads as a conversation.
-pub fn visible(m: &RowMeta, f: Filter, hidden: &[String]) -> bool {
-    use pp_core::digest::RowKind::*;
-    if m.kind == Member && hidden.contains(&m.author) {
-        return false;
-    }
-    match f {
-        Filter::All => true,
-        Filter::Chair => m.chair || m.kind == Human,
-        Filter::NeedsYou => m.asks_you || m.mentions_you || m.kind == Human,
-        Filter::Cards => !m.cards.is_empty() || m.kind == AutoRound || m.kind == Human,
-    }
-}
-
 pub fn waiting(at: f64, now: f64) -> String {
     let s = (now - at).max(0.0) as i64;
     match s {
@@ -316,47 +294,6 @@ pub fn build(lines: &[Line], chair: Option<&str>, key: &str, hosted: bool, last_
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tone {
-    NeedsYou,
-    Paused,
-    Working,
-    Quiet,
-}
-
-/// One sentence that answers "do I need to do anything?".
-pub fn status_line(r: &ReadView, obs: Option<&ObserverView>) -> (Tone, String) {
-    if let Some(o) = obs {
-        if !o.native_pending.is_empty() {
-            return (Tone::NeedsYou, "The room is held: Hermes is waiting for your decision on a stalled turn".into());
-        }
-    }
-    if let Some(o) = obs.filter(|o| o.armed && o.trouble_held) {
-        let who = o.member_trouble.iter().find(|m| m.persistent).map_or("a member".to_string(), |m| format!("{} ({})", m.member, m.cause));
-        return (Tone::NeedsYou, format!("The app is not starting new rounds: {who} cannot run. Fix it in Hermes, then press Resume"));
-    }
-    let n = r.asks.len();
-    if n > 0 {
-        return (Tone::NeedsYou, format!("Waiting for you — {n} open question{}", if n == 1 { "" } else { "s" }));
-    }
-    if let Some(o) = obs {
-        if o.limit_hit {
-            return (Tone::Paused, "Paused at the round limit — press Continue to let the council go on".into());
-        }
-        if o.armed && o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c) {
-            return (Tone::Paused, format!("Nothing needs you — but the round allowance is used up ({} of {}), so the app will not start new rounds until you continue", o.rounds_used, o.rounds_cap.unwrap_or(0)));
-        }
-        if o.armed && o.cards_running > 0 {
-            return (Tone::Working, format!("Nothing needs you — the council is waiting on {} running card{}", o.cards_running, if o.cards_running == 1 { "" } else { "s" }));
-        }
-    }
-    match r.quiet_secs {
-        Some(s) if s < 180 => (Tone::Working, "Nothing needs you — the council is active".into()),
-        Some(_) => (Tone::Quiet, "Nothing needs you right now — the council is quiet".into()),
-        None => (Tone::Quiet, "No council messages yet".into()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -396,18 +333,6 @@ mod tests {
         assert_eq!(r.unread_messages, 3);
         let m = build(&room(), None, "mirror:x", false, 2, 2000.0, &|_| false);
         assert_eq!((m.unread_messages, m.marker_seq), (0, None));
-    }
-
-    #[test]
-    fn filters_keep_your_own_messages_and_hide_only_what_was_asked() {
-        let r = build(&room(), Some("m-lead"), "k", true, 0, 2000.0, &|_| false);
-        let vis = |f: Filter, hidden: &[String]| r.rows.iter().filter(|m| visible(m, f, hidden)).map(|m| m.seq).collect::<Vec<_>>();
-        assert_eq!(vis(Filter::All, &[]), vec![1, 2, 3, 4]);
-        assert_eq!(vis(Filter::Chair, &[]), vec![1, 2, 3], "the Chair's messages + yours");
-        assert_eq!(vis(Filter::NeedsYou, &[]), vec![1, 3, 4], "the open question and anything that tagged you");
-        assert_eq!(vis(Filter::Cards, &[]), vec![1]);
-        assert_eq!(vis(Filter::All, &["router".to_string()]), vec![1, 2, 3]);
-        assert_eq!(vis(Filter::All, &["You".to_string()]), vec![1, 2, 3, 4], "you cannot hide yourself");
     }
 
     #[test]
@@ -460,60 +385,12 @@ mod tests {
     }
 
     #[test]
-    fn a_pending_hermes_decision_outranks_everything_in_the_status_line() {
-        let r = build(&room(), Some("m-lead"), "k", true, 0, 1200.0, &|_| false);
-        let mut o = crate::observer_view::from_status(&crate::observer_view::tests::base());
-        o.native_pending = vec![("retry".into(), "dtask:abc".into())];
-        let (tone, text) = status_line(&r, Some(&o));
-        assert_eq!(tone, Tone::NeedsYou);
-        assert!(text.contains("stalled turn"));
-    }
-
-    #[test]
-    fn a_member_that_holds_the_rounds_is_named_in_the_status_line_ahead_of_open_questions() {
-        let r = build(&room(), Some("m-lead"), "k", true, 0, 1200.0, &|_| false);
-        assert!(!r.asks.is_empty(), "the fixture has an open question");
-        let mut st = crate::observer_view::tests::base();
-        st.armed = true;
-        st.has_record = true;
-        st.trouble_held = true;
-        st.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "wizengamot-mcgonagall".into(), cause: "out of credits or quota".into(), advice: String::new(), persistent: true, failures: 2, since_at: 0.0, last_error: String::new() }];
-        let o = crate::observer_view::from_status(&st);
-        let (tone, text) = status_line(&r, Some(&o));
-        assert_eq!(tone, Tone::NeedsYou);
-        assert!(text.contains("wizengamot-mcgonagall") && text.contains("out of credits") && text.contains("Resume"), "{text}");
-        // a failing member that does not hold anything leaves the normal line alone
-        st.trouble_held = false;
-        let o = crate::observer_view::from_status(&st);
-        assert!(status_line(&r, Some(&o)).1.starts_with("Waiting for you"));
-    }
-
-    #[test]
     fn waiting_time_reads_naturally() {
         assert_eq!(waiting(100.0, 130.0), "just now");
         assert_eq!(waiting(0.0, 125.0), "2 min");
         assert_eq!(waiting(0.0, 3600.0 * 2.0 + 600.0), "2 h 10 min");
         assert_eq!(waiting(0.0, 86_400.0 * 3.0 + 7200.0), "3 d 2 h");
         assert_eq!(waiting(500.0, 100.0), "just now", "clock skew never goes negative");
-    }
-
-    #[test]
-    fn the_status_line_answers_do_i_need_to_do_anything() {
-        let mut r = build(&room(), Some("m-lead"), "k", true, 0, 1200.0, &|_| false);
-        assert_eq!(status_line(&r, None), (Tone::NeedsYou, "Waiting for you — 1 open question".into()));
-        r.asks.clear();
-        assert_eq!(status_line(&r, None).0, Tone::Working, "last council message was 90 s ago");
-        let r2 = build(&room(), Some("m-lead"), "k", true, 0, 5000.0, &|s| s == 3);
-        assert_eq!(status_line(&r2, None), (Tone::Quiet, "Nothing needs you right now — the council is quiet".into()));
-        let mut o = crate::observer_view::from_status(&crate::observer_view::tests::base());
-        o.limit_hit = true;
-        assert_eq!(status_line(&r2, Some(&o)).0, Tone::Paused);
-        o.limit_hit = false;
-        o.armed = true;
-        o.cards_running = 2;
-        assert!(status_line(&r2, Some(&o)).1.contains("2 running cards"));
-        let empty = build(&[], None, "k", true, 0, 0.0, &|_| false);
-        assert_eq!(status_line(&empty, None).1, "No council messages yet");
     }
 
     #[test]

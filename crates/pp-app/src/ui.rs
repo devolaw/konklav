@@ -516,7 +516,7 @@ fn RemoveSheet(remove: RemoveForm, on_typed: EventHandler<String>, on_cancel: Ev
 
 // ───────────────────────────── the view ─────────────────────────────
 
-fn sentence(ph: Phase, o: Option<&ObserverView>, asks: usize, omitted: Option<u64>) -> Element {
+fn sentence(ph: Phase, o: Option<&ObserverView>, asks: usize, omitted: Option<u64>, quiet_secs: Option<i64>) -> Element {
     let has_observer = o.is_some();
     let o_default = ObserverView::default();
     let o = o.unwrap_or(&o_default);
@@ -539,7 +539,11 @@ fn sentence(ph: Phase, o: Option<&ObserverView>, asks: usize, omitted: Option<u6
         Phase::Off => rsx! { b { "Observer off." } " The app only reads this room." },
         Phase::Working => rsx! { b { "Working." } " The council is waiting on {plural(o.cards_running, \"running card\")}." },
         Phase::Quiet if !has_observer => rsx! { b { "Observer unavailable." } " You can still read the room." },
-        Phase::Quiet => rsx! { b { "Quiet." } " Nothing needs you right now." },
+        Phase::Quiet => match quiet_secs {
+            None => rsx! { b { "Quiet." } " No council messages yet." },
+            Some(s) if s < 180 => rsx! { b { "Active." } " The council is talking; nothing needs you." },
+            Some(_) => rsx! { b { "Quiet." } " Nothing needs you right now." },
+        },
     }
 }
 
@@ -642,7 +646,8 @@ pub fn View(props: ViewProps) -> Element {
                                 for g in groups.clone() {
                                     {
                                         let open = props.selected.as_deref() == Some(g.key.as_str()) && props.form.is_none();
-                                        let n = props.badges.get(&g.key).copied().unwrap_or(0);
+                                        let is_sel_row = props.selected.as_deref() == Some(g.key.as_str());
+                                        let n = if is_sel_row { asks } else { props.badges.get(&g.key).copied().unwrap_or(0) };
                                         let is_sel = props.selected.as_deref() == Some(g.key.as_str());
                                         let hot = n > 0 && !offline && g.source == pp_contracts::GroupSource::Hosted;
                                         // only the open room's state is known; the others say what the app knows without opening them
@@ -722,7 +727,7 @@ pub fn View(props: ViewProps) -> Element {
                                         else if is_hosted && props.observer.as_ref().is_some_and(|o| !o.sends_on) && ph != Phase::Loading { span { class: "tag posting", "Posting off" } }
                                         div { id: "statusbar",
                                             h1 { class: "title", "{room_name}" }
-                                            p { class: "sentence", id: "stat-line", {sentence(ph, props.observer.as_ref(), asks, omitted)} }
+                                            p { class: "sentence", id: "stat-line", {sentence(ph, props.observer.as_ref(), asks, omitted, props.read.as_ref().and_then(|r| r.quiet_secs))} }
                                         }
                                         if let Pane::Failed(e) = &props.pane { p { class: "err", style: "margin-top:18px", "{e}" } }
                                         if pane_kind == PaneKind::Ready && !offline && ph != Phase::Loading && (is_mirror || props.observer.is_some()) {
@@ -874,7 +879,7 @@ fn TranscriptPage(room_name: String, pane: Pane, read: Option<ReadView>, hosted:
     let count_label = plural(lines.len(), "message");
     let copy_label = if hosted { "" } else { " · read-only copy" };
     rsx! {
-        button { class: "back desk", style: "padding-left:0;margin-bottom:10px", id: "back-briefing", onclick: move |_| on_back.call(()), "← {room_name}" }
+        button { class: "back desk", style: "padding-left:0;margin-bottom:10px", onclick: move |_| on_back.call(()), "← {room_name}" }
         h1 { class: "title", "Transcript" }
         p { class: "sentence mut", "{room_name} · {count_label}{copy_label}" }
         if !hosted {
@@ -1370,7 +1375,10 @@ pub mod tests {
         let summary = page(lines.clone(), rv(&lines, 3), Some(obs(false)));
         assert!(summary.contains("id=\"unread\"") && summary.contains("2 new") && summary.contains("id=\"mark-read\""));
         assert!(!h.contains("id=\"filters\"") && !h.contains("fchip"), "the owner never filters the transcript");
-        assert!(h.contains("2 questions for you"), "the room list says how many questions wait");
+        assert!(h.contains("1 question for you"), "the room list says how many questions wait");
+        // a room that is not open shows its badge count
+        let other = render_read(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Idle, None, None, None, [("hosted:a".to_string(), 3usize)].into());
+        assert!(other.contains("3 questions for you"));
         let fresh = page(lines.clone(), rv(&lines, 0), None);
         assert!(!fresh.contains("id=\"newmark\""), "first visit: everything is new, so no marker line");
     }
@@ -1648,6 +1656,34 @@ pub mod tests {
         assert!(!h2.contains("id=\"from-briefing\""), "a later message from you answers it");
     }
 
+    /// PP_DUMP_DIR=/dir cargo test -p pp-app dump_states -- --ignored   (visual check of the real DOM + CSS in a browser)
+    #[test]
+    #[ignore]
+    fn dump_states() {
+        let Ok(dir) = std::env::var("PP_DUMP_DIR") else { return };
+        let wrap = |h: String| format!("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>{CSS}</style>{h}");
+        let lines = council();
+        let read = rv(&lines, 3);
+        let put = |name: &str, h: String| std::fs::write(format!("{dir}/{name}.html"), wrap(h)).unwrap();
+        put("needs", page(lines.clone(), read.clone(), Some(obs(false))));
+        put("transcript", tpage(lines.clone(), read.clone(), Some(obs(false))));
+        put("observer", observer_page(lines.clone(), Some(read.clone()), obs(false)));
+        let mut o = obs(false);
+        o.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "forge".into(), cause: "out of credits or quota".into(), advice: "Switch this member's profile to a model that has quota.".into(), persistent: true, failures: 3, since_at: 0.0, last_error: "402 payment required".into() }];
+        o.trouble_held = true;
+        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        put("trouble", page(lines[..3].to_vec(), calm, Some(o)));
+        put("list", render(Rail::Ready(groups()), None, Pane::Idle));
+        put("mirror", render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![line("You", true, "hi")], omitted: Some(5) }));
+        put("offline", render_engine(Some("Hermes engine stopped (exited (signal: 9)) — restarting, attempt 1…".into())));
+        let mut f = crate::roomform::RoomForm::blank(vec![pp_hermes::groups::ProfileInfo { name: "forge".into(), display_name: "Forge".into(), model: "qwen".into() }]);
+        f.name = "Docs sweep".into();
+        put("form", render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f)));
+        TEST_REMOVE.with(|r| *r.borrow_mut() = Some(RemoveForm { room_id: "pp-a-1".into(), name: "Alpha".into(), members: 6, messages: 40, armed: true, cards_running: 1, sends_on: true, typed: String::new(), busy: false, error: None }));
+        put("remove", observer_page(lines.clone(), Some(read), obs(false)));
+        TEST_REMOVE.with(|r| *r.borrow_mut() = None);
+    }
+
     #[test]
     fn removing_a_room_is_offered_for_hosted_rooms_only_and_needs_the_typed_name() {
         let lines = council();
@@ -1705,7 +1741,6 @@ mod dump {
 
 #[cfg(test)]
 mod perf {
-    use super::tests::render;
     use pp_contracts::GroupSource;
     use super::*;
 

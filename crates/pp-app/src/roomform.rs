@@ -232,9 +232,6 @@ pub fn problems(f: &RoomForm) -> Vec<String> {
     if f.members.is_empty() {
         errs.push("Add at least one member.".into());
     }
-    if let Some(p) = f.board_problem() {
-        errs.push(p);
-    }
     let mut seen: Vec<String> = vec![];
     for (i, m) in f.members.iter().enumerate() {
         let n = i + 1;
@@ -253,6 +250,9 @@ pub fn problems(f: &RoomForm) -> Vec<String> {
             errs.push(format!("Member {n}: the display name is too long."));
         }
         seen.push(handle.to_ascii_lowercase());
+    }
+    if let Some(p) = f.board_problem() {
+        errs.push(p);
     }
     errs
 }
