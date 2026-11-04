@@ -118,18 +118,22 @@ pub fn phase(i: &PhaseIn) -> Phase {
 /// The one line under a room's name in the room list.
 pub fn blurb(p: Phase, asks: usize) -> String {
     match p {
-        Phase::Mirror => "Read-only copy".into(),
-        Phase::Loading => "Loading…".into(),
-        Phase::Failed => "Could not open".into(),
+        Phase::Mirror => "View only".into(),
+        Phase::Loading => "Loading".into(),
+        Phase::Failed => "Can't open".into(),
         Phase::Offline => "Offline".into(),
-        Phase::Holding | Phase::Trouble => "On hold".into(),
-        Phase::Needs => format!("{asks} question{} for you", if asks == 1 { "" } else { "s" }),
-        Phase::Stuck => "Waiting on stuck work".into(),
-        Phase::RoundsFull => "Needs more rounds".into(),
-        Phase::Fulfilled => "Fulfilled".into(),
+        Phase::Holding => "Waiting".into(),
+        Phase::Trouble => "Problem".into(),
+        Phase::Needs => {
+            let _ = asks;
+            "Needs you".into()
+        }
+        Phase::Stuck => "Stuck".into(),
+        Phase::RoundsFull => "Limit reached".into(),
+        Phase::Fulfilled => "Done".into(),
         Phase::Stopped => "Stopped".into(),
         Phase::Paused => "Paused".into(),
-        Phase::Off => "Observer off".into(),
+        Phase::Off => "Off".into(),
         Phase::Working => "Working".into(),
         Phase::Quiet => "Quiet".into(),
     }
@@ -138,9 +142,10 @@ pub fn blurb(p: Phase, asks: usize) -> String {
 /// The button the room header carries in calm phases: (element id, label). None while a block owns the action.
 pub fn primary(p: Phase, has_record: bool) -> Option<(&'static str, &'static str)> {
     match p {
-        Phase::Mirror => Some(("import-room", "Import as hosted room")),
-        Phase::Fulfilled | Phase::Stopped | Phase::Paused | Phase::Off => Some(("arm", if has_record { "Arm again" } else { "Arm observer" })),
-        Phase::Working | Phase::Quiet => Some(("pause", "Pause observer")),
+        Phase::Mirror => Some(("import-room", "Make a copy")),
+        Phase::Paused => Some(("arm", "Continue")),
+        Phase::Fulfilled | Phase::Stopped | Phase::Off => Some(("arm", if has_record { "Start again" } else { "Start" })),
+        Phase::Working | Phase::Quiet => Some(("pause", "Pause")),
         _ => None,
     }
 }
@@ -194,17 +199,21 @@ mod tests {
         for p in [Phase::Loading, Phase::Failed, Phase::Offline] {
             assert!(primary(p, true).is_none(), "{p:?}");
         }
-        assert_eq!(primary(Phase::Off, false), Some(("arm", "Arm observer")));
-        assert_eq!(primary(Phase::Paused, true), Some(("arm", "Arm again")));
-        assert_eq!(primary(Phase::Working, true), Some(("pause", "Pause observer")));
-        assert_eq!(primary(Phase::Mirror, false), Some(("import-room", "Import as hosted room")));
+        assert_eq!(primary(Phase::Off, false), Some(("arm", "Start")));
+        assert_eq!(primary(Phase::Off, true), Some(("arm", "Start again")));
+        assert_eq!(primary(Phase::Stopped, true), Some(("arm", "Start again")));
+        assert_eq!(primary(Phase::Paused, true), Some(("arm", "Continue")));
+        assert_eq!(primary(Phase::Working, true), Some(("pause", "Pause")));
+        assert_eq!(primary(Phase::Mirror, false), Some(("import-room", "Make a copy")));
     }
 
     #[test]
     fn room_list_wording() {
-        assert_eq!(blurb(Phase::Needs, 1), "1 question for you");
-        assert_eq!(blurb(Phase::Needs, 3), "3 questions for you");
-        assert_eq!(blurb(Phase::Trouble, 0), "On hold");
-        assert_eq!(blurb(Phase::Mirror, 0), "Read-only copy");
+        assert_eq!(blurb(Phase::Needs, 3), "Needs you");
+        assert_eq!(blurb(Phase::Trouble, 0), "Problem");
+        assert_eq!(blurb(Phase::Holding, 0), "Waiting");
+        assert_eq!(blurb(Phase::Mirror, 0), "View only");
+        assert_eq!(blurb(Phase::Fulfilled, 0), "Done");
+        assert_eq!(blurb(Phase::Off, 0), "Off");
     }
 }

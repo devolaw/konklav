@@ -1004,7 +1004,7 @@ async fn adopt_refusals_are_explicit_and_change_nothing() {
     let mut h = h();
     // not armed yet
     h.board.add_task("t_00000001", "fixture-board", NOLINK, "done");
-    assert!(matches!(h.runner.adopt_card("t_00000001").await, AdoptResult::Refused(m) if m.contains("Arm")));
+    assert!(matches!(h.runner.adopt_card("t_00000001").await, AdoptResult::Refused(m) if m.contains("Start autopilot")));
     let m = h.room.human("go");
     h.arm(Some(m)).await;
     assert_eq!(h.runner.adopt_card("not-a-card").await, AdoptResult::BadId);

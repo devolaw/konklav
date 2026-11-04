@@ -140,7 +140,7 @@ fn App() -> Element {
                 if !pp_daemon::config::load(&data_dir()).config.notifications {
                     continue;
                 }
-                let _ = tokio::task::spawn_blocking(|| notifier::show("Patch Parliament", "The Hermes engine had stopped and was restarted. Rooms carry on; nothing was lost.")).await;
+                let _ = tokio::task::spawn_blocking(|| notifier::show("Patch Parliament", "Hermes had stopped and was restarted. Nothing was lost.")).await;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
@@ -370,7 +370,7 @@ fn App() -> Element {
             on_dismiss_notice: move |_| notice.set(None),
             on_reply: move |text: String| {
                 draft.set(text);
-                notice.set(Some("Reply drafted in the box below — edit it and press Send.".into()));
+                notice.set(Some("Reply started below. Edit it, then press Send.".into()));
                 let _ = document::eval("setTimeout(() => document.getElementById('compose')?.focus(), 80);");
             },
             on_dismiss: move |seq: i64| {
@@ -391,10 +391,10 @@ fn App() -> Element {
                         Err(e) => format!("Could not find the Chair's handle in Hermes: {e}"),
                         Ok(handle) => match h.request_briefing(&format!("pp-brief-{}", SystemClock.uuid()), &handle).await {
                             Ok(Sent(_)) => "Asked the Chair. The summary appears above when they answer — usually within a minute or two.".to_string(),
-                            Ok(Disabled) => "Refused: this room is not allowed to send.".to_string(),
-                            Ok(Rejected(m)) => format!("Not sent: {m}"),
+                            Ok(Disabled) => "Not sent. Writing is off for this room.".to_string(),
+                            Ok(Rejected(m)) => format!("Not sent. {m}"),
                             Ok(Uncertain(m)) => format!("Hermes did not confirm the request ({m}). Check the transcript before asking again."),
-                            Err(_) => "Observation service is not running.".to_string(),
+                            Err(_) => "Autopilot is not running.".to_string(),
                         },
                     };
                     briefing_msg.set(Some(msg));
@@ -407,7 +407,7 @@ fn App() -> Element {
                         Ok(true) if on => Some(format!("Carrying on without {task_id} — the council's next round will go out shortly. The card was not touched.")),
                         Ok(true) => Some(format!("Waiting for {task_id} again.")),
                         Ok(false) => Some("That card is not tracked by this goal any more — nothing changed.".into()),
-                        Err(_) => Some("Observation service is not running.".into()),
+                        Err(_) => Some("Autopilot is not running.".into()),
                     });
                 });
             },
@@ -418,7 +418,7 @@ fn App() -> Element {
                         Ok(true) if on => Some("Carrying on without that turn — the council's next round will go out shortly.".into()),
                         Ok(true) => Some("Holding for that turn again.".into()),
                         Ok(false) => Some("Hermes no longer lists that turn as waiting — nothing changed.".into()),
-                        Err(_) => Some("Observation service is not running.".into()),
+                        Err(_) => Some("Autopilot is not running.".into()),
                     });
                 });
             },
@@ -429,10 +429,10 @@ fn App() -> Element {
                     stalled_msg.set(Some(match h.retry_native(&task_id).await {
                         Ok(Retried) => "Retry requested — Hermes is running that turn again. The council carries on once it settles.".into(),
                         Ok(NotListed) => "Hermes no longer lists that turn as waiting — nothing was sent.".into(),
-                        Ok(Disabled) => "Refused: this room is not allowed to send.".into(),
+                        Ok(Disabled) => "Not sent. Writing is off for this room.".into(),
                         Ok(Failed(m)) if m.contains("lease is held") => "Hermes refused: another Hermes process runs this room's turns, and only that process may retry one. Use \"Carry on without it\" instead.".into(),
                         Ok(Failed(m)) => format!("Hermes refused the retry: {m}"),
-                        Err(_) => "Observation service is not running.".into(),
+                        Err(_) => "Autopilot is not running.".into(),
                     }));
                 });
             },
@@ -463,11 +463,11 @@ fn App() -> Element {
                         }
                         Ok(ComposeOutcome::Uncertain(m)) => {
                             pending_send.set(Some((text, id)));
-                            notice.set(Some(format!("Not confirmed ({m}). Sending the same text again will not duplicate it.")));
+                            notice.set(Some(format!("Hermes did not answer. Send again — it will not be sent twice. Technical: {m}")));
                         }
-                        Ok(ComposeOutcome::Disabled) => notice.set(Some("Refused: this room is not allowed to send.".into())),
-                        Ok(ComposeOutcome::Rejected(m)) => notice.set(Some(format!("Not sent: {m}"))),
-                        Err(_) => notice.set(Some("Observation service is not running.".into())),
+                        Ok(ComposeOutcome::Disabled) => notice.set(Some("Not sent. Writing is off for this room.".into())),
+                        Ok(ComposeOutcome::Rejected(m)) => notice.set(Some(format!("Not sent. {m}"))),
+                        Err(_) => notice.set(Some("Autopilot is not running.".into())),
                     }
                 });
             },
@@ -476,9 +476,9 @@ fn App() -> Element {
                     spawn(async move {
                         let id = format!("pp-stop-{}", SystemClock.uuid());
                         let msg = match h.stop(&id).await {
-                            Ok(pp_core::runner::StopNative::Confirmed) => "Native Stop requested; the driver reads back idle.".to_string(),
-                            Ok(pp_core::runner::StopNative::Unknown) => "Native Stop requested; cessation NOT confirmed — continuation stays held.".into(),
-                            Err(_) => "Observation service is not running.".into(),
+                            Ok(pp_core::runner::StopNative::Confirmed) => "Stopped. The council is quiet.".to_string(),
+                            Ok(pp_core::runner::StopNative::Unknown) => "Stop sent, but Hermes has not confirmed it. Nothing more is sent for now.".into(),
+                            Err(_) => "Autopilot is not running.".into(),
                         };
                         notice.set(Some(msg));
                     });
@@ -490,7 +490,7 @@ fn App() -> Element {
                     let boards = all_board_slugs().await;
                     match load_profiles().await {
                         Ok(p) => form.set(Some(roomform::RoomForm::blank(p).with_existing_boards(boards))),
-                        Err(e) => notice.set(Some(format!("Cannot load profiles: {e}"))),
+                        Err(e) => notice.set(Some(format!("Could not load profiles. Technical: {e}"))),
                     }
                 });
             },
@@ -500,7 +500,7 @@ fn App() -> Element {
                     let boards = all_board_slugs().await;
                     match (mirror_room(&key).await, load_profiles().await) {
                         (Ok((name, room)), Ok(p)) => form.set(Some(roomform::RoomForm::from_mirror(&name, &room, p).with_existing_boards(boards))),
-                        (Err(e), _) | (_, Err(e)) => notice.set(Some(format!("Cannot import: {e}"))),
+                        (Err(e), _) | (_, Err(e)) => notice.set(Some(format!("Could not copy the group. Technical: {e}"))),
                     }
                 });
             },
@@ -533,11 +533,11 @@ fn App() -> Element {
                             keep_notice.set(true);
                             selected.set(Some(format!("hosted:{room_id}")));
                             let board_note = match (&plan.board, &plan.default_board) {
-                                (Some((slug, _)), _) => format!(" and the Kanban board '{slug}'"),
-                                (None, Some(slug)) => format!(" using the Kanban board '{slug}'"),
+                                (Some((slug, _)), _) => format!(" Kanban '{slug}' made."),
+                                (None, Some(slug)) => format!(" Uses Kanban '{slug}'."),
                                 _ => String::new(),
                             };
-                            notice.set(Some(format!("Created “{}”{}{}.", plan.name, board_note, if plan.allow_sends { " — sending is allowed in this room" } else { " — sending is OFF (tick the box or use --allow-sends to enable)" })));
+                            notice.set(Some(format!("Room “{}” created.{}{}", plan.name, board_note, if plan.allow_sends { " Writing is on." } else { " Writing is off." })));
                         }
                         Err(e) => form.with_mut(|f| {
                             if let Some(f) = f {
@@ -547,7 +547,7 @@ fn App() -> Element {
                                     f.existing_boards.push(b.clone());
                                     f.created_board = Some(b);
                                 }
-                                f.error = Some(format!("Could not create the room: {}", e.message));
+                                f.error = Some(format!("Could not create the room. Technical: {}", e.message));
                             }
                         }),
                     }
@@ -559,7 +559,7 @@ fn App() -> Element {
                         let id = id.trim().to_string();
                         match h.adopt_card(&id).await {
                             Ok(r) => notice.set(Some(observer_view::adopt_message(&id, &r))),
-                            Err(_) => notice.set(Some("The observation service is not running.".into())),
+                            Err(_) => notice.set(Some("Autopilot is not running.".into())),
                         }
                     });
                 }
@@ -614,13 +614,13 @@ fn App() -> Element {
                             keep_notice.set(true);
                             selected.set(None);
                             catalog_mut.restart();
-                            let extra = if notes.is_empty() { String::new() } else { format!(" (but: {})", notes.join("; ")) };
-                            notice.set(Some(format!("Removed “{label}”. Hermes no longer lists it{extra}.")));
+                            let extra = if notes.is_empty() { String::new() } else { format!(" Note: {}", notes.join("; ")) };
+                            notice.set(Some(format!("Deleted “{label}”.{extra}")));
                         }
                         Err(e) => remove.with_mut(|r| {
                             if let Some(r) = r {
                                 r.busy = false;
-                                r.error = Some(format!("Could not remove the room: {e}"));
+                                r.error = Some(format!("Could not delete the room. Technical: {e}"));
                             }
                         }),
                     }
@@ -636,9 +636,9 @@ fn App() -> Element {
                     spawn(async move {
                         // local state only: arming reads the log and binds the latest human request; it posts nothing
                         match h.arm(ArmRequest { chair, board, target: ArmTarget::LatestHuman }).await {
-                            Ok(o) if !o.ok => notice.set(Some(format!("Could not arm: {}. Nothing was sent.", o.hold.map_or("unknown reason", |h| h.as_str())))),
+                            Ok(o) if !o.ok => notice.set(Some(format!("Could not start. Nothing was sent. Technical: {}", o.hold.map_or("unknown reason", |h| h.as_str())))),
                             Ok(_) => {}
-                            Err(_) => notice.set(Some("The observation service is not running.".into())),
+                            Err(_) => notice.set(Some("Autopilot is not running.".into())),
                         }
                     });
                 }

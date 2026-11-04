@@ -110,8 +110,11 @@ pub fn supervise(server: Arc<HermesServer>, client: RpcClient) -> watch::Receive
 pub fn banner(h: &Health) -> Option<String> {
     match &h.state {
         State::Up => None,
-        State::Reconnecting => Some("Lost the connection to Hermes — reconnecting…".into()),
-        State::Restarting { attempt, reason } => Some(format!("Hermes engine stopped ({reason}) — restarting, attempt {attempt}…")),
+        State::Reconnecting => Some("Lost the connection to Hermes. Reconnecting…".into()),
+        State::Restarting { attempt, reason } => {
+            let _ = reason;
+            Some(format!("Hermes is restarting (try {attempt}). Nothing is lost."))
+        },
     }
 }
 
@@ -132,9 +135,9 @@ mod tests {
         assert_eq!(banner(&Health::up()), None);
         let mut h = Health::up();
         h.state = State::Restarting { attempt: 2, reason: "exited (signal: 9)".into() };
-        assert!(banner(&h).unwrap().contains("attempt 2"));
+        assert!(banner(&h).unwrap().contains("try 2"));
         h.state = State::Reconnecting;
-        assert!(banner(&h).unwrap().contains("reconnecting"));
+        assert!(banner(&h).unwrap().contains("Reconnecting"));
     }
 
     /// A stand-in for `hermes serve --port P …`: a websocket server on P that answers every request with `{"result":"pong"}`.

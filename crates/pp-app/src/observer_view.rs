@@ -14,8 +14,11 @@ pub enum Disarm {
 
 #[derive(Clone, PartialEq, Debug, Default)]
 pub struct ObserverView {
+    /// Only what is wrong or held ("Forge can't work: out of credits. Fix it, then continue."); empty when all is well.
     pub headline: String,
+    /// Only when another copy of the app may be in charge; empty otherwise.
     pub owner_note: String,
+    /// Only when writing is off; empty when it is on.
     pub sends_note: String,
     pub activity: String,
     pub hold: Option<String>,
@@ -62,23 +65,23 @@ pub struct ObserverView {
     pub disarm: Disarm,
     /// Another process may own decisions: this app only reads.
     pub ownership_unverified: bool,
-    /// Something in the Details drawer deserves a look (unverified ownership, failed save, read failures, a hold reason, attention, an unconfirmed send).
-    pub needs_look: bool,
+    /// Developer-level facts, shown at the very bottom under "Technical": (label, value).
+    pub technical: Vec<(String, String)>,
 }
 
-/// The sentence shown after the owner adopts a card.
+/// The sentence shown after the owner adds a task.
 pub fn adopt_message(id: &str, r: &pp_core::runner::AdoptResult) -> String {
     use pp_core::runner::AdoptResult::*;
     match r {
         Adopted { title, status, delivers_result } => format!(
-            "Now tracking {id} “{}” ({status}).{}",
+            "Added {id} “{}” ({status}).{}",
             clip(title, 80),
-            if *delivers_result { " Its result goes to the council in the next continuation round." } else { " Its result will be delivered when it finishes." }
+            if *delivers_result { " Its result goes to the council in the next round." } else { " Its result arrives when it finishes." }
         ),
-        AlreadyTracked => format!("{id} is already tracked."),
-        BadId => format!("“{}” is not a card id (they look like t_5ecd3019).", clip(id, 40)),
-        NotFound => format!("{id} was not found on this goal's board."),
-        Unreadable(e) => format!("Could not read {id} right now ({}). Nothing was changed; try again.", clip(e, 120)),
+        AlreadyTracked => format!("{id} is already added."),
+        BadId => format!("“{}” is not a task id. They look like t_5ecd3019.", clip(id, 40)),
+        NotFound => format!("{id} was not found on this Kanban."),
+        Unreadable(e) => format!("Could not read {id} right now. Nothing changed. Try again. Technical: {}", clip(e, 120)),
         Refused(m) => m.clone(),
     }
 }
@@ -97,91 +100,71 @@ fn clip(s: &str, n: usize) -> String {
 pub fn from_status(s: &Status) -> ObserverView {
     let headline = if s.armed && s.trouble_held {
         match s.member_trouble.iter().find(|m| m.persistent) {
-            Some(m) => format!("Paused — {} cannot run ({}); fix it in Hermes, then press Resume", m.member, m.cause),
-            None => "Paused — a member cannot run; fix it in Hermes, then press Resume".to_string(),
+            Some(m) => format!("{} can't work: {}. Fix it, then continue.", m.member, m.cause),
+            None => "A member can't work. Fix it, then continue.".to_string(),
         }
     } else if s.armed && s.limit_hit {
-        format!("Paused at the round limit ({} of {} rounds used)", s.rounds_used, s.rounds_cap.unwrap_or(0))
-    } else if s.armed {
-        "Armed — watching for the next settled discussion".to_string()
-    } else if !s.has_record {
-        "Not armed".to_string()
+        format!("Limit reached: {} of {} rounds used.", s.rounds_used, s.rounds_cap.unwrap_or(0))
     } else {
-        match s.disarm_reason {
-            Some(DisarmReason::UserDisarm) => "Paused — continuation disarmed by you".into(),
-            Some(DisarmReason::UserStop) => "Stopped — native Stop disarmed continuation".into(),
-            Some(DisarmReason::ChairDone) => "Fulfilled — the Chair declared the target done".into(),
-            _ => "Not armed".into(),
-        }
+        String::new()
     };
-    let owner_note = match s.ownership {
-        Ownership::ProcessLock => "This app is the decision owner for this data directory.".to_string(),
-        Ownership::Unverified => "Another Patch Parliament process may own decisions — this app only reads.".into(),
-        Ownership::FixtureSingle => "Fixture ownership (test mode).".into(),
-    };
-    let sends_note = if s.sends_enabled {
-        "Sends are ON for this room (owner-allowlisted): your messages and automatic continuation roots are posted here.".to_string()
-    } else {
-        "Automated sends are OFF — the app only reads and prepares; nothing is posted to the room.".to_string()
-    };
+    let ownership_unverified = matches!(s.ownership, Ownership::Unverified);
+    let owner_note = if ownership_unverified { "Another copy of this app may be in charge. Nothing is sent from here.".to_string() } else { String::new() };
+    let sends_note = if s.sends_enabled { String::new() } else { "Writing is off for this room.".to_string() };
     let activity = match s.phase {
-        Phase::Starting => "starting".to_string(),
-        Phase::Observing => "observing…".into(),
-        Phase::Stopped => "stopped".into(),
+        Phase::Starting => "Starting".to_string(),
+        Phase::Observing => "Looking…".into(),
+        Phase::Stopped => "Stopped".into(),
         Phase::Idle => match s.last_outcome.as_str() {
-            "quiet" => "last check: nothing new to decide".into(),
-            "unchanged" => "last check: same facts as the last decision".into(),
-            "waiting_native" => "last check: native work running — waiting for an idle boundary".into(),
-            "held_ownership" => "last check: decisions held (ownership unverified)".into(),
-            "held_board" => "last check: decisions held (board unavailable)".into(),
-            "incomplete" => "last check: could not reconcile the room log — retrying with backoff".into(),
-            "decided" => "last check: a decision cycle ran".into(),
-            other => format!("last check: {other}"),
+            "quiet" | "unchanged" => "Nothing new.".into(),
+            "waiting_native" => "The council is still working. Waiting.".into(),
+            "held_ownership" => "Waiting: another copy may be in charge.".into(),
+            "held_board" => "Waiting: the Kanban is not available.".into(),
+            "incomplete" => "Could not read the room. Trying again.".into(),
+            "decided" => "Checked.".into(),
+            other => other.to_string(),
         },
     };
     let hold = s.last_error.as_ref().filter(|_| s.has_record).map(|e| clip(e, 220));
     let target = s.target.as_ref().map(|t| {
-        let text = t.text.as_deref().map(|x| format!("“{}”", clip(x, 140))).unwrap_or_else(|| "(original text unavailable)".into());
+        let text = t.text.as_deref().map(|x| format!("“{}”", clip(x, 140))).unwrap_or_else(|| "(text not available)".into());
         if t.followups > 0 {
-            format!("{text} + {} later message(s)", t.followups)
+            format!("{text} + {} more message{}", t.followups, if t.followups == 1 { "" } else { "s" })
         } else {
             text
         }
     });
-    let outstanding = s.outstanding.as_ref().map(|(id, o)| match o {
-        RootOutcome::Refused => format!("Continuation root {id} is prepared but NOT sent (sends are off)."),
-        RootOutcome::Accepted => format!("Continuation root {id} was sent; its episode is the one being waited on."),
-        RootOutcome::Unknown => format!("Continuation root {id}: send unconfirmed — appends are held."),
-        RootOutcome::Pending => format!("Continuation root {id}: sending…"),
-        RootOutcome::Superseded => format!("Continuation root {id} was superseded."),
+    let outstanding = s.outstanding.as_ref().map(|(_, o)| match o {
+        RootOutcome::Refused => "A round is ready but not sent. Writing is off.".to_string(),
+        RootOutcome::Accepted => "Sent. Waiting for the council.".to_string(),
+        RootOutcome::Unknown => "Sent, but not confirmed. Waiting.".to_string(),
+        RootOutcome::Pending => "Sending…".to_string(),
+        RootOutcome::Superseded => "Replaced by a newer round.".to_string(),
     });
-    let mut facts = vec![
-        ("Room position".to_string(), format!("seq {}", s.room_cursor)),
-        ("Pending triggers".to_string(), s.pending.to_string()),
-    ];
-    if s.consecutive_failures > 0 {
-        facts.push(("Read failures".into(), format!("{} (next try in {} s)", s.consecutive_failures, s.next_delay_ms / 1000)));
-    }
+    let mut facts = vec![];
     if s.has_record {
         facts.push((
-            "Rounds".into(),
+            "Rounds".to_string(),
             match s.rounds_cap {
-                Some(c) => format!("{} of {} continuation rounds used", s.rounds_used, c),
-                None => format!("{} continuation rounds sent (no limit)", s.rounds_used),
+                Some(c) => format!("{} of {}", s.rounds_used, c),
+                None => format!("{} (no limit)", s.rounds_used),
             },
         ));
     }
+    if s.consecutive_failures > 0 {
+        facts.push(("Can't read the room".into(), format!("{} tries · next try in {} s", s.consecutive_failures, s.next_delay_ms / 1000)));
+    }
     if s.save_uncertain {
-        facts.push(("State file".into(), "last save failed — decisions held until it succeeds".into()));
+        facts.push(("Saving problem".into(), "The last save failed. Nothing is sent until it works.".into()));
+    }
+    let mut technical = vec![
+        ("Read up to message".to_string(), format!("{}", s.room_cursor)),
+        ("Waiting to act".to_string(), s.pending.to_string()),
+    ];
+    if let Some((id, _)) = s.outstanding.as_ref() {
+        technical.push(("Round id".into(), id.clone()));
     }
     let attention = s.attention.iter().rev().take(4).map(|a| clip(&a.reason, 200)).collect();
-    let ownership_unverified = matches!(s.ownership, Ownership::Unverified);
-    let needs_look = ownership_unverified
-        || s.save_uncertain
-        || s.consecutive_failures > 0
-        || (s.has_record && s.last_error.is_some())
-        || !s.attention.is_empty()
-        || matches!(s.outstanding, Some((_, RootOutcome::Unknown)));
     ObserverView {
         has_record: s.has_record,
         disarm: match s.disarm_reason {
@@ -191,7 +174,7 @@ pub fn from_status(s: &Status) -> ObserverView {
             _ => Disarm::None,
         },
         ownership_unverified,
-        needs_look,
+        technical,
         headline,
         owner_note,
         sends_note,
@@ -228,8 +211,8 @@ pub fn from_status(s: &Status) -> ObserverView {
             .tasks
             .iter()
             .map(|t| match (&t.title, &t.status) {
-                (Some(title), Some(st)) => format!("{} — {} — {}", t.id, st, clip(title, 80)),
-                _ => format!("{} — unreadable right now", t.id),
+                (Some(title), Some(st)) => format!("{} — {} · {}", t.id, clip(title, 80), st),
+                _ => format!("{} — can't be read now", t.id),
             })
             .collect(),
     }
@@ -282,13 +265,13 @@ pub(crate) mod tests {
     fn adopt_messages_say_what_happens_and_never_claim_more() {
         use pp_core::runner::AdoptResult::*;
         let m = adopt_message("t_5ecd3019", &Adopted { title: "Verify <b>x</b>".into(), status: "done".into(), delivers_result: true });
-        assert!(m.contains("Now tracking t_5ecd3019") && m.contains("next continuation round"), "{m}");
+        assert!(m.contains("Added t_5ecd3019") && m.contains("in the next round"), "{m}");
         let m = adopt_message("t_5ecd3019", &Adopted { title: "T".into(), status: "running".into(), delivers_result: false });
         assert!(m.contains("when it finishes"));
         assert!(adopt_message("zz", &BadId).contains("t_5ecd3019"));
-        assert!(adopt_message("t_1", &NotFound).contains("not found"));
-        assert!(adopt_message("t_1", &Unreadable("boom".into())).contains("Nothing was changed"));
-        assert_eq!(adopt_message("t_1", &Refused("Arm this room first.".into())), "Arm this room first.");
+        assert!(adopt_message("t_1", &NotFound).contains("not found on this Kanban"));
+        assert!(adopt_message("t_1", &Unreadable("boom".into())).contains("Nothing changed") && adopt_message("t_1", &Unreadable("boom".into())).contains("Technical: boom"));
+        assert_eq!(adopt_message("t_1", &Refused("Start autopilot on this room first.".into())), "Start autopilot on this room first.");
     }
 
     #[test]
@@ -312,10 +295,10 @@ pub(crate) mod tests {
         s.armed = true;
         s.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "wizengamot-mcgonagall".into(), cause: "out of credits or quota".into(), advice: "a".into(), persistent: true, failures: 3, since_at: 1.0, last_error: "HTTP 402".into() }];
         let v = from_status(&s);
-        assert!(!v.trouble_held && v.headline.starts_with("Armed"), "a failing member alone does not pause anything");
+        assert!(!v.trouble_held && v.headline.is_empty(), "a failing member alone does not pause anything, so there is nothing to say");
         s.trouble_held = true;
         let v = from_status(&s);
-        assert!(v.trouble_held && v.headline.contains("wizengamot-mcgonagall") && v.headline.contains("out of credits") && v.headline.contains("Resume"), "{}", v.headline);
+        assert!(v.trouble_held && v.headline.contains("wizengamot-mcgonagall") && v.headline.contains("out of credits") && v.headline.contains("continue"), "{}", v.headline);
         assert_eq!(v.member_trouble.len(), 1);
     }
 
@@ -326,13 +309,13 @@ pub(crate) mod tests {
         s.rounds_used = 7;
         s.rounds_cap = Some(20);
         let v = from_status(&s);
-        assert!(v.facts.iter().any(|(k, val)| k == "Rounds" && val == "7 of 20 continuation rounds used"));
+        assert!(v.facts.iter().any(|(k, val)| k == "Rounds" && val == "7 of 20"));
         assert!(!v.limit_hit);
         s.rounds_used = 20;
         s.armed = true;
         s.limit_hit = true;
         let v = from_status(&s);
-        assert!(v.headline.contains("round limit") && v.headline.contains("20 of 20") && v.limit_hit);
+        assert!(v.headline.contains("Limit reached") && v.headline.contains("20 of 20") && v.limit_hit);
         s.rounds_cap = None;
         s.limit_hit = false;
         assert!(from_status(&s).facts.iter().any(|(_, val)| val.contains("no limit")));
@@ -351,7 +334,7 @@ pub(crate) mod tests {
         ];
         let v = from_status(&s);
         assert_eq!(v.link_marker.unwrap(), "Patch-Parliament-Link: {\"v\":1,\"goal_id\":\"g-1\",\"room_id\":\"r\",\"board\":\"default\"}");
-        assert_eq!(v.tasks, vec!["t1 — running — Build it", "t2 — unreadable right now"]);
+        assert_eq!(v.tasks, vec!["t1 — Build it · running", "t2 — can't be read now"]);
         let mut no_board = s.clone();
         no_board.board = None;
         assert!(from_status(&no_board).link_marker.is_none(), "no marker without a board");
@@ -360,9 +343,9 @@ pub(crate) mod tests {
     #[test]
     fn unarmed_room_offers_arm_and_says_sends_are_off() {
         let v = from_status(&base());
-        assert_eq!(v.headline, "Not armed");
+        assert_eq!(v.headline, "", "nothing is wrong, so there is nothing to say");
         assert!(v.can_arm && !v.can_pause);
-        assert!(v.sends_note.contains("OFF") && v.sends_note.contains("nothing is posted"));
+        assert_eq!(v.sends_note, "Writing is off for this room.");
     }
 
     #[test]
@@ -370,7 +353,7 @@ pub(crate) mod tests {
         let mut s = base();
         s.sends_enabled = true;
         let v = from_status(&s);
-        assert!(v.sends_on && v.sends_note.contains("ON") && v.sends_note.contains("allowlisted"));
+        assert!(v.sends_on && v.sends_note.is_empty(), "nothing to say when writing is on");
         assert!(!from_status(&base()).sends_on);
     }
 
@@ -383,8 +366,9 @@ pub(crate) mod tests {
         s.target = Some(TargetView { event_id: "h1".into(), text: Some("ship it".into()), followups: 2 });
         let v = from_status(&s);
         assert!(v.can_pause && !v.can_arm);
-        assert!(v.outstanding.unwrap().contains("NOT sent"));
-        assert_eq!(v.target.unwrap(), "“ship it” + 2 later message(s)");
+        assert_eq!(v.outstanding.unwrap(), "A round is ready but not sent. Writing is off.");
+        assert!(v.technical.iter().any(|(k, val)| k == "Round id" && val == "pp-g-1"));
+        assert_eq!(v.target.unwrap(), "“ship it” + 2 more messages");
     }
 
     #[test]
@@ -396,10 +380,10 @@ pub(crate) mod tests {
         s.save_uncertain = true;
         s.last_outcome = "incomplete".into();
         let v = from_status(&s);
-        assert!(v.owner_note.contains("only reads"));
-        assert!(v.facts.iter().any(|(k, val)| k == "Read failures" && val.contains("20 s")));
-        assert!(v.facts.iter().any(|(k, _)| k == "State file"));
-        assert!(v.activity.contains("backoff"));
+        assert!(v.owner_note.contains("Another copy of this app may be in charge") && v.ownership_unverified);
+        assert!(v.facts.iter().any(|(k, val)| k == "Can't read the room" && val.contains("20 s")));
+        assert!(v.facts.iter().any(|(k, _)| k == "Saving problem"));
+        assert_eq!(v.activity, "Could not read the room. Trying again.");
     }
 
     #[test]
@@ -407,15 +391,15 @@ pub(crate) mod tests {
         let mut s = base();
         s.has_record = true;
         for (r, want) in [
-            (DisarmReason::UserDisarm, "Paused"),
-            (DisarmReason::UserStop, "Stopped"),
-            (DisarmReason::ChairDone, "Fulfilled"),
+            (DisarmReason::UserDisarm, Disarm::User),
+            (DisarmReason::UserStop, Disarm::Stop),
+            (DisarmReason::ChairDone, Disarm::ChairDone),
         ] {
             s.disarm_reason = Some(r);
-            assert!(from_status(&s).headline.starts_with(want));
+            assert_eq!(from_status(&s).disarm, want, "the page names the state with one word from this");
         }
         s.target = Some(TargetView { event_id: "h".into(), text: None, followups: 0 });
-        assert_eq!(from_status(&s).target.unwrap(), "(original text unavailable)");
+        assert_eq!(from_status(&s).target.unwrap(), "(text not available)");
     }
 
     #[test]

@@ -81,7 +81,7 @@ pub struct StalledView {
 
 pub fn reason_label(code: &str) -> String {
     match code {
-        "member_unavailable" => "the member could not be reached or Hermes lost track of the running turn".to_string(),
+        "member_unavailable" => "Hermes could not reach them or lost track of the turn".to_string(),
         "" => "no reason given".to_string(),
         other => other.replace('_', " "),
     }
@@ -102,9 +102,9 @@ pub fn find_stalled(events: &[RoomEvent], task_id: &str) -> Option<StalledDetail
 
 pub fn stalled_view(kind: &str, task_id: &str, detail: Option<&StalledDetail>) -> StalledView {
     let text = match (kind, detail) {
-        ("retry", Some(d)) => format!("{}'s turn{} was set aside by Hermes — {}. The discussion waits until it is retried.", d.member, if d.round >= 0 { format!(" in round {}", d.round + 1) } else { String::new() }, reason_label(&d.reason)),
-        ("retry", None) => "A member's turn was set aside by Hermes. The discussion waits until it is retried.".to_string(),
-        (k, _) => format!("Hermes is waiting for your decision ({k}). Decide it in Hermes Desktop."),
+        ("retry", Some(d)) => format!("{}'s turn{} was set aside: {}. The council waits.", d.member, if d.round >= 0 { format!(" in round {}", d.round + 1) } else { String::new() }, reason_label(&d.reason)),
+        ("retry", None) => "A member's turn was set aside. The council waits.".to_string(),
+        (k, _) => format!("Hermes is waiting for an OK ({k}). Only Hermes Desktop can give it."),
     };
     StalledView { task_id: task_id.to_string(), kind: kind.to_string(), text, at: detail.map_or(0.0, |d| d.at), can_retry: kind == "retry" }
 }
@@ -169,30 +169,30 @@ pub fn ask_state(r: &ReadView, now: f64) -> AskState {
 }
 
 /// What the app can say without the Chair's briefing: facts it already knows. Plain words; nothing here is a model's guess.
-pub fn rule_briefing(r: &ReadView, obs: Option<&ObserverView>) -> Vec<String> {
-    let mut v = vec![];
+pub fn rule_briefing(r: &ReadView, obs: Option<&ObserverView>) -> Vec<(&'static str, String)> {
+    let mut v: Vec<(&'static str, String)> = vec![];
     match r.verdicts.first() {
-        Some(x) => v.push(format!("The Chair's latest decision ({} ago): {} — {}", x.when, x.kind, x.detail)),
-        None => v.push("The Chair has not given a decision yet.".to_string()),
+        Some(x) => v.push(("check", format!("Chair said {} {} ago: {}", x.kind, x.when, x.detail))),
+        None => v.push(("check", "The Chair has not decided yet.".to_string())),
     }
     match r.asks.len() {
-        0 => v.push("Nothing is waiting for you.".to_string()),
-        n => v.push(format!("{n} open question{} for you.", if n == 1 { "" } else { "s" })),
+        0 => v.push(("ask", "Nothing is waiting for you.".to_string())),
+        n => v.push(("ask", format!("{n} question{} for you.", if n == 1 { "" } else { "s" }))),
     }
     if let Some(o) = obs {
         if o.cards_total > 0 {
-            v.push(format!("Linked cards: {} of {} still running.", o.cards_running, o.cards_total));
+            v.push(("card", format!("{} of {} tasks running.", o.cards_running, o.cards_total)));
         }
         if !o.native_pending.is_empty() {
-            v.push("Hermes is holding the room on a stalled turn (see above).".to_string());
+            v.push(("hold", "Hermes is waiting for an OK (see above).".to_string()));
         }
     }
     if r.sent_total > 0 {
-        v.push(format!("The app has sent the council {} follow-up round{}.", r.sent_total, if r.sent_total == 1 { "" } else { "s" }));
+        v.push(("send", format!("{} round{} sent.", r.sent_total, if r.sent_total == 1 { "" } else { "s" })));
     }
     match r.quiet_secs {
-        Some(s) if s < 180 => v.push("The council is active right now.".to_string()),
-        Some(s) => v.push(format!("The council has been quiet for {}.", waiting(0.0, s as f64))),
+        Some(s) if s < 180 => v.push(("clock", "The council is talking.".to_string())),
+        Some(s) => v.push(("clock", format!("Quiet for {}.", waiting(0.0, s as f64)))),
         None => {}
     }
     v
@@ -377,11 +377,11 @@ mod tests {
         assert_eq!((d.member.as_str(), d.round, d.at), ("wizengamot-hermione", 1, 1002.0));
         assert!(find_stalled(&events, "dtask:none").is_none());
         let v = stalled_view("retry", "dtask:abc", Some(&d));
-        assert!(v.can_retry && v.text.contains("wizengamot-hermione's turn in round 2") && v.text.contains("could not be reached"), "{}", v.text);
+        assert!(v.can_retry && v.text.contains("wizengamot-hermione's turn in round 2") && v.text.contains("could not reach them"), "{}", v.text);
         let unknown = stalled_view("retry", "dtask:abc", None);
         assert!(unknown.can_retry && unknown.text.starts_with("A member's turn"));
         let other = stalled_view("approval", "t", None);
-        assert!(!other.can_retry && other.text.contains("approval"), "only retry-type stalls get the button");
+        assert!(!other.can_retry && other.text.contains("waiting for an OK"), "only retry-type stalls get the button");
     }
 
     #[test]
@@ -417,7 +417,7 @@ mod tests {
         let none = build(&room(), Some("m-lead"), "hosted:r", true, 0, 1300.0, &|_| false);
         assert!(none.briefing.is_none());
         let lines = rule_briefing(&none, None);
-        assert!(lines[0].contains("GREEN") && lines.iter().any(|x| x.contains("1 open question")), "{lines:?}");
+        assert!(lines[0].1.contains("GREEN") && lines.iter().any(|x| x.1.contains("1 question for you")), "{lines:?}");
     }
 
     #[test]

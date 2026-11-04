@@ -33,16 +33,15 @@ impl RemoveForm {
     /// Plain-words consequences, shown before the owner confirms.
     pub fn consequences(&self) -> Vec<String> {
         let mut v = vec![
-            "Hermes stops any turns that are queued or running in this room and closes it. This cannot be undone: the room id stays taken, so a room with the same id can never be created again.".to_string(),
-            "The messages stay in Hermes' database but the room disappears from every list.".to_string(),
-            "The app stops watching it, removes it from the send allowlist, and moves its state file to the 'removed' folder in the data directory.".to_string(),
-            "Kanban cards and boards are not touched, but cards linked to this room will no longer wake any room.".to_string(),
+            "The room closes for good. This can't be undone.".to_string(),
+            "Messages stay in Hermes but leave your lists.".to_string(),
+            "Tasks stay, but stop talking to this room.".to_string(),
         ];
         if self.armed {
-            v.insert(0, "The app is currently armed on this room and will stop continuing it.".to_string());
+            v.insert(0, "Autopilot is on and will stop.".to_string());
         }
         if self.cards_running > 0 {
-            v.insert(0, format!("{} linked card{} still running: {} will finish and report to no room.", self.cards_running, if self.cards_running == 1 { " is" } else { "s are" }, if self.cards_running == 1 { "it" } else { "they" }));
+            v.insert(0, format!("{} task{} still running and will finish with nobody to tell.", self.cards_running, if self.cards_running == 1 { " is" } else { "s are" }));
         }
         v
     }
@@ -106,15 +105,15 @@ mod tests {
     #[test]
     fn consequences_warn_about_armed_rooms_and_running_cards() {
         let calm = form().consequences();
-        assert!(calm.iter().any(|c| c.contains("cannot be undone")) && !calm.iter().any(|c| c.contains("armed")));
+        assert!(calm.iter().any(|c| c.contains("can't be undone")) && !calm.iter().any(|c| c.contains("Autopilot")));
         let mut f = form();
         f.armed = true;
         f.cards_running = 2;
         let c = f.consequences();
-        assert!(c[0].contains("2 linked cards are still running: they will finish"), "{}", c[0]);
-        assert!(c.iter().any(|x| x.contains("armed")));
+        assert!(c[0].contains("2 tasks are still running and will finish with nobody to tell"), "{}", c[0]);
+        assert!(c.iter().any(|x| x.contains("Autopilot is on")));
         f.cards_running = 1;
-        assert!(f.consequences()[0].contains("1 linked card is still running"));
+        assert!(f.consequences()[0].contains("1 task is still running"));
     }
 
     #[test]

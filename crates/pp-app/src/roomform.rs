@@ -115,10 +115,10 @@ impl RoomForm {
             return None;
         }
         if !valid_board_slug(s) {
-            return Some("The board name must be 1-64 characters: lowercase letters, digits, - and _, starting with a letter or digit.".to_string());
+            return Some("The Kanban name must be 1-64 characters: lowercase letters, digits, - and _.".to_string());
         }
         if self.existing_boards.iter().any(|b| b == s) {
-            return Some(format!("A board named '{s}' already exists (it may be archived). Pick another name, or untick this box and choose that board when arming."));
+            return Some(format!("A Kanban called '{s}' already exists. Pick another name."));
         }
         None
     }
@@ -127,8 +127,8 @@ impl RoomForm {
     pub fn from_mirror(group_name: &str, room: &MirrorRoom, profiles: Vec<ProfileInfo>) -> Self {
         let known = |p: &str| profiles.iter().any(|x| x.name == p);
         let mut notes = vec![
-            "Chat history is not copied: the new room starts empty. The Desktop group is left unchanged.".to_string(),
-            "The Desktop keeps running its own rounds for the original group; this hosted room is a separate room.".to_string(),
+            "The new room starts empty. The Desktop group stays as it is.".to_string(),
+            "The Desktop keeps running the original group. This is a separate room.".to_string(),
         ];
         let mut members: Vec<MemberRow> = vec![];
         for (i, m) in room.members.iter().enumerate() {
@@ -146,9 +146,9 @@ impl RoomForm {
                     .unwrap_or_default()
             };
             if remote {
-                notes.push(format!("Member {} ({label}) runs on another device and cannot join a local hosted room — remove it or pick a local profile.", i + 1));
+                notes.push(format!("Member {} ({label}) runs on another device and cannot join. Remove it or pick a local profile.", i + 1));
             } else if profile.is_empty() {
-                notes.push(format!("Member {} ({label}): no matching local profile — choose one.", i + 1));
+                notes.push(format!("Member {} ({label}): no matching profile. Pick one.", i + 1));
             }
             let handle = m.handle.as_deref().map(sanitize_handle).filter(|h| !h.is_empty()).unwrap_or_else(|| sanitize_handle(&profile));
             members.push(MemberRow { profile, handle, display: m.name.clone().unwrap_or_default() });
@@ -240,14 +240,14 @@ pub fn problems(f: &RoomForm) -> Vec<String> {
             errs.push(format!("Member {n}: pick a profile."));
         }
         if handle.is_empty() {
-            errs.push(format!("Member {n}: enter a handle."));
+            errs.push(format!("Member {n}: write a @name."));
         } else if !valid_handle(&handle) {
-            errs.push(format!("Member {n}: the handle must start with a letter or digit and use only letters, digits, . _ : -"));
+            errs.push(format!("Member {n}: use letters and numbers only (. _ : - are fine too)."));
         } else if seen.contains(&handle.to_ascii_lowercase()) {
-            errs.push(format!("Member {n}: the handle '{handle}' is already used by another member."));
+            errs.push(format!("Member {n}: '{handle}' is taken."));
         }
         if m.display.trim().chars().count() > MAX_NAME {
-            errs.push(format!("Member {n}: the display name is too long."));
+            errs.push(format!("Member {n}: the name is too long."));
         }
         seen.push(handle.to_ascii_lowercase());
     }
@@ -333,9 +333,9 @@ mod tests {
         f.apply(&FormEvent::Handle(1, "forge".into()));
         let e = plan(&f, "x").unwrap_err();
         assert!(e.iter().any(|m| m.contains("Member 2") && m.contains("profile")), "{e:?}");
-        assert!(e.iter().any(|m| m.contains("already used")), "{e:?}");
+        assert!(e.iter().any(|m| m.contains("is taken")), "{e:?}");
         f.apply(&FormEvent::Handle(0, "-bad handle!".into()));
-        assert!(plan(&f, "x").unwrap_err().iter().any(|m| m.contains("Member 1") && m.contains("handle")));
+        assert!(plan(&f, "x").unwrap_err().iter().any(|m| m.contains("Member 1") && m.contains("letters and numbers")));
         f.apply(&FormEvent::Name("x".repeat(201)));
         assert!(plan(&f, "x").unwrap_err().iter().any(|m| m.contains("longer than 200")));
     }
@@ -367,8 +367,8 @@ mod tests {
         assert_eq!(f.name, "Absolute Dev");
         assert_eq!(f.members[0], MemberRow { profile: "forge".into(), handle: "forge".into(), display: "Forge".into() });
         assert_eq!(f.members[1].profile, "", "unknown profile is not silently replaced");
-        assert!(f.notes.iter().any(|n| n.contains("history is not copied") || n.contains("Chat history is not copied")));
-        assert!(f.notes.iter().filter(|n| n.contains("no matching local profile")).count() == 2, "ghost + unnamed: {:?}", f.notes);
+        assert!(f.notes.iter().any(|n| n.contains("The new room starts empty")));
+        assert!(f.notes.iter().filter(|n| n.contains("no matching profile")).count() == 2, "ghost + unnamed: {:?}", f.notes);
         assert_eq!(f.members[3].profile, "", "a remote member never silently becomes a local one");
         assert!(f.notes.iter().any(|n| n.contains("runs on another device")));
         assert!(plan(&f, "x").is_err(), "cannot create until the unusable members are fixed");
@@ -423,7 +423,7 @@ mod tests {
         let mut f = filled().with_existing_boards(vec!["default".into(), "parliament-old".into()]);
         f.apply(&FormEvent::BoardSlug("parliament-old".into()));
         let e = plan(&f, "x").unwrap_err().join(" ");
-        assert!(e.contains("already exists") && e.contains("archived"), "{e}");
+        assert!(e.contains("already exists") && e.contains("Kanban"), "{e}");
         f.apply(&FormEvent::BoardSlug("Bad Name".into()));
         assert!(plan(&f, "x").unwrap_err().join(" ").contains("lowercase letters"));
         f.apply(&FormEvent::MakeBoard(false));

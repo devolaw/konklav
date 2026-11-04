@@ -34,11 +34,11 @@ impl ErrorClass {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Credits => "out of credits or quota",
-            Self::Auth => "the provider rejected its key",
-            Self::Policy => "blocked by the provider's content filter",
-            Self::Timeout => "its turn ran too long",
-            Self::Transient => "Hermes was busy or restarting",
+            Self::Credits => "out of credits",
+            Self::Auth => "its key was refused",
+            Self::Policy => "blocked by a content filter",
+            Self::Timeout => "its turn took too long",
+            Self::Transient => "Hermes was busy",
             Self::Other => "its turn failed",
         }
     }
@@ -46,12 +46,12 @@ impl ErrorClass {
     /// What the owner can do about it (shown under the member).
     pub fn advice(self) -> &'static str {
         match self {
-            Self::Credits => "Top up the provider or switch this member's profile to a model that has quota (Hermes → profile → model).",
-            Self::Auth => "Check this member's provider key or switch its model (Hermes → profile → model).",
-            Self::Policy => "Intermittent: the provider refuses some inputs. The council goes on without this member; a different model for this profile avoids it.",
-            Self::Transient => "The turn never ran (Hermes was draining, restarting or overloaded). The app retries by itself.",
-            Self::Timeout => "Usually passes by itself. If it repeats, give this member a faster model.",
-            Self::Other => "See the room log in Hermes for the error.",
+            Self::Credits => "Add credit, or give this member another model in Hermes.",
+            Self::Auth => "Check this member's key, or give it another model in Hermes.",
+            Self::Policy => "Some inputs get refused. The council goes on without this member.",
+            Self::Transient => "Hermes was busy. We will try again.",
+            Self::Timeout => "This often passes. If it repeats, use a faster model.",
+            Self::Other => "See the room in Hermes for details.",
         }
     }
 }

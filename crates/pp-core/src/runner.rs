@@ -175,7 +175,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         }
         let b = self.binding.clone();
         if !self.board_on() {
-            return AdoptResult::Refused("Pick a board and arm first: cards are looked up on the goal's board.".into());
+            return AdoptResult::Refused("Pick a Kanban and start autopilot first: tasks are looked up there.".into());
         }
         let bd = self.board.as_ref().unwrap();
         let task = match bd.read_task(id).await {
@@ -192,10 +192,10 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         match out {
             AdoptOutcome::Adopted { delivers_result } => AdoptResult::Adopted { title: task.title, status: task.status, delivers_result },
             AdoptOutcome::AlreadyTracked => AdoptResult::AlreadyTracked,
-            AdoptOutcome::NotArmed => AdoptResult::Refused("Arm this room first.".into()),
-            AdoptOutcome::NoBoard => AdoptResult::Refused("This goal was armed without a board: re-arm with a board.".into()),
+            AdoptOutcome::NotArmed => AdoptResult::Refused("Start autopilot on this room first.".into()),
+            AdoptOutcome::NoBoard => AdoptResult::Refused("Autopilot was started without a Kanban. Start it again with one.".into()),
             AdoptOutcome::WrongBoard { card_board, goal_board } => {
-                AdoptResult::Refused(format!("That card is on board '{card_board}', but this goal watches board '{goal_board}'."))
+                AdoptResult::Refused(format!("That task is on Kanban '{card_board}', but this room uses '{goal_board}'."))
             }
         }
     }
