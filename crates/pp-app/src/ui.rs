@@ -124,14 +124,13 @@ pub struct ViewProps {
     pub on_ignore_task: EventHandler<(String, bool)>,
     /// Skip a stuck task (`true`) or wait for it again (`false`).
     pub on_release_card: EventHandler<(String, bool)>,
-    /// Result of the last skip/wait choice, shown inside the block.
-    pub release_msg: Option<String>,
-    /// Result of the last retry attempt, shown inside the block.
-    pub stalled_msg: Option<String>,
+    /// The action the owner just started, if it is still running or has just finished.
+    #[props(default)]
+    pub doing: Option<Doing>,
+    /// Answer a question with one of its options, at once.
+    pub on_answer: EventHandler<(i64, String)>,
     /// Ask the Chair (given by name) for a plain-language update now.
     pub on_request_briefing: EventHandler<String>,
-    /// Result of the last update request, shown inside the summary.
-    pub briefing_msg: Option<String>,
     /// Open this page first (tests and deep links).
     #[props(default)]
     pub open_page: Page,
@@ -269,28 +268,72 @@ fn NoticeBar(notice: Option<String>, on_dismiss: EventHandler<()>) -> Element {
     }
 }
 
-/// The answer column of a question: the options as bars, then Reply / Ignore / See message as three equal tiles.
-/// Nothing is sent until the owner confirms the exact text.
+// ───────────────────────────── actions in progress ─────────────────────────────
+
+/// What an action is about. The screen that owns the buttons swaps them for the action's progress.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    Stalled(String),
+    Stuck(String),
+    Trouble,
+    Rounds,
+    Ask(i64),
+    Briefing,
+    /// Start, Pause, Continue, Stop, Check now, Add task.
+    Autopilot,
+    /// "Wait again" on a skipped turn.
+    Skipped,
+}
+
+/// An action the owner started. A click does the thing at once; from then on the screen shows this instead of the question and its buttons.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Doing {
+    pub id: u64,
+    pub target: Target,
+    /// One or two words: "Trying again".
+    pub title: String,
+    /// One short sentence: what is happening now, or what happened.
+    pub text: String,
+    /// The result is in (no moving bar).
+    pub done: bool,
+}
+
+fn doing_is<'a>(d: &'a Option<Doing>, t: &Target) -> Option<&'a Doing> {
+    d.as_ref().filter(|d| &d.target == t)
+}
+
+/// The whole field is the action's progress.
 #[component]
-fn AskActions(ask: AskView, can_reply: bool, on_reply: EventHandler<String>, on_send: EventHandler<String>, on_dismiss: EventHandler<i64>, on_jump: EventHandler<i64>) -> Element {
-    // the exact text that would be posted
-    let mut confirm = use_signal(|| None::<String>);
+fn DoingField(d: Doing) -> Element {
+    rsx! {
+        section { class: "fitem c doing", id: "doing", role: "status", "aria-live": "polite",
+            div { class: "cap", if d.done { "Done" } else { "Working" } }
+            div { class: "big", "{d.title}" }
+            if !d.done { div { class: "meter run", "aria-hidden": "true", div { class: "tr", i {} } } }
+            p { "{d.text}" }
+        }
+    }
+}
+
+/// The action's progress as a filled block (inside a list, a page or a strip).
+fn doing_blk(d: &Doing) -> Element {
+    rsx! {
+        div { class: "sec",
+            Blk { icon: if d.done { "check" } else { "loader" }, tone: "acc", id: "doing", "{d.title}. {d.text}" }
+            if !d.done { div { class: "meter run", "aria-hidden": "true", div { class: "tr", i {} } } }
+        }
+    }
+}
+
+/// The answer column of a question: the options as bars, then Reply / Ignore / See message as three equal tiles.
+/// An option sends that answer at once; the field then shows the progress instead of these buttons.
+#[component]
+fn AskActions(ask: AskView, can_reply: bool, on_reply: EventHandler<String>, on_answer: EventHandler<(i64, String)>, on_dismiss: EventHandler<i64>, on_jump: EventHandler<i64>) -> Element {
     let a = ask;
     rsx! {
-        if let Some(text) = confirm.read().clone() {
-            div { class: "confirm", id: "confirm-box",
-                div { class: "cap", "Send this as you:" }
-                div { class: "t", id: "confirm-text", "{text}" }
-                div { class: "bars",
-                    button { class: "btn pri", id: "confirm-send", onclick: { let t = text.clone(); move |_| { confirm.set(None); on_send.call(t.clone()); } }, {ic("send", "m")} span { "Send" } }
-                    button { class: "btn", id: "confirm-edit", onclick: { let t = text.clone(); move |_| { confirm.set(None); on_reply.call(t.clone()); } }, {ic("edit", "m")} span { "Edit" } }
-                    button { class: "btn", id: "confirm-cancel", onclick: move |_| confirm.set(None), {ic("x", "m")} span { "Cancel" } }
-                }
-            }
-        }
         if can_reply {
             for (n, o) in a.options.clone().into_iter().enumerate() {
-                button { class: "btn pri opt", key: "{n}-{o}", onclick: { let (o, who, q) = (o.clone(), a.asker.clone(), a.question.clone()); move |_| confirm.set(Some(option_reply_text(&who, &q, &o))) },
+                button { class: "btn pri opt", key: "{n}-{o}", onclick: { let (o, who, q, seq) = (o.clone(), a.asker.clone(), a.question.clone(), a.seq); move |_| on_answer.call((seq, option_reply_text(&who, &q, &o))) },
                     span { "{o}" }
                     {ic("fwd", "m")}
                 }
@@ -409,13 +452,14 @@ fn strips(p: &ViewProps, d: &D, in_field: bool, on_ignore: EventHandler<(String,
             div { class: "strip", {ic("lock", "m")} div { class: "grow", {sentence_text(Phase::Mirror, None, 0, d.omitted, None).unwrap_or_default()} } }
         }
         if d.is_hosted && d.ready {
-            if (!p.stalled.is_empty() || !ignored.is_empty()) && p.stalled_msg.is_some() {
-                div { class: "inl", id: "stalled-msg", "{p.stalled_msg.clone().unwrap_or_default()}" }
-            }
             if !ignored.is_empty() {
-                div { class: "strip", id: "ignored-note",
-                    div { class: "grow", "Skipping {plural(ignored.len(), \"turn\")}." }
-                    button { class: "btn mini", id: "unignore", onclick: { let t = ignored[0].clone(); move |_| on_ignore.call((t.clone(), false)) }, {ic("hold", "m")} span { "Wait again" } }
+                if let Some(dg) = doing_is(&p.doing, &Target::Skipped) {
+                    {doing_blk(dg)}
+                } else {
+                    div { class: "strip", id: "ignored-note",
+                        div { class: "grow", "Skipping {plural(ignored.len(), \"turn\")}." }
+                        button { class: "btn mini", id: "unignore", onclick: { let t = ignored[0].clone(); move |_| on_ignore.call((t.clone(), false)) }, {ic("hold", "m")} span { "Wait again" } }
+                    }
                 }
             }
             if o.is_some_and(|o| o.armed && o.ownership_unverified) {
@@ -450,10 +494,9 @@ fn strips(p: &ViewProps, d: &D, in_field: bool, on_ignore: EventHandler<(String,
 
 // ───────────────────────────── the field: a question or a problem owns the screen ─────────────────────────────
 
-/// One stalled turn: Hermes is waiting for an OK.
+/// One stalled turn: Hermes is waiting for an OK. Skip and Try again both act at once.
 #[component]
 fn StalledField(s: StalledView, first: bool, can_reply: bool, up: bool, on_retry: EventHandler<String>, on_ignore: EventHandler<(String, bool)>) -> Element {
-    let mut confirm = use_signal(|| false);
     let id = if first { Some("stalled".to_string()) } else { None };
     rsx! {
         section { class: "fitem r", id: id,
@@ -463,19 +506,10 @@ fn StalledField(s: StalledView, first: bool, can_reply: bool, up: bool, on_retry
             if s.at > 0.0 { div { class: "cap", title: "{fmt_time_full(s.at)}", "since {fmt_when(s.at)}" } }
             if s.can_retry && up {
                 p { "You can skip it. Nothing changes in Hermes." }
-                if can_reply && *confirm.read() {
-                    div { class: "confirm", id: "retry-confirm",
-                        div { "Hermes will run that turn again. It may say no." }
-                        div { class: "bars",
-                            button { class: "btn pri", id: "retry-yes", onclick: { let t = s.task_id.clone(); move |_| { confirm.set(false); on_retry.call(t.clone()); } }, {ic("refresh", "m")} span { "Try again" } }
-                            button { class: "btn", id: "retry-no", onclick: move |_| confirm.set(false), {ic("x", "m")} span { "Cancel" } }
-                        }
-                    }
-                }
                 div { class: "bars push",
-                    button { class: if *confirm.read() { "btn" } else { "btn pri" }, id: "ignore", onclick: { let t = s.task_id.clone(); move |_| on_ignore.call((t.clone(), true)) }, {ic("skip", "m")} span { "Skip it" } }
-                    if can_reply && !*confirm.read() {
-                        button { class: "btn", id: "retry", onclick: move |_| confirm.set(true), {ic("refresh", "m")} span { "Try again" } }
+                    button { class: "btn pri", id: "ignore", onclick: { let t = s.task_id.clone(); move |_| on_ignore.call((t.clone(), true)) }, {ic("skip", "m")} span { "Skip it" } }
+                    if can_reply {
+                        button { class: "btn", id: "retry", onclick: { let t = s.task_id.clone(); move |_| on_retry.call(t.clone()) }, {ic("refresh", "m")} span { "Try again" } }
                     }
                 }
             } else {
@@ -491,7 +525,8 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
     let o = p.observer.clone();
     let asks: Vec<AskView> = p.read.as_ref().map(|r| r.asks.clone()).unwrap_or_default();
     let stuck = o.as_ref().map(|o| o.stuck_work.clone()).unwrap_or_default();
-    let first_tone_red = !p.stalled.is_empty() || d.trouble_shown;
+    // red only while a problem is still showing its buttons: once an action takes it over, the screen calms down
+    let first_tone_red = p.stalled.iter().any(|s| doing_is(&p.doing, &Target::Stalled(s.task_id.clone())).is_none()) || (d.trouble_shown && doing_is(&p.doing, &Target::Trouble).is_none());
     let tone = if first_tone_red || (asks.is_empty() && !d.cap_hit && !stuck.is_empty()) { "r" } else { "c" };
     let on_ignore = p.on_ignore_task;
     let on_retry = p.on_retry_task;
@@ -499,7 +534,7 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
     let on_resume = p.on_resume_members;
     let on_continue = p.on_continue;
     let on_back = p.on_back;
-    let on_send = p.on_send;
+    let on_answer = p.on_answer;
     let on_dismiss = p.on_dismiss;
     let n_asks = asks.len();
     let sentence = sentence_text(d.ph, o.as_ref(), d.asks, d.omitted, None);
@@ -515,9 +550,15 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
         NoticeBar { notice: p.notice.clone(), on_dismiss: p.on_dismiss_notice }
         div { class: "scroll fscroll", id: "statusbar",
             for s in p.stalled.clone() {
-                StalledField { key: "{s.task_id}", first: p.stalled.first().is_some_and(|f| f.task_id == s.task_id), s: s.clone(), can_reply: d.can_reply, up: !d.offline, on_retry, on_ignore }
+                if let Some(dg) = doing_is(&p.doing, &Target::Stalled(s.task_id.clone())) {
+                    DoingField { key: "{s.task_id}", d: dg.clone() }
+                } else {
+                    StalledField { key: "{s.task_id}", first: p.stalled.first().is_some_and(|f| f.task_id == s.task_id), s: s.clone(), can_reply: d.can_reply, up: !d.offline, on_retry, on_ignore }
+                }
             }
-            if d.trouble_shown {
+            if d.trouble_shown && doing_is(&p.doing, &Target::Trouble).is_some() {
+                DoingField { d: doing_is(&p.doing, &Target::Trouble).cloned().unwrap_or_else(|| unreachable!()) }
+            } else if d.trouble_shown {
                 if let Some(o) = o.clone() {
                     section { class: "fitem r", id: "member-trouble",
                         div { class: "cap", "Problem with a member" }
@@ -538,6 +579,9 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
                 }
             }
             for (i, a) in asks.clone().into_iter().enumerate() {
+                if let Some(dg) = doing_is(&p.doing, &Target::Ask(a.seq)) {
+                    DoingField { key: "ask-{a.seq}", d: dg.clone() }
+                } else {
                 section { class: "fitem c ask", key: "ask-{a.seq}", id: if i == 0 { Some("needs-you".to_string()) } else { None },
                     div { class: "qside",
                         div { class: "cap", "Needs you · {i + 1} of {n_asks}" }
@@ -546,11 +590,12 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
                         {ask_caps(&a)}
                     }
                     div { class: "aside",
-                        AskActions { ask: a.clone(), can_reply: d.can_reply, on_reply: reply, on_send, on_dismiss, on_jump: jump }
+                        AskActions { ask: a.clone(), can_reply: d.can_reply, on_reply: reply, on_answer, on_dismiss, on_jump: jump }
                         if i + 1 == n_asks && !d.can_reply {
                             p { class: "small", if d.offline { "Reconnect to Hermes to answer." } else { "Answering here needs writing to be on for this room. Or answer in Hermes Desktop." } }
                         }
                     }
+                }
                 }
             }
             if !stuck.is_empty() {
@@ -564,7 +609,9 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
                             div { class: "small", "{s.assignee} · {s.status} · {s.age}" }
                             div { class: "small", title: if s.source == "hermes" { "Hermes' own check" } else { "No activity for a long time" }, "{s.reason}" }
                             div { class: "bars", style: "margin-top:12px",
-                                if s.released {
+                                if let Some(dg) = doing_is(&p.doing, &Target::Stuck(s.task_id.clone())) {
+                                    {doing_blk(dg)}
+                                } else if s.released {
                                     span { id: "stuck-released-{s.task_id}", "Skipping it." }
                                     button { class: "btn", id: "stuck-wait-{s.task_id}", onclick: { let t = s.task_id.clone(); move |_| on_release.call((t.clone(), false)) }, {ic("clock", "m")} span { "Wait again" } }
                                 } else {
@@ -573,10 +620,11 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
                             }
                         }
                     }
-                    if let Some(m) = p.release_msg.clone() { div { class: "inl", id: "stuck-msg", "{m}" } }
                 }
             }
-            if d.cap_hit {
+            if d.cap_hit && doing_is(&p.doing, &Target::Rounds).is_some() {
+                DoingField { d: doing_is(&p.doing, &Target::Rounds).cloned().unwrap_or_else(|| unreachable!()) }
+            } else if d.cap_hit {
                 if let Some(o) = o.clone() {
                     {
                         let cap = o.rounds_cap.unwrap_or(0);
@@ -663,6 +711,7 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
     let on_back = p.on_back;
     let on_ignore = p.on_ignore_task;
     let on_send = p.on_send;
+    let on_answer = p.on_answer;
     let on_dismiss = p.on_dismiss;
     let on_mark_read = p.on_mark_read;
     let on_pause = p.on_pause;
@@ -680,7 +729,8 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
         if !p.stalled.is_empty() || d.trouble_shown || o.as_ref().is_some_and(|o| !o.stuck_work.is_empty()) { " red" } else { " hot" }
     } else { "" };
     let posting_off = hosted_ready && o.as_ref().is_some_and(|o| !o.sends_on);
-    let action = if d.ready && !d.offline && (d.is_mirror || o.is_some()) { phase::primary(d.ph, o.as_ref().is_some_and(|o| o.has_record)) } else { None };
+    let autopilot_doing = doing_is(&p.doing, &Target::Autopilot).cloned();
+    let action = if autopilot_doing.is_none() && d.ready && !d.offline && (d.is_mirror || o.is_some()) { phase::primary(d.ph, o.as_ref().is_some_and(|o| o.has_record)) } else { None };
     let item_word = if d.items == 1 { "needs" } else { "need" };
     let pin = p.read.as_ref().filter(|_| hosted_ready).map(|r| {
         let text = match (&r.briefing, r.verdicts.first()) {
@@ -716,6 +766,9 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
             if hosted_ready && o.is_some() {
                 button { class: "ib", id: "open-observer", "aria-label": "Autopilot", title: "Autopilot", onclick: move |_| go.call(Page::Observer), {ic("eye", "")} }
             }
+        }
+        if let Some(dg) = autopilot_doing {
+            {doing_blk(&dg)}
         }
         if hosted_ready && d.blocking {
             button { class: if stat_tone == " red" { "strip tofield r" } else { "strip tofield" }, id: "tofield", onclick: move |_| go.call(Page::Room),
@@ -755,6 +808,9 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
                 }
             }
             for a in asks {
+                if let Some(dg) = doing_is(&p.doing, &Target::Ask(a.seq)) {
+                    div { class: "askcard", key: "ask-{a.seq}", {doing_blk(dg)} }
+                } else {
                 div { class: "askcard ask", key: "ask-{a.seq}", id: "ask-{a.seq}",
                     div { class: "qside",
                         div { class: "cap", "{a.asker} asks you · waiting {a.waiting}" }
@@ -762,8 +818,9 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
                         {ask_caps(&a)}
                     }
                     div { class: "aside",
-                        AskActions { ask: a.clone(), can_reply: d.can_reply, on_reply: reply, on_send, on_dismiss, on_jump: jump }
+                        AskActions { ask: a.clone(), can_reply: d.can_reply, on_reply: reply, on_answer, on_dismiss, on_jump: jump }
                     }
+                }
                 }
             }
         }
@@ -782,15 +839,15 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
 // ───────────────────────────── summary ─────────────────────────────
 
 #[component]
-fn AskChair(read: ReadView, observer: Option<ObserverView>, held: bool, msg: Option<String>, on_ask: EventHandler<String>) -> Element {
-    let mut confirm = use_signal(|| false);
+fn AskChair(read: ReadView, observer: Option<ObserverView>, held: bool, doing: Option<Doing>, on_ask: EventHandler<String>) -> Element {
     let now = now_secs();
     let state = ask_state(&read, now);
     let sends_on = observer.as_ref().is_some_and(|o| o.sends_on);
     let chair = read.chair.clone();
-    let can_ask = read.hosted && sends_on && chair.is_some() && !held && state == AskState::Idle;
+    let progress = doing_is(&doing, &Target::Briefing).filter(|_| state == AskState::Idle).cloned();
+    let can_ask = read.hosted && sends_on && chair.is_some() && !held && state == AskState::Idle && progress.is_none();
     // only reasons the owner can act on get a line; "can't write" is already said by the tag on the chat
-    let why_not = if state != AskState::Idle || !read.hosted || !sends_on || can_ask {
+    let why_not = if state != AskState::Idle || progress.is_some() || !read.hosted || !sends_on || can_ask {
         None
     } else if chair.is_none() {
         Some("No Chair is known for this room yet. Start autopilot with a Chair first.")
@@ -803,20 +860,10 @@ fn AskChair(read: ReadView, observer: Option<ObserverView>, held: bool, msg: Opt
             AskState::Overdue { secs, .. } => rsx! { div { class: "sec", Blk { icon: "clock", tone: "acc", id: "briefing-overdue", "Asked {mins(secs)} ago. No answer yet." } } },
             AskState::Idle => rsx! {},
         }
-        if let Some(m) = msg { div { class: "inl", style: "margin-top:16px", id: "briefing-msg", "{m}" } }
+        if let Some(dg) = progress { {doing_blk(&dg)} }
         if can_ask {
             div { class: "sec", style: "max-width:560px",
-                if *confirm.read() {
-                    div { class: "confirm", id: "briefing-confirm",
-                        div { "Sends the Chair one short message." }
-                        div { class: "bars",
-                            button { class: "btn pri", id: "briefing-yes", onclick: { let c = chair.clone().unwrap_or_default(); move |_| { confirm.set(false); on_ask.call(c.clone()); } }, {ic("send", "m")} span { "Send" } }
-                            button { class: "btn", id: "briefing-no", onclick: move |_| confirm.set(false), {ic("x", "m")} span { "Cancel" } }
-                        }
-                    }
-                } else {
-                    button { class: "btn", id: "briefing-ask", onclick: move |_| confirm.set(true), {ic("ask", "m")} span { "Ask for an update" } }
-                }
+                button { class: "btn", id: "briefing-ask", onclick: { let c = chair.clone().unwrap_or_default(); move |_| on_ask.call(c.clone()) }, {ic("ask", "m")} span { "Ask for an update" } }
             }
         } else if let Some(w) = why_not {
             div { class: "sec", Blk { icon: "alert", id: "briefing-why", "{w}" } }
@@ -944,7 +991,7 @@ fn SummaryScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>) 
                             }
                         }
                     }
-                    AskChair { read: read.clone(), observer: o.clone(), held, msg: p.briefing_msg.clone(), on_ask: p.on_request_briefing }
+                    AskChair { read: read.clone(), observer: o.clone(), held, doing: p.doing.clone(), on_ask: p.on_request_briefing }
                 }
             }
         }
@@ -1017,7 +1064,9 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
                         span { class: "mono small", "{allow_cmd}" }
                     }
                 }
-                if !engine_down || o.sends_on {
+                if let Some(dg) = doing_is(&p.doing, &Target::Autopilot) {
+                    div { style: "margin-top:30px", {doing_blk(dg)} }
+                } else if !engine_down || o.sends_on {
                     div { class: "bars", style: "margin-top:30px",
                         if o.can_arm && !engine_down { button { class: "btn pri", id: "arm", onclick: move |_| arming.set(true), {ic("target", "m")} span { "{arm_label}" } } }
                         if o.can_pause && !engine_down { button { class: "btn", id: "pause", onclick: move |_| on_pause.call(()), {ic("pause", "m")} span { "Pause" } } }
@@ -1465,7 +1514,7 @@ pub mod tests {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render_all_o(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>, stalled: Vec<StalledView>, open: bool, briefing_msg: Option<String>) -> String {
+    pub fn render_all_o(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>, stalled: Vec<StalledView>, open: bool, doing: Option<Doing>) -> String {
         #[derive(Clone, Props, PartialEq)]
         struct W {
             rail: Rail,
@@ -1478,12 +1527,12 @@ pub mod tests {
             engine: Option<String>,
             stalled: Vec<StalledView>,
             open: bool,
-            briefing_msg: Option<String>,
+            doing: Option<Doing>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: if TEST_STAGE.with(|s| s.get()) == 1 { TEST_OBS2.with(|o| o.borrow().clone()) } else { p.observer }, draft: String::new(), notice: TEST_NOTICE.with(|n| n.borrow().clone()), engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, release_msg: None, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: if TEST_STAGE.with(|s| s.get()) == 1 { TEST_OBS2.with(|o| o.borrow().clone()) } else { p.observer }, draft: String::new(), notice: TEST_NOTICE.with(|n| n.borrow().clone()), engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, on_request_briefing: |_| {}, doing: p.doing, on_answer: |_| {}, open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
         }
-        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, briefing_msg });
+        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, doing });
         vd.rebuild_in_place();
         // a second observer, if a test set one: render it as an UPDATE, so the keyed diff runs (SSR alone never diffs)
         if TEST_OBS2.with(|o| o.borrow().is_some()) {
@@ -1559,9 +1608,9 @@ pub mod tests {
     }
 
     /// The same room on each of its screens (default = the field while something needs you, the conversation otherwise).
-    fn on_page(pg: Page, lines: Vec<Line>, read: Option<ReadView>, o: Option<ObserverView>, stalled: Vec<StalledView>, briefing_msg: Option<String>) -> String {
+    fn on_page(pg: Page, lines: Vec<Line>, read: Option<ReadView>, o: Option<ObserverView>, stalled: Vec<StalledView>, doing: Option<Doing>) -> String {
         TEST_PAGE.with(|p| p.set(pg));
-        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, o, None, read, [("hosted:a".to_string(), 2usize)].into(), None, stalled, false, briefing_msg);
+        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, o, None, read, [("hosted:a".to_string(), 2usize)].into(), None, stalled, false, doing);
         TEST_PAGE.with(|p| p.set(Page::Room));
         h
     }
@@ -2067,15 +2116,18 @@ pub mod tests {
     }
 
     #[test]
-    fn an_outstanding_request_shows_waiting_and_the_result_message_sits_in_the_summary() {
+    fn an_outstanding_request_shows_waiting_and_the_asking_progress_sits_in_the_summary() {
         let mut lines = council();
         let n = lines.len() as i64;
         lines.push(Line { id: format!("room:{}", n + 1), author: "You".into(), is_user: true, text: format!("{} - sent\n@lead please", pp_core::root::BRIEFING_REQUEST_HEADER), at: 3_600.0 * 14.0 + 700.0 });
-        let h = on_page(Page::Summary, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], Some("Asked the Chair.".into()));
+        let h = on_page(Page::Summary, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
         assert!(h.contains("id=\"briefing-waiting\"") || h.contains("id=\"briefing-overdue\""), "an unanswered request is visible");
         assert!(!h.contains("id=\"briefing-ask\""), "no second request while one is outstanding");
-        let card = &h[h.find("id=\"briefing\"").unwrap()..];
-        assert!(card.contains("id=\"briefing-msg\"") && card.contains("Asked the Chair."));
+        // just clicked: the button is gone at once and the progress stands in its place, before the room has even logged the request
+        let before = brief_lines();
+        let dg = Doing { id: 1, target: Target::Briefing, title: "Asking the Chair".into(), text: "Sending the Chair one short message.".into(), done: false };
+        let h = on_page(Page::Summary, before.clone(), Some(rv(&before, 0)), Some(obs(false)), vec![], Some(dg));
+        assert!(h.contains("id=\"doing\"") && h.contains("Asking the Chair") && !h.contains("id=\"briefing-ask\"") && h.contains("class=\"meter run\""), "{h}");
     }
 
     #[test]
@@ -2338,6 +2390,130 @@ pub mod tests {
         assert!(on_page(Page::Summary, lines.clone(), Some(calm), Some(obs(false)), vec![], None).contains("just now"));
     }
 
+    fn dg(target: Target, title: &str, text: &str, done: bool) -> Doing {
+        Doing { id: 1, target, title: title.into(), text: text.into(), done }
+    }
+
+    #[test]
+    fn a_click_replaces_the_buttons_it_came_from_with_the_actions_progress_and_nothing_else_changes() {
+        use pp_daemon::service::{MemberTroubleStatus, StuckWorkStatus};
+        let lines = council();
+        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let asked = rv(&lines, 0);
+        let seq = asked.asks[0].seq;
+        let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
+        let show = |pg: Page, l: &[Line], r: &ReadView, o: ObserverView, s: Vec<StalledView>, d: Option<Doing>| on_page(pg, l.to_vec(), Some(r.clone()), Some(o), s, d);
+        let working = |h: &str, title: &str| assert!(h.contains("id=\"doing\"") && h.contains(title) && h.contains("class=\"meter run\""), "{title}: progress missing in {h}");
+
+        // a stalled turn: Skip and Try again are gone, and so is the error they belonged to
+        let before = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), None);
+        assert!(before.contains("id=\"retry\"") && before.contains("id=\"ignore\"") && before.contains("Hermes is waiting"));
+        let h = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Asking Hermes to run that turn again.", false)));
+        working(&h, "Trying again");
+        assert!(!h.contains("id=\"retry\"") && !h.contains("id=\"ignore\"") && !h.contains("Hermes is waiting") && !h.contains("id=\"stalled\""), "{h}");
+        assert!(before.contains("bar fbar r") && h.contains("bar fbar c") && !h.contains("bar fbar r"), "the header calms down with the screen");
+        // something else being worked on leaves this one alone
+        let other = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:other".into()), "Trying again", "x", false)));
+        assert!(other.contains("id=\"retry\"") && !other.contains("id=\"doing\""));
+        // finished: the result, no moving bar
+        let h = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Skipped", "The council carries on.", true)));
+        assert!(h.contains("id=\"doing\"") && h.contains("Skipped") && !h.contains("meter run") && h.contains(">Done<"));
+
+        // a question answered with an option (or on the chat screen): the answers are gone
+        let lines_o = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
+        let ro = rv(&lines_o, 0);
+        let qseq = ro.asks[0].seq;
+        for pg in [Page::Room, Page::Chat] {
+            let before = show(pg, &lines_o, &ro, obs(false), vec![], None);
+            assert!(before.contains("btn pri opt") && before.contains("icap reply"), "{pg:?}");
+            let h = show(pg, &lines_o, &ro, obs(false), vec![], Some(dg(Target::Ask(qseq), "Sending", "Sending your answer.", false)));
+            assert!(h.contains("id=\"doing\"") && h.contains("Sending your answer.") && !h.contains("btn pri opt") && !h.contains("icap reply") && !h.contains("icap dismiss"), "{pg:?}: {h}");
+        }
+        let _ = seq;
+
+        // failing members
+        let mut o = obs(false);
+        o.member_trouble = vec![MemberTroubleStatus { member: "forge".into(), cause: "out of credits".into(), advice: "Add credit.".into(), persistent: true, failures: 3, since_at: 0.0, last_error: String::new() }];
+        o.trouble_held = true;
+        assert!(show(Page::Room, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"trouble-resume\""));
+        let h = show(Page::Room, &lines[..3], &calm, o, vec![], Some(dg(Target::Trouble, "Checking again", "Asking the members to try again.", false)));
+        working(&h, "Checking again");
+        assert!(!h.contains("id=\"trouble-resume\"") && !h.contains("id=\"member-trouble\""), "{h}");
+
+        // stuck task
+        let mut o = obs(false);
+        o.stuck_work = vec![StuckWorkStatus { task_id: "t_1".into(), title: "Produce".into(), assignee: "atelier".into(), status: "ready".into(), age: "2h".into(), reason: "Ready for 2h with no worker".into(), source: "hermes".into(), released: false }];
+        assert!(show(Page::Room, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"stuck-release-t_1\""));
+        let h = show(Page::Room, &lines[..3], &calm, o, vec![], Some(dg(Target::Stuck("t_1".into()), "Skipping", "Telling the council to carry on without it.", false)));
+        working(&h, "Skipping");
+        assert!(!h.contains("id=\"stuck-release-t_1\"") && !h.contains("id=\"stuck-wait-t_1\"") && h.contains("t_1"), "the task stays named, its buttons go");
+
+        // used-up round limit
+        let mut o = obs(false);
+        o.rounds_used = 20;
+        assert!(show(Page::Room, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"rounds-continue\""));
+        let h = show(Page::Room, &lines[..3], &calm, o, vec![], Some(dg(Target::Rounds, "Adding rounds", "Adding 10 more rounds.", false)));
+        working(&h, "Adding rounds");
+        assert!(!h.contains("id=\"rounds-continue\"") && !h.contains("id=\"rounds-block\""));
+
+        // autopilot actions: Start / Pause / Stop / Check now are replaced on its page, and the header action goes on the chat
+        let a = dg(Target::Autopilot, "Stopping", "Asking Hermes to stop the council.", false);
+        let page = show(Page::Observer, &lines[..3], &calm, obs(false), vec![], Some(a.clone()));
+        working(&page, "Stopping");
+        for id in ["id=\"arm\"", "id=\"pause\"", "id=\"refresh\"", "id=\"stop\""] {
+            assert!(!page.contains(id), "autopilot page still draws {id} while it works");
+        }
+        let chat = show(Page::Chat, &lines[..3], &calm, obs(false), vec![], Some(a));
+        working(&chat, "Stopping");
+        assert!(!chat.contains("id=\"pause\"") && !chat.contains("id=\"arm\""));
+        assert!(show(Page::Observer, &lines[..3], &calm, obs(false), vec![], None).contains("id=\"stop\""), "and they are back when nothing runs");
+
+        // "Wait again" on a skipped turn
+        let mut o = obs(false);
+        o.native_ignored = vec!["dtask:x".into()];
+        assert!(show(Page::Chat, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"unignore\""));
+        let h = show(Page::Chat, &lines[..3], &calm, o, vec![], Some(dg(Target::Skipped, "Waiting again", "Waiting for that turn again.", false)));
+        working(&h, "Waiting again");
+        assert!(!h.contains("id=\"unignore\""));
+    }
+
+    /// The owner never confirms an action: no screen carries a confirm step, and the code that drew them is gone.
+    #[test]
+    fn no_action_asks_for_confirmation_first() {
+        let prod = include_str!("ui.rs").split("#[cfg(test)]").next().unwrap();
+        for gone in ["\"retry-confirm\"", "\"retry-yes\"", "\"briefing-confirm\"", "\"briefing-yes\"", "\"confirm-box\"", "\"confirm-send\"", "class: \"confirm\""] {
+            assert!(!prod.contains(gone), "a confirm step is back: {gone}");
+        }
+        // the only confirmation left is the typed name before a room is deleted for good, and Start's own choices (Chair, Kanban)
+        assert!(prod.contains("remove-confirm") && prod.contains("arm-confirm"));
+    }
+
+    /// Every sentence an action shows while it works (from main.rs) is plain: no jargon, short sentences, short titles.
+    #[test]
+    fn the_words_an_action_shows_while_it_works_are_plain() {
+        let main = include_str!("main.rs");
+        let mut seen = 0;
+        for line in main.lines().filter(|l| l.contains("begin(doing") || l.contains("settle(doing") || l.contains("fail(doing")) {
+            let mut rest = line;
+            while let Some(a) = rest.find('"') {
+                let tail = &rest[a + 1..];
+                let Some(b) = tail.find('"') else { break };
+                let lit = &tail[..b];
+                rest = &tail[b + 1..];
+                if lit.is_empty() || !lit.contains(char::is_alphabetic) { continue; }
+                seen += 1;
+                let shown = lit.split("Technical:").next().unwrap();
+                let bad = jargon_in(shown);
+                assert!(bad.is_empty(), "'{lit}' uses jargon {bad:?}");
+                for sentence in shown.split(['.', '!', '?']) {
+                    let words = sentence.split_whitespace().filter(|w| !w.starts_with('{')).count();
+                    assert!(words <= 12, "'{sentence}' is {words} words");
+                }
+            }
+        }
+        assert!(seen >= 40, "the lint found only {seen} strings, so it is not looking at the right lines");
+    }
+
     /// PP_DUMP_DIR=/dir cargo test -p pp-app dump_states -- --ignored   (visual check of the real DOM + CSS in a browser)
     #[test]
     #[ignore]
@@ -2361,7 +2537,13 @@ pub mod tests {
         let mut o = obs(false);
         o.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "forge".into(), cause: "out of credits".into(), advice: "Add credit, or give this member another model in Hermes.".into(), persistent: true, failures: 3, since_at: 0.0, last_error: "402 payment required".into() }];
         o.trouble_held = true;
-        put("trouble", page(lines[..3].to_vec(), calm, Some(o)));
+        put("trouble", page(lines[..3].to_vec(), calm.clone(), Some(o)));
+        let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
+        put("stalled", on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), st.clone(), None));
+        put("doing", on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), st, Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Hermes is running that turn again. The council carries on when it is done.", false))));
+        let lo = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
+        put("doing_ask", on_page(Page::Room, lo.clone(), Some(rv(&lo, 0)), Some(obs(false)), vec![], Some(dg(Target::Ask(rv(&lo, 0).asks[0].seq), "Sent", "Your answer is sent. Waiting for the council.", false))));
+        put("doing_auto", on_page(Page::Observer, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], Some(dg(Target::Autopilot, "Stopped", "The council is quiet.", true))));
         put("list", render(Rail::Ready(groups()), None, Pane::Idle));
         put("mirror", render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![line("You", true, "hi")], omitted: Some(5) }));
         put("offline", render_engine(Some("Hermes is restarting (try 1). Nothing is lost.".into())));

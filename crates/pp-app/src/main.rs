@@ -110,9 +110,8 @@ fn App() -> Element {
     let mut badge_map = use_signal(std::collections::HashMap::<String, usize>::new);
     let mut engine_banner = use_signal(|| None::<String>);
     // why Hermes set a turn aside (read from the room log once per task)
-    let mut stalled_msg = use_signal(|| None::<String>);
-    let mut release_msg = use_signal(|| None::<String>);
-    let mut briefing_msg = use_signal(|| None::<String>);
+    // The action the owner just started: its progress replaces the question and its buttons until it is over.
+    let doing = use_signal(|| None::<ui::Doing>);
     let mut stalled_info = use_signal(std::collections::HashMap::<String, readview::StalledDetail>::new);
     use_future(move || async move {
         loop {
@@ -380,60 +379,90 @@ fn App() -> Element {
                 }
             },
             stalled,
-            stalled_msg: stalled_msg(),
-            release_msg: release_msg(),
-            briefing_msg: briefing_msg(),
+            doing: doing(),
             on_request_briefing: move |chair: String| {
                 let (Some(h), Some(room)) = (handle(), selected().and_then(|k| k.strip_prefix("hosted:").map(str::to_string))) else { return };
+                let id = begin(doing, ui::Target::Briefing, "Asking the Chair", "Sending the Chair one short message.");
                 spawn(async move {
                     use pp_core::runner::ComposeOutcome::*;
-                    let msg = match backend::chair_handle(&room, &chair).await {
-                        Err(e) => format!("Could not find the Chair in Hermes. Technical: {e}"),
+                    let chair_handle = backend::chair_handle(&room, &chair).await;
+                    let sent = match chair_handle {
+                        Err(e) => Err(format!("Could not find the Chair in Hermes. Technical: {e}")),
                         Ok(handle) => match h.request_briefing(&format!("pp-brief-{}", SystemClock.uuid()), &handle).await {
-                            Ok(Sent(_)) => "Asked the Chair. The summary appears above when they answer — usually within a minute or two.".to_string(),
-                            Ok(Disabled) => "Not sent. Writing is off for this room.".to_string(),
-                            Ok(Rejected(m)) => format!("Not sent. {m}"),
-                            Ok(Uncertain(m)) => format!("Hermes did not confirm the request ({m}). Check the transcript before asking again."),
-                            Err(_) => "Autopilot is not running.".to_string(),
+                            Ok(Sent(_)) => Ok(()),
+                            Ok(Disabled) => Err("Not sent. Writing is off for this room.".to_string()),
+                            Ok(Rejected(m)) => Err(format!("Not sent. {m}")),
+                            Ok(Uncertain(m)) => Err(format!("Hermes did not confirm the request. Check the chat before asking again. Technical: {m}")),
+                            Err(_) => Err("Autopilot is not running.".to_string()),
                         },
                     };
-                    briefing_msg.set(Some(msg));
+                    match sent {
+                        Ok(()) => settle(doing, id, "Asking the Chair", "Asked. The summary shows here when the Chair answers. This takes a minute or two.", false, 150),
+                        Err(m) => fail(doing, id, notice, m),
+                    }
                 });
             },
             on_release_card: move |(task_id, on): (String, bool)| {
                 let Some(h) = handle() else { return };
+                let id = begin(doing, ui::Target::Stuck(task_id.clone()), if on { "Skipping" } else { "Waiting again" }, if on { "Telling the council to carry on without it." } else { "Waiting for that task again." });
                 spawn(async move {
-                    release_msg.set(match h.release_card(&task_id, on).await {
-                        Ok(true) if on => Some(format!("Carrying on without {task_id} — the council's next round will go out shortly. The card was not touched.")),
-                        Ok(true) => Some(format!("Waiting for {task_id} again.")),
-                        Ok(false) => Some("That card is not tracked by this goal any more — nothing changed.".into()),
-                        Err(_) => Some("Autopilot is not running.".into()),
-                    });
+                    match h.release_card(&task_id, on).await {
+                        Ok(true) if on => settle(doing, id, "Skipped", "The council carries on. The next round goes out soon.", true, 3),
+                        Ok(true) => settle(doing, id, "Waiting again", "The council waits for that task.", true, 3),
+                        Ok(false) => fail(doing, id, notice, "Autopilot no longer follows that task. Nothing changed.".into()),
+                        Err(_) => fail(doing, id, notice, "Autopilot is not running.".into()),
+                    }
                 });
             },
             on_ignore_task: move |(task_id, on): (String, bool)| {
                 let Some(h) = handle() else { return };
+                let target = if on { ui::Target::Stalled(task_id.clone()) } else { ui::Target::Skipped };
+                let id = begin(doing, target, if on { "Skipping" } else { "Waiting again" }, if on { "Telling the council to carry on without that turn." } else { "Waiting for that turn again." });
                 spawn(async move {
-                    stalled_msg.set(match h.ignore_native(&task_id, on).await {
-                        Ok(true) if on => Some("Carrying on without that turn — the council's next round will go out shortly.".into()),
-                        Ok(true) => Some("Holding for that turn again.".into()),
-                        Ok(false) => Some("Hermes no longer lists that turn as waiting — nothing changed.".into()),
-                        Err(_) => Some("Autopilot is not running.".into()),
-                    });
+                    match h.ignore_native(&task_id, on).await {
+                        Ok(true) if on => settle(doing, id, "Skipped", "The council carries on. The next round goes out soon.", true, 3),
+                        Ok(true) => settle(doing, id, "Waiting again", "The council waits for that turn.", true, 3),
+                        Ok(false) => fail(doing, id, notice, "Hermes no longer lists that turn as waiting. Nothing changed.".into()),
+                        Err(_) => fail(doing, id, notice, "Autopilot is not running.".into()),
+                    }
                 });
             },
             on_retry_task: move |task_id: String| {
                 let Some(h) = handle() else { return };
+                let id = begin(doing, ui::Target::Stalled(task_id.clone()), "Trying again", "Asking Hermes to run that turn again.");
                 spawn(async move {
                     use pp_core::runner::RetryNative::*;
-                    stalled_msg.set(Some(match h.retry_native(&task_id).await {
-                        Ok(Retried) => "Retry requested — Hermes is running that turn again. The council carries on once it settles.".into(),
-                        Ok(NotListed) => "Hermes no longer lists that turn as waiting — nothing was sent.".into(),
-                        Ok(Disabled) => "Not sent. Writing is off for this room.".into(),
-                        Ok(Failed(m)) if m.contains("lease is held") => "Hermes refused: another Hermes process runs this room's turns, and only that process may retry one. Use \"Carry on without it\" instead.".into(),
-                        Ok(Failed(m)) => format!("Hermes refused the retry: {m}"),
-                        Err(_) => "Autopilot is not running.".into(),
-                    }));
+                    match h.retry_native(&task_id).await {
+                        Ok(Retried) => settle(doing, id, "Trying again", "Hermes is running that turn again. The council carries on when it is done.", false, 180),
+                        Ok(NotListed) => fail(doing, id, notice, "Hermes no longer lists that turn as waiting. Nothing was sent.".into()),
+                        Ok(Disabled) => fail(doing, id, notice, "Not sent. Writing is off for this room.".into()),
+                        Ok(Failed(m)) if m.contains("lease is held") => fail(doing, id, notice, "Another Hermes runs this room's turns, so only it can try again. Skip it instead.".into()),
+                        Ok(Failed(m)) => fail(doing, id, notice, format!("Hermes said no. Technical: {m}")),
+                        Err(_) => fail(doing, id, notice, "Autopilot is not running.".into()),
+                    }
+                });
+            },
+            on_answer: move |(seq, text): (i64, String)| {
+                let Some(h) = handle() else { return };
+                let id = begin(doing, ui::Target::Ask(seq), "Sending", "Sending your answer.");
+                let msg_id = match pending_send() {
+                    Some((t, pid)) if t == text => pid,
+                    _ => format!("pp-compose-{}", SystemClock.uuid()),
+                };
+                spawn(async move {
+                    match h.compose(&msg_id, &text).await {
+                        Ok(ComposeOutcome::Sent(_)) => {
+                            pending_send.set(None);
+                            settle(doing, id, "Sent", "Your answer is sent. Waiting for the council.", false, 120);
+                        }
+                        Ok(ComposeOutcome::Uncertain(m)) => {
+                            pending_send.set(Some((text, msg_id)));
+                            fail(doing, id, notice, format!("Hermes did not answer. Press the answer again. It will not be sent twice. Technical: {m}"));
+                        }
+                        Ok(ComposeOutcome::Disabled) => fail(doing, id, notice, "Not sent. Writing is off for this room.".into()),
+                        Ok(ComposeOutcome::Rejected(m)) => fail(doing, id, notice, format!("Not sent. {m}")),
+                        Err(_) => fail(doing, id, notice, "Autopilot is not running.".into()),
+                    }
                 });
             },
             on_mark_read: move |_| {
@@ -450,6 +479,7 @@ fn App() -> Element {
             on_draft: move |t| draft.set(t),
             on_send: move |text: String| {
                 let Some(h) = handle() else { return };
+                notice.set(Some("Sending…".into()));
                 let id = match pending_send() {
                     Some((t, id)) if t == text => id,
                     _ => format!("pp-compose-{}", SystemClock.uuid()),
@@ -473,14 +503,14 @@ fn App() -> Element {
             },
             on_stop: move |_| {
                 if let Some(h) = handle() {
+                    let id = begin(doing, ui::Target::Autopilot, "Stopping", "Asking Hermes to stop the council.");
                     spawn(async move {
-                        let id = format!("pp-stop-{}", SystemClock.uuid());
-                        let msg = match h.stop(&id).await {
-                            Ok(pp_core::runner::StopNative::Confirmed) => "Stopped. The council is quiet.".to_string(),
-                            Ok(pp_core::runner::StopNative::Unknown) => "Stop sent, but Hermes has not confirmed it. Nothing more is sent for now.".into(),
-                            Err(_) => "Autopilot is not running.".into(),
-                        };
-                        notice.set(Some(msg));
+                        let sid = format!("pp-stop-{}", SystemClock.uuid());
+                        match h.stop(&sid).await {
+                            Ok(pp_core::runner::StopNative::Confirmed) => settle(doing, id, "Stopped", "The council is quiet.", true, 6),
+                            Ok(pp_core::runner::StopNative::Unknown) => settle(doing, id, "Stop sent", "Hermes has not confirmed it. Nothing more is sent for now.", true, 10),
+                            Err(_) => fail(doing, id, notice, "Autopilot is not running.".into()),
+                        }
                     });
                 }
             },
@@ -553,28 +583,34 @@ fn App() -> Element {
                     }
                 });
             },
-            on_adopt: move |id: String| {
+            on_adopt: move |task: String| {
                 if let Some(h) = handle() {
+                    let id = begin(doing, ui::Target::Autopilot, "Adding the task", "Looking for it on the Kanban.");
                     spawn(async move {
-                        let id = id.trim().to_string();
-                        match h.adopt_card(&id).await {
-                            Ok(r) => notice.set(Some(observer_view::adopt_message(&id, &r))),
-                            Err(_) => notice.set(Some("Autopilot is not running.".into())),
+                        let task = task.trim().to_string();
+                        match h.adopt_card(&task).await {
+                            Ok(r) => fail(doing, id, notice, observer_view::adopt_message(&task, &r)),
+                            Err(_) => fail(doing, id, notice, "Autopilot is not running.".into()),
                         }
                     });
                 }
             },
             on_resume_members: move |_| {
                 if let Some(h) = handle() {
+                    let id = begin(doing, ui::Target::Trouble, "Checking again", "Asking the members to try again.");
                     spawn(async move {
                         let _ = h.resume_members().await;
+                        settle(doing, id, "Checking again", "The council tries again. If the problem is still there, it comes back here.", false, 30);
                     });
                 }
             },
             on_continue: move |_| {
                 if let Some(h) = handle() {
+                    let by = observer_view::CONTINUE_BY;
+                    let id = begin(doing, ui::Target::Rounds, "Adding rounds", &format!("Adding {by} more rounds."));
                     spawn(async move {
-                        let _ = h.grant_rounds(observer_view::CONTINUE_BY).await;
+                        let _ = h.grant_rounds(by).await;
+                        settle(doing, id, "Added", &format!("{by} more rounds. The council carries on."), true, 3);
                     });
                 }
             },
@@ -633,28 +669,74 @@ fn App() -> Element {
             },
             on_arm: move |(chair, board): (String, String)| {
                 if let Some(h) = handle() {
+                    let id = begin(doing, ui::Target::Autopilot, "Starting", "Starting autopilot.");
                     spawn(async move {
                         // local state only: arming reads the log and binds the latest human request; it posts nothing
                         match h.arm(ArmRequest { chair, board, target: ArmTarget::LatestHuman }).await {
-                            Ok(o) if !o.ok => notice.set(Some(format!("Could not start. Nothing was sent. Technical: {}", o.hold.map_or("unknown reason", |h| h.as_str())))),
-                            Ok(_) => {}
-                            Err(_) => notice.set(Some("Autopilot is not running.".into())),
+                            Ok(o) if !o.ok => fail(doing, id, notice, format!("Could not start. Nothing was sent. Technical: {}", o.hold.map_or("unknown reason", |h| h.as_str()))),
+                            Ok(_) => settle(doing, id, "Started", "Autopilot is on.", true, 3),
+                            Err(_) => fail(doing, id, notice, "Autopilot is not running.".into()),
                         }
                     });
                 }
             },
             on_pause: move |_| {
                 if let Some(h) = handle() {
-                    spawn(async move { let _ = h.pause().await; });
+                    let id = begin(doing, ui::Target::Autopilot, "Pausing", "Pausing autopilot.");
+                    spawn(async move {
+                        let _ = h.pause().await;
+                        settle(doing, id, "Paused", "Nothing is sent until you continue.", true, 3);
+                    });
                 }
             },
             on_refresh: move |_| {
                 if let Some(h) = handle() {
-                    spawn(async move { let _ = h.refresh().await; });
+                    let id = begin(doing, ui::Target::Autopilot, "Checking", "Reading the room.");
+                    spawn(async move {
+                        let _ = h.refresh().await;
+                        settle(doing, id, "Checked", "Up to date.", true, 2);
+                    });
                 }
             },
         }
     }
+}
+
+// ───────────────────────────── actions in progress ─────────────────────────────
+
+static DOING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// An action starts the moment it is clicked: its progress replaces the question and its buttons.
+fn begin(mut doing: Signal<Option<ui::Doing>>, target: ui::Target, title: &str, text: &str) -> u64 {
+    let id = DOING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    doing.set(Some(ui::Doing { id, target, title: title.into(), text: text.into(), done: false }));
+    id
+}
+
+/// Show what happened (or what is going on now) and clear it after `grace` seconds, unless a newer action has taken over.
+/// `done` = the result is in; otherwise the bar keeps moving until the room itself shows the outcome.
+fn settle(mut doing: Signal<Option<ui::Doing>>, id: u64, title: &str, text: &str, done: bool, grace: u64) {
+    doing.with_mut(|d| {
+        if let Some(d) = d.as_mut().filter(|d| d.id == id) {
+            d.title = title.into();
+            d.text = text.into();
+            d.done = done;
+        }
+    });
+    spawn(async move {
+        tokio::time::sleep(Duration::from_secs(grace)).await;
+        if doing.peek().as_ref().is_some_and(|d| d.id == id) {
+            doing.set(None);
+        }
+    });
+}
+
+/// The action did not work: the progress goes away, the buttons come back, and the notice says why.
+fn fail(mut doing: Signal<Option<ui::Doing>>, id: u64, mut notice: Signal<Option<String>>, msg: String) {
+    if doing.peek().as_ref().is_some_and(|d| d.id == id) {
+        doing.set(None);
+    }
+    notice.set(Some(msg));
 }
 
 /// `pp-app --smoke`: exercise the exact loaders and the observation service the UI uses against the
@@ -1310,15 +1392,10 @@ try {{
   report('the pinned line opens the summary', await goSummary(), bigWord());
   report('a screen change makes a fresh screen node, and its entrance animation is defined', !!screenBefore && !!$('.screen') && screenBefore !== $('.screen') && getComputedStyle($('.page').firstElementChild).animationName !== 'none', getComputedStyle($('.page').firstElementChild).animationName);
   report('the summary names the state in one word and shows what the app knows or the Chair wrote', await until(() => bigWord().length > 1 && ($('#briefing-summary') || $('#briefing-rules'))), bigWord() + ' | ' + ($('#briefing-summary')?.textContent ?? ($('#briefing-rules')?.textContent ?? 'none')).slice(0, 80));
+  // Ask for an update is one click that acts at once, so it is never clicked here: that would really message the Chair.
   const ask = $('#briefing-ask');
-  if (ask) {{
-    ask.click();
-    report('Ask for an update first shows what it will post (nothing is sent)', !!(await until(() => $('#briefing-confirm'))) && !$('#briefing-waiting'), '');
-    $('#briefing-no')?.click();
-    report('Cancel closes the request', !!(await until(() => !$('#briefing-confirm') && $('#briefing-ask'))), '');
-  }} else {{
-    report('Ask for an update (skipped: not offered in this room right now)', true, $('#briefing-why')?.textContent ?? '');
-  }}
+  report('Ask for an update is a single button with no confirm step' + (ask ? '' : ' (not offered in this room right now)'), !$('#briefing-confirm') && !$('#briefing-yes') && !$('#briefing-no'), $('#briefing-why')?.textContent ?? '');
+  report('no confirm step exists anywhere on the screen', !document.querySelector('.confirm, #confirm-box, #retry-confirm, #briefing-confirm'), '');
   report('no conversation filters are drawn (the app decides what matters)', !$('#filters') && document.querySelectorAll('.fchip').length === 0, '');
   report('Back leaves the summary', await goRoom(), '');
   await goChat();
