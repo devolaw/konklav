@@ -379,6 +379,78 @@ details.disc[open] summary .chev{transform:rotate(180deg)}
 .askrow{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
 .askrow .spacer{flex:1}
 
+
+/* ───────── v5: no redundant outlines. An icon carries itself; shapes are filled, separation is tone or a single rule ───────── */
+.ib,.ib.pri,.ib.danger,.ib.ghost{border:0;background:transparent;color:var(--fg)}
+.ib:hover,.ib.ghost:hover{background:var(--soft)}
+.ib.pri{color:var(--acc)}.ib.pri:hover{filter:none;background:var(--soft)}
+.ib.pri .ic{width:28px;height:28px}
+.ib.danger{color:var(--dangertx)}
+.hot .ib,.hot .ib.pri{border:0;color:var(--accfg)}
+.hot .ib:hover{background:rgba(127,127,127,.2)}
+.tile,.tile.pri,.tile.danger{border:0;background:transparent;color:var(--fg)}
+.tile.pri{color:var(--acc)}.tile.danger{color:var(--dangertx)}
+.tile:hover{background:var(--soft)}
+.glyph,.glyph.solid,.glyph.ring,.glyph.dash,.glyph.sm{border:0;background:none;color:var(--fg);width:auto;height:auto}
+.glyph.solid{color:var(--acc)}
+.glyph .ic{width:56px;height:56px;stroke-width:2}
+.glyph.sm .ic{width:30px;height:30px}
+.state .glyph{width:56px}
+.room.hot .glyph,.room.hot .glyph.solid{background:none;border:0;color:var(--accfg)}
+.status-big,.status-big.dash{border:0;width:auto;height:auto;margin:0 0 20px}
+.status-big .ic{width:72px;height:72px}
+.navrow .lead{border:0;width:32px}
+.pts .pi,.pts .pi.done,.pts .pi.dash{border:0;background:none;color:var(--fg);width:28px}
+.pts .pi.done{color:var(--acc)}.pts .pi.dash{color:var(--mut)}
+.vg,.vg.g,.vg.y,.vg.b{border:0;background:none;width:auto;height:auto;color:var(--fg)}
+.vg.g{color:var(--acc)}.vg.y{color:var(--mut)}.vg.b{color:var(--dangertx)}
+.hot .vg,.hot .vg.g{background:none;color:var(--accfg)}
+.vg .ic{width:24px;height:24px}
+.av,.av.chair,.av.you,.av.auto{border:0;background:var(--soft);color:var(--fg)}
+.av.chair{background:var(--acc);color:var(--accfg)}.av.you{background:var(--fg);color:var(--bg)}.av.auto{color:var(--mut)}
+.hot .av{background:rgba(127,127,127,.25);color:var(--accfg)}
+.chip,.chip.dash{border:0;background:var(--soft);color:var(--fg);padding:2px 9px}
+.chip.solid{background:var(--acc);color:var(--accfg)}
+.hot .chip{background:rgba(127,127,127,.25);color:var(--accfg)}
+.tag{border:0;background:var(--soft);padding:3px 10px}
+.alert,.alert.dash{border:0;border-left:4px solid var(--fg);padding:6px 0 6px 22px}
+.alert.dash{border-left-style:dotted}
+.noticebar{border:0;border-left:4px solid var(--acc);background:var(--soft)}
+.confirm{border:0;background:var(--soft)}
+.sheet{border:0}
+.btn,.btn.danger{border:0;background:var(--soft);color:var(--fg)}
+.btn:hover{background:var(--line)}
+.btn.pri{background:var(--acc);color:var(--accfg)}
+.btn.danger{color:var(--dangertx)}.btn.danger.pri{background:var(--danger);color:#fff}
+.hot .btn{border:0;background:rgba(127,127,127,.25);color:var(--accfg)}
+.hot .btn.pri{background:var(--accfg);color:var(--acc)}
+.addrow{border:0;background:none;justify-items:start;min-height:56px;width:auto;padding:0 6px}
+.addrow:hover{background:var(--soft)}
+select,input[type=text],textarea{border:0;border-bottom:2px solid var(--line);background:var(--input)}
+select:focus,input[type=text]:focus,textarea:focus{border-bottom-color:var(--acc)}
+.code{border:0;background:var(--input)}
+.switch .box{border:0;background:none;width:26px;height:26px}
+.switch .box::after{content:'';width:10px;height:10px;background:var(--line)}
+.switch[aria-checked=true] .box{background:none}
+.switch[aria-checked=true] .box::after{width:16px;height:9px;background:none;border-left:3px solid var(--acc);border-bottom:3px solid var(--acc);transform:rotate(-45deg) translate(1px,-1px)}
+.why summary{border:0;width:44px}
+.why[open] summary{background:var(--soft);color:var(--acc)}
+.hot .why[open] summary{background:rgba(127,127,127,.25);color:var(--accfg)}
+.pip,.pip.run,.pip.q,.pip.done{border:0;background:var(--fg)}
+.pip.q{background:var(--mut);opacity:.6}.pip.done{background:var(--line)}
+.gauge i{border:0;background:var(--line)}.gauge i.on{background:var(--fg)}
+.hot .gauge i,.alert .gauge i{border:0;background:rgba(127,127,127,.4)}.hot .gauge i.on,.alert .gauge i.on{background:currentColor}
+.key i,.key i.say,.key i.ask,.key i.bad{border:0;background:var(--line)}.key i.say{background:var(--fg)}.key i.ask{background:var(--acc)}.key i.bad{background:var(--dangertx)}
+.hemi .seat rect,.hemi .seat path.s{fill:var(--soft);stroke:none}
+.hemi .seat text{fill:var(--fg)}
+.hemi .seat.say rect,.hemi .seat.say path.s{fill:var(--fg);stroke:none}.hemi .seat.say text{fill:var(--bg)}
+.hemi .seat.ask rect,.hemi .seat.ask path.s{fill:var(--acc);stroke:none}.hemi .seat.ask text{fill:var(--accfg)}
+.hemi .seat.bad rect,.hemi .seat.bad path.s{fill:var(--danger);stroke:none;stroke-dasharray:none}.hemi .seat.bad text{fill:#fff}
+.hemi .seat.empty rect{fill:var(--line);opacity:.45;stroke:none}
+.hemi .seat .crown{stroke:var(--fg)}.hemi .seat.say .crown{stroke:var(--fg)}
+.hemi .pod rect{fill:var(--soft);stroke:none}.hemi .pod.hot rect{fill:var(--acc)}
+.hemi .pod .ic{stroke:var(--fg)}.hemi .pod.hot .ic{stroke:var(--accfg)}
+
 /* prototype simulator (not part of the app) */
 .simbtn{position:fixed;right:14px;bottom:14px;z-index:100;background:var(--sim-bg);color:var(--sim-fg);border:1px solid var(--sim-line);padding:9px 12px;font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;border-radius:0}
 .sim{position:fixed;right:14px;bottom:58px;z-index:100;width:min(360px,calc(100vw - 28px));max-height:calc(100vh - 90px);overflow:auto;background:var(--sim-bg);color:var(--sim-fg);border:1px solid var(--sim-line);padding:14px;font:12px/1.45 var(--mono)}

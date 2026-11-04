@@ -76,3 +76,11 @@ Brief: the UI was ~99 % text. Rule now: **a word is only used where a picture is
 - **Explanations fold behind a `?` button** (`<details class="why">`), the full sentence stays in the DOM. Details-drawer keys carry icons.
 - Accessibility: every icon-only button has a name, decorative icons are `aria-hidden`, the hemicycle is `role=img` with a spoken summary, the full app sentences remain as screen-reader text (`.sr`).
 - Measured (visible words, WKWebView 1440): needs room 216 → 154, working room 140 → 103, observer 70 → 48, trouble room 230 → 167; button words 48 → 23 on the needs room. Transcript is mostly message prose, so it only dropped 229 → 214.
+
+## v5 — no redundant outlines
+Feedback on v4: boxing every icon made it worse. Rule: **if the icon or a fill carries the element, it gets no outline.**
+- Icon buttons, state glyphs, nav-row icons, `?` buttons, verdict marks, briefing-point icons, loading/empty icons: bare icons. Hit area stays 44–48 px (invisible); hover shows a tone, not a box. Primary icon actions (send, track) are the accent colour, not a filled square.
+- Shapes are **filled**, never outlined: council seats (tone = role: neutral, speaking, asking you, failing), pips, gauge segments, chips, tags, avatars, secondary buttons (tone fill), confirm boxes, notices (tone + left bar), inputs (tone + one underline).
+- Alerts and blocks use a single left bar (dotted = trouble) instead of a box. Sheets have no border.
+- The only outlines left: the keyboard focus ring, a temporary "jump to" highlight on a message, and divider rules.
+- Danger colour marks failing seats/buttons; "needs you" stays the inverted solid block.
