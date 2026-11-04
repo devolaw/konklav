@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Patch Parliament — three directions</title>
+<style>
+/*FONTS*/
+:root{--bg:#0D2F86;--bg2:#12378F;--bg3:#0A2670;--cream:#FFE6CB;--ink:#0D2F86;--mut:#B5C7F3;--line:#3158AD;--red:#C0473A;--redtx:#FFB3A6;--mono:'Courier Prime','Courier New',ui-monospace,monospace}
+*{box-sizing:border-box;margin:0}
+body{background:#06194a;color:var(--cream);font:17px/1.45 var(--mono);padding:40px 32px 80px}
+h1{font:700 40px/1.05 var(--mono);letter-spacing:-.04em}
+.lede{max-width:780px;margin:14px 0 48px;color:var(--mut)}
+.concept{margin:0 0 72px}
+.concept>h2{font:700 30px/1.1 var(--mono);letter-spacing:-.03em;margin:0 0 6px}
+.concept>p{max-width:760px;color:var(--mut);margin:0 0 22px}
+.row{display:flex;gap:28px;overflow:auto;padding-bottom:12px}
+.cap{font:700 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--mut);margin:0 0 8px}
+.ph{width:390px;height:780px;flex:none;background:var(--bg);position:relative;overflow:hidden;display:flex;flex-direction:column;color:var(--cream)}
+.ic{width:24px;height:24px;flex:none;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:butt;stroke-linejoin:miter;vertical-align:middle}
+.ic.s{width:18px;height:18px}.ic.l{width:32px;height:32px}
+.c11{font:700 11px/1.3 var(--mono);letter-spacing:.16em;text-transform:uppercase}
+.mut{color:var(--mut)}.inkmut{color:#4a63a8}
+.bar{display:flex;align-items:center;gap:12px;padding:16px 20px;min-height:60px}
+.bar .sp{flex:1}
+.cream{background:var(--cream);color:var(--ink)}
+.btnbar{display:flex;align-items:center;justify-content:center;gap:12px;height:64px;background:var(--ink);color:var(--cream);font:700 15px var(--mono);letter-spacing:.14em;text-transform:uppercase}
+.btnbar.cr{background:var(--cream);color:var(--ink)}
+.icons3{display:flex;justify-content:space-around;padding:14px 0 20px}
+.icons3 span{display:grid;justify-items:center;gap:6px}
+
+/* ── A: Field ── */
+.A1 .band{padding:22px 24px;border-bottom:2px solid var(--bg)}
+.A1 .band.q{background:var(--bg2)}
+.A1 .band.hot{background:var(--cream);color:var(--ink);display:flex;gap:22px;align-items:center;min-height:150px}
+.A1 .hot .n{font:700 96px/.85 var(--mono);letter-spacing:-.06em}
+.A1 .nm{font:700 26px/1.1 var(--mono);letter-spacing:-.03em}
+.A1 .band .c11{margin-top:8px}
+.A2{background:var(--cream);color:var(--ink)}
+.A2 .q{font:700 34px/1.12 var(--mono);letter-spacing:-.04em;padding:0 24px}
+.A2 .pager{display:flex;gap:6px;margin-left:auto}.A2 .pager i{width:26px;height:6px;background:var(--ink)}.A2 .pager i.o{opacity:.25}
+.A2 .bars{margin-top:auto;padding:0 20px;display:grid;gap:10px}
+.A3 .big{font:700 60px/.95 var(--mono);letter-spacing:-.06em;padding:8px 24px 0}
+.A3 .lead{padding:12px 24px 0;font:17px/1.4 var(--mono);color:var(--mut)}
+.A3 .sum{font:700 22px/1.3 var(--mono);letter-spacing:-.02em;padding:28px 24px 0}
+.A3 .kv{padding:18px 24px 0;display:grid;gap:10px}.A3 .kv div{display:grid;grid-template-columns:92px 1fr;gap:10px;font-size:16px}
+.A3 .meters{padding:26px 24px 0;display:grid;gap:16px}
+.meter .t{display:flex;justify-content:space-between;margin-bottom:6px}
+.meter .tr{height:10px;background:var(--bg3)}.meter .tr i{display:block;height:100%;background:var(--cream)}
+.A3 .foot{margin-top:auto}
+.A3 .two{display:grid;grid-template-columns:1fr 1fr;border-top:2px solid var(--bg3)}
+.A3 .two span{display:flex;gap:10px;align-items:center;justify-content:center;height:60px}
+.A3 .two span+span{border-left:2px solid var(--bg3)}
+
+/* ── B: Inbox + timeline ── */
+.B1 .head{padding:26px 24px 8px}
+.B1 .n{font:700 112px/.8 var(--mono);letter-spacing:-.07em}
+.B1 .w{font:700 22px/1.2 var(--mono);letter-spacing:-.02em;margin-top:6px}
+.card{background:var(--cream);color:var(--ink);margin:12px 16px 0;padding:18px 18px 16px}
+.card .q{font:700 22px/1.2 var(--mono);letter-spacing:-.03em;margin:8px 0 14px}
+.card .opts{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:8px}
+.card .opts .btnbar{height:54px;font-size:13px}
+.B1 .rooms{margin-top:26px;padding:0 24px}
+.B1 .rooms .r{display:flex;align-items:baseline;justify-content:space-between;padding:14px 0;border-top:2px solid var(--bg3)}
+.B1 .rooms .r b{font:700 20px var(--mono);letter-spacing:-.02em}
+.tl{padding:6px 24px 0;position:relative}
+.tl:before{content:'';position:absolute;left:35px;top:14px;bottom:10px;width:2px;background:var(--line)}
+.tl .e{display:grid;grid-template-columns:24px 1fr;gap:18px;padding:0 0 22px;position:relative}
+.tl .dot{width:24px;height:24px;display:grid;place-items:center;background:var(--bg);position:relative;z-index:1}
+.tl .dot i{width:12px;height:12px;background:var(--cream)}
+.tl .dot.hollow i{background:var(--line)}
+.tl .dot.cur i{width:18px;height:18px}
+.tl .e b{display:block;font:700 18px/1.25 var(--mono);letter-spacing:-.02em}
+.B2 .title{font:700 36px/1 var(--mono);letter-spacing:-.05em;padding:6px 24px 0}
+.B3 .title{font:700 36px/1 var(--mono);letter-spacing:-.05em;padding:6px 24px 0}
+.B3 .now{font:700 28px/1.15 var(--mono);letter-spacing:-.04em;padding:20px 24px 24px}
+.tabs{display:grid;grid-template-columns:1fr 1fr 1fr;border-top:2px solid var(--bg3);margin-top:auto}
+.tabs span{display:grid;justify-items:center;gap:4px;padding:12px 0 16px}
+.tabs span.on{background:var(--bg2)}
+
+/* ── C: Chat ── */
+.C1 .row1{display:grid;grid-template-columns:1fr auto;gap:2px 12px;padding:18px 24px;border-bottom:2px solid var(--bg3)}
+.C1 .row1 b{font:700 22px/1.15 var(--mono);letter-spacing:-.03em}
+.C1 .row1 .snip{grid-column:1;color:var(--mut);font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.C1 .row1.hot{background:var(--cream);color:var(--ink)}.C1 .row1.hot .snip{color:#4a63a8}
+.C1 .cnt{grid-row:1/3;grid-column:2;align-self:center;font:700 40px/1 var(--mono);letter-spacing:-.05em}
+.stat{display:flex;align-items:center;gap:8px;font:700 11px var(--mono);letter-spacing:.16em;text-transform:uppercase}
+.stat i{width:10px;height:10px;background:var(--cream)}.stat.q i{background:var(--cream)}.stat.w i{background:var(--mut)}
+.pin{margin:0 16px;padding:12px 14px;background:var(--bg2);display:flex;gap:12px;align-items:flex-start;font-size:15px;line-height:1.35}
+.msgs{flex:1;padding:14px 16px 0;display:flex;flex-direction:column;gap:12px;overflow:hidden}
+.m{max-width:88%}
+.m .who{font:700 11px var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut);margin-bottom:4px}
+.m .t{padding:12px 14px;background:var(--bg2);font-size:16px;line-height:1.4}
+.m.chair .t{border-left:4px solid var(--cream)}
+.m.you{align-self:flex-end}.m.you .t{background:var(--cream);color:var(--ink)}
+.m.ask{max-width:100%}.m.ask .t{background:var(--cream);color:var(--ink);font-weight:700;font-size:19px;line-height:1.25}
+.m.ask .opts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}
+.m.ask .opts .btnbar{height:52px;font-size:13px}
+.m.auto{font:13px var(--mono);color:var(--mut);display:flex;gap:8px;align-items:center}
+.comp{display:flex;align-items:center;gap:6px;padding:10px 12px 18px;background:var(--bg3)}
+.comp .in{flex:1;height:50px;background:var(--bg);padding:13px 14px;color:var(--mut)}
+.comp .send{width:50px;height:50px;display:grid;place-items:center;background:var(--cream);color:var(--ink)}
+.note{max-width:780px;color:var(--mut);margin:10px 0 0}
+</style></head><body>
+<!--ICONS-->
+<h1>Patch Parliament — start again</h1>
+<p class="lede">What went wrong in v1–v5: every version kept the same text page and added decoration (seats with initials, tempo bars, boxed icons) that tells you nothing. This board starts from what the person actually does — <b>1. find out whether anything needs me · 2. answer it · 3. glance at where things stand · 4. rarely, control the observer</b> — and gives each job one bold, unmistakable shape. Rules for all three: one typeface (Courier Prime) at four sizes only, the screen's <b>colour is the state</b> (cream field = needs you), icons only for universal actions (back, send, close, reply, play/pause/stop, add), no outlines, no decorative graphics. Phone first; desktop is the same screen in a split view. Dark shown; light is the same with the tokens swapped.</p>
+
+<!-- ═════════ A ═════════ -->
+<section class="concept"><h2>A · Field — the state is the screen</h2>
+<p>The question you have to answer takes over the whole screen as a cream field; calm rooms are navy with one giant word. Nothing else competes. Best for “glance and act”.</p>
+<div class="row">
+<div><div class="cap">Rooms</div><div class="ph A1">
+ <div class="bar"><span class="c11 mut">Patch Parliament</span><span class="sp"></span><svg class="ic"><use href="#i-plus"/></svg></div>
+ <div class="band hot"><div class="n">2</div><div><div class="nm">Release council</div><div class="c11">questions for you</div></div></div>
+ <div class="band q"><div class="nm">Docs sweep</div><div class="c11 mut">Observer off</div></div>
+ <div class="band q"><div class="nm">Billing audit</div><div class="c11 mut">Read-only copy</div></div>
+</div></div>
+<div><div class="cap">Room · something needs you</div><div class="ph A2">
+ <div class="bar"><svg class="ic"><use href="#i-back"/></svg><span class="c11">Release council</span><span class="pager"><i></i><i class="o"></i></span></div>
+ <div class="c11" style="padding:34px 24px 14px">Scout asks · 3 min</div>
+ <div class="q">Ship the unsigned fallback if notarisation is late?</div>
+ <div class="bars"><div class="btnbar">Wait</div><div class="btnbar">Ship unsigned</div>
+  <div class="icons3" style="padding:12px 0 20px"><span><svg class="ic"><use href="#i-reply"/></svg><span class="c11">Reply</span></span><span><svg class="ic"><use href="#i-x"/></svg><span class="c11">Dismiss</span></span><span><svg class="ic"><use href="#i-jump"/></svg><span class="c11">Message</span></span></div></div>
+</div></div>
+<div><div class="cap">Room · calm</div><div class="ph A3">
+ <div class="bar"><svg class="ic"><use href="#i-back"/></svg><span class="c11">Release council</span></div>
+ <div class="big">WORKING</div>
+ <div class="lead">Waiting on 2 running cards.</div>
+ <div class="sum">The council agreed to ship the signed build on Friday.</div>
+ <div class="kv"><div><span class="c11 mut">Decided</span><span>Ship Friday, signed build only.</span></div><div><span class="c11 mut">Open</span><span>Rollback rehearsal not logged.</span></div></div>
+ <div class="meters"><div class="meter"><div class="t"><span class="c11 mut">Rounds</span><b>7 / 20</b></div><div class="tr"><i style="width:35%"></i></div></div><div class="meter"><div class="t"><span class="c11 mut">Cards</span><b>1 / 3</b></div><div class="tr"><i style="width:33%"></i></div></div></div>
+ <div class="foot"><div class="btnbar cr"><svg class="ic"><use href="#i-pause"/></svg>Pause</div><div class="two"><span><svg class="ic"><use href="#i-chat"/></svg><span class="c11">Chat 9</span></span><span><svg class="ic"><use href="#i-eye"/></svg><span class="c11">Observer</span></span></div></div>
+</div></div>
+</div></section>
+
+<!-- ═════════ B ═════════ -->
+<section class="concept"><h2>B · Inbox + timeline — decisions first, rooms second</h2>
+<p>Home is not a list of rooms but the list of decisions waiting for you, across all rooms, each answerable right there. Inside a room the “summary” becomes a timeline of what happened, newest first. Best if you run several councils at once.</p>
+<div class="row">
+<div><div class="cap">Home = inbox</div><div class="ph B1">
+ <div class="head"><div class="n">2</div><div class="w">waiting for you</div></div>
+ <div class="card"><div class="c11 inkmut">Release council · Scout · 3 min</div><div class="q">Ship the unsigned fallback if notarisation is late?</div><div class="opts"><div class="btnbar">Wait</div><div class="btnbar">Ship unsigned</div></div></div>
+ <div class="card"><div class="c11 inkmut">Release council · Forge · 1 min</div><div class="q">May Forge swap the updater feed after the rehearsal?</div><div class="opts"><div class="btnbar">Reply</div><div class="btnbar" style="flex:none;width:54px;background:transparent;color:var(--ink)"><svg class="ic"><use href="#i-x"/></svg></div></div></div>
+ <div class="rooms"><div class="c11 mut" style="margin-bottom:6px">Rooms</div><div class="r"><b>Release council</b><span class="mut">2 asks</span></div><div class="r"><b>Docs sweep</b><span class="mut">off</span></div><div class="r"><b>Billing audit</b><span class="mut">copy</span></div></div>
+</div></div>
+<div><div class="cap">Room · needs you</div><div class="ph B2">
+ <div class="bar"><svg class="ic"><use href="#i-back"/></svg><span class="sp"></span><svg class="ic"><use href="#i-eye"/></svg></div>
+ <div class="title">Release council</div>
+ <div class="card" style="margin-top:18px"><div class="c11 inkmut">Scout asks · 3 min</div><div class="q">Ship the unsigned fallback if notarisation is late?</div><div class="opts"><div class="btnbar">Wait</div><div class="btnbar">Ship unsigned</div></div></div>
+ <div class="card" style="padding:14px 18px"><div class="c11 inkmut">+ 1 more question</div></div>
+ <div class="c11 mut" style="padding:28px 24px 14px">Timeline</div>
+ <div class="tl"><div class="e"><span class="dot cur"><i></i></span><div><b>Waiting on you</b><span class="mut">now</span></div></div>
+  <div class="e"><span class="dot"><i></i></span><div><b>Chair: GREEN — go ahead</b><span class="mut">12 min ago</span></div></div>
+  <div class="e"><span class="dot hollow"><i></i></span><div><b>Round 7 sent</b><span class="mut">18:41</span></div></div></div>
+ <div class="tabs"><span><svg class="ic"><use href="#i-list"/></svg><span class="c11">Room</span></span><span><svg class="ic"><use href="#i-chat"/></svg><span class="c11">Chat</span></span><span><svg class="ic"><use href="#i-eye"/></svg><span class="c11">Observer</span></span></div>
+</div></div>
+<div><div class="cap">Room · calm</div><div class="ph B3">
+ <div class="bar"><svg class="ic"><use href="#i-back"/></svg><span class="sp"></span><svg class="ic"><use href="#i-pause"/></svg></div>
+ <div class="title">Release council</div>
+ <div class="now">Working. Waiting on 2 of 3 cards.</div>
+ <div class="tl"><div class="e"><span class="dot cur"><i></i></span><div><b>Chair: GREEN — ship the signed build Friday</b><span class="mut">12 min ago</span></div></div>
+  <div class="e"><span class="dot"><i></i></span><div><b>Cards finished, round 7 sent</b><span class="mut">18:41</span></div></div>
+  <div class="e"><span class="dot"><i></i></span><div><b>Forge: notarisation submitted</b><span class="mut">14:48</span></div></div>
+  <div class="e"><span class="dot hollow"><i></i></span><div><b>Chair: YELLOW — not yet</b><span class="mut">14:06</span></div></div></div>
+ <div class="tabs"><span class="on"><svg class="ic"><use href="#i-list"/></svg><span class="c11">Room</span></span><span><svg class="ic"><use href="#i-chat"/></svg><span class="c11">Chat</span></span><span><svg class="ic"><use href="#i-eye"/></svg><span class="c11">Observer</span></span></div>
+</div></div>
+</div></section>
+
+<!-- ═════════ C ═════════ -->
+<section class="concept"><h2>C · Chat — the room is a conversation</h2>
+<p>The room is the conversation, because that is what it is. The question appears as the last message with its answer buttons under it; the Chair's summary is one pinned line; the state is a small label in the bar. The composer is always at the bottom. Most familiar; least new to learn.</p>
+<div class="row">
+<div><div class="cap">Rooms</div><div class="ph C1">
+ <div class="bar"><span class="c11 mut">Patch Parliament</span><span class="sp"></span><svg class="ic"><use href="#i-plus"/></svg></div>
+ <div class="row1 hot"><b>Release council</b><span class="cnt">2</span><span class="snip">Scout: one thing only you can decide…</span></div>
+ <div class="row1"><b>Docs sweep</b><span class="c11 mut" style="align-self:center">09:20</span><span class="snip">Scribe: Found 6 stale commands…</span></div>
+ <div class="row1"><b>Billing audit</b><span class="c11 mut" style="align-self:center">copy</span><span class="snip">Auditor: I will hold the report…</span></div>
+</div></div>
+<div><div class="cap">Room · needs you</div><div class="ph C2">
+ <div class="bar" style="padding-bottom:6px"><svg class="ic"><use href="#i-back"/></svg><div><b style="font:700 20px var(--mono);letter-spacing:-.03em">Release council</b><div class="stat q"><i></i>2 questions</div></div><span class="sp"></span><svg class="ic"><use href="#i-eye"/></svg></div>
+ <div class="pin"><svg class="ic s" style="margin-top:2px"><use href="#i-check"/></svg><span><b>GREEN</b> Ship the signed build Friday. Open: rollback rehearsal.</span></div>
+ <div class="msgs">
+  <div class="m chair"><div class="who">Chair · 15:22</div><div class="t">Friday stands if notarisation passes and the rollback rehearsal is logged.</div></div>
+  <div class="m auto"><svg class="ic s"><use href="#i-rounds"/></svg>Round 7 sent · 18:41</div>
+  <div class="m ask"><div class="who">Scout asks you · 3 min</div><div class="t">Ship the unsigned fallback if notarisation is late?</div><div class="opts"><div class="btnbar cr">Wait</div><div class="btnbar cr">Ship unsigned</div></div></div>
+ </div>
+ <div class="comp"><div class="in">Write to the room…</div><div class="send"><svg class="ic"><use href="#i-send"/></svg></div></div>
+</div></div>
+<div><div class="cap">Room · calm</div><div class="ph C3">
+ <div class="bar" style="padding-bottom:6px"><svg class="ic"><use href="#i-back"/></svg><div><b style="font:700 20px var(--mono);letter-spacing:-.03em">Release council</b><div class="stat w"><i></i>Working · 1 of 3 cards</div></div><span class="sp"></span><svg class="ic"><use href="#i-pause"/></svg><svg class="ic"><use href="#i-eye"/></svg></div>
+ <div class="pin"><svg class="ic s" style="margin-top:2px"><use href="#i-check"/></svg><span><b>GREEN</b> Ship the signed build Friday. Open: rollback rehearsal.</span></div>
+ <div class="msgs">
+  <div class="m"><div class="who">Forge · 14:48</div><div class="t">Notarisation submitted for build 412.</div></div>
+  <div class="m"><div class="who">Execution Manager · 15:10</div><div class="t">Release notes drafted. Waiting on the rollback rehearsal.</div></div>
+  <div class="m chair"><div class="who">Chair · 15:22</div><div class="t">GREEN — go ahead with the signed build.</div></div>
+  <div class="m you"><div class="who">You · 15:40</div><div class="t">Good. Log the rehearsal when done.</div></div>
+ </div>
+ <div class="comp"><div class="in">Write to the room…</div><div class="send"><svg class="ic"><use href="#i-send"/></svg></div></div>
+</div></div>
+</div></section>
+<p class="note">All three keep every behaviour of the app (states, rules, ids); only the presentation differs. Pick one (or mix: e.g. A's field for needs-you inside C's chat) and I rebuild the interactive prototype on it, then re-run the same 109-check suite.</p>
+</body></html>
