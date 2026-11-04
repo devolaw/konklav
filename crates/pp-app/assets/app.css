@@ -209,3 +209,66 @@ select:focus,input[type=text]:focus,textarea:focus{outline:none;border-color:var
 @container app (min-width:700px){.sheet{border-bottom:2px solid var(--acc);padding-bottom:28px}}
 .sheet h2{font:700 30px/1.1 var(--mono);letter-spacing:-.03em;margin:0 0 12px}
 .sheet ul{padding-left:20px;margin:10px 0 18px}.sheet li{margin:6px 0}
+
+/* ───────────── motion ─────────────
+   Rules: it explains a change, never decorates. Transform/opacity/clip-path only (no shadow, no blur, no bounce).
+   120 ms = feedback, 200–260 ms = something arrived, 320 ms = the app needs you. Entrances only: a node that
+   leaves is simply gone. prefers-reduced-motion switches every bit of it off (last block). */
+:root{--ease:cubic-bezier(.2,.7,.2,1);--t-fast:.12s;--t:.2s;--t-slow:.32s}
+
+@keyframes rise{from{opacity:0;transform:translateY(10px)}}
+@keyframes drop{from{opacity:0;transform:translateY(-12px)}}
+@keyframes fade{from{opacity:0}}
+@keyframes swap{from{opacity:0;transform:translateY(6px)}}
+@keyframes wipe{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes sheet-up{from{transform:translateY(100%)}}
+@keyframes flash{from{background:var(--acc);color:var(--accfg)}}
+@keyframes tick{from{transform:rotate(-45deg) translate(1px,-1px) scale(0)}to{transform:rotate(-45deg) translate(1px,-1px) scale(1)}}
+
+/* feedback: hover, press, selection */
+.btn,.linkbtn,.back,.room,.navrow,.newrow,.switch .box{transition:background-color var(--t-fast),color var(--t-fast),border-color var(--t-fast),filter var(--t-fast),transform .08s}
+.btn:active,.navrow:active,.newrow:active{transform:translateY(1px)}
+.room:active{transform:none;background:var(--soft)}
+.navrow::after{transition:transform var(--t) var(--ease)}
+.navrow:hover::after{transform:translateX(6px)}
+.room{transition:background-color var(--t-fast),border-color var(--t) var(--ease),color var(--t-fast)}
+.switch[aria-checked=true] .box::after{animation:tick var(--t-fast) var(--ease)}
+
+/* a new room or page arrives: the page node is re-created (keyed), so its children come in one after another */
+.page>*{animation:rise var(--t) var(--ease) backwards}
+.page>*:nth-child(2){animation-delay:40ms}
+.page>*:nth-child(3){animation-delay:80ms}
+.page>*:nth-child(4){animation-delay:120ms}
+.page>*:nth-child(n+5){animation-delay:160ms}
+.stack>*{animation:rise var(--t) var(--ease) backwards}
+.stack>*:nth-child(2){animation-delay:40ms}
+.stack>*:nth-child(3){animation-delay:80ms}
+.stack>*:nth-child(4){animation-delay:120ms}
+.stack>*:nth-child(n+5){animation-delay:160ms}
+
+/* the state changed by itself: the sentence and the room-list blurb are keyed by it, so they re-enter */
+.sentence,.room .st{animation:swap var(--t) var(--ease) backwards}
+
+/* something needs you: the solid block is wiped in, bordered alerts come in a beat slower */
+.stack>.hot,.stack>.alert{animation:wipe var(--t-slow) var(--ease) backwards}
+.room.hot{animation:wipe var(--t-slow) var(--ease) backwards}
+
+/* messages and results from the app */
+.noticebar{animation:flash var(--t-slow) var(--ease),drop var(--t) var(--ease)}
+.gbanner{animation:drop var(--t) var(--ease)}
+.rooms li{animation:rise var(--t) var(--ease) backwards}
+.rooms li:nth-child(2){animation-delay:30ms}.rooms li:nth-child(3){animation-delay:60ms}.rooms li:nth-child(4){animation-delay:90ms}
+.rooms li:nth-child(5){animation-delay:120ms}.rooms li:nth-child(n+6){animation-delay:150ms}
+.log>.msg:nth-child(-n+8){animation:rise var(--t) var(--ease) backwards}
+.newmark{animation:wipe var(--t-slow) var(--ease) backwards}
+details.disc[open]>.rows{animation:rise var(--t) var(--ease)}
+
+/* sheets: the scrim fades, the sheet rises from the edge (phone) or from just below (wide) */
+.scrim{animation:fade var(--t-fast) linear}
+.sheet{animation:sheet-up .26s var(--ease)}
+@container app (min-width:700px){.sheet{animation:rise .22s var(--ease)}}
+
+/* the Hermes loading dots are the only loop in the app */
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}

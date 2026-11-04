@@ -157,9 +157,12 @@ pub fn default_chair(members: &[(String, String)]) -> String {
 fn NoticeBar(notice: Option<String>, on_dismiss: EventHandler<()>) -> Element {
     rsx! {
         if let Some(n) = notice {
-            div { class: "noticebar", id: "notice", role: "status",
-                span { "{n}" }
-                button { class: "linkbtn", id: "notice-dismiss", onclick: move |_| on_dismiss.call(()), "Dismiss" }
+            // keyed by its text: a new message is a new node, so it arrives (flash + drop) instead of changing silently
+            for k in [n.clone()] {
+                div { key: "{k}", class: "noticebar", id: "notice", role: "status",
+                    span { "{n}" }
+                    button { class: "linkbtn", id: "notice-dismiss", onclick: move |_| on_dismiss.call(()), "Dismiss" }
+                }
             }
         }
     }
@@ -627,6 +630,8 @@ pub fn View(props: ViewProps) -> Element {
     };
 
     let draft = props.draft.clone();
+    // a new room or a new page is a new node, so its entrance plays (a restyle alone never would)
+    let page_key = format!("{}-{:?}", props.selected.clone().unwrap_or_default(), page);
     let conn = matches!(props.rail, Rail::Starting | Rail::Failed(_)) || groups.is_empty();
     let view = if conn && props.form.is_none() { "conn" } else if props.selected.is_some() || props.form.is_some() { "room" } else { "home" };
 
@@ -658,7 +663,7 @@ pub fn View(props: ViewProps) -> Element {
                                             li { key: "{g.key}", class: "item", onclick: { let k = g.key.clone(); move |_| props.on_select.call(k.clone()) },
                                                 button { class: format!("room{}{}", if open { " sel" } else { "" }, if hot { " hot" } else { "" }), title: "{g.name}",
                                                     span { class: "nm", "{g.name}" }
-                                                    span { class: "st", "{label}" }
+                                                    for k in [label.clone()] { span { key: "{k}", class: "st", "{label}" } }
                                                 }
                                             }
                                         }
@@ -710,116 +715,122 @@ pub fn View(props: ViewProps) -> Element {
                             }
                             div { class: "scroll", div { class: "wrap",
                                 NoticeBar { notice: props.notice.clone(), on_dismiss: props.on_dismiss_notice }
-                                match page {
-                                    Page::Transcript => rsx! { TranscriptPage { room_name: room_name.clone(), pane: props.pane.clone(), read: props.read.clone(), hosted: is_hosted, expanded, on_back: move |_| go.call(Page::Room), on_mark_read: props.on_mark_read } },
-                                    Page::Observer if is_hosted && pane_kind == PaneKind::Ready && props.observer.is_some() => rsx! {
-                                        ObserverPage {
-                                            room_name: room_name.clone(), o: props.observer.clone().unwrap_or_default(), read: props.read.clone(), engine_down: offline,
-                                            adopt_text, arming, remove: props.remove.clone(), notice_for_nothing: (),
-                                            on_back: move |_| go.call(Page::Room),
-                                            on_pause: props.on_pause, on_refresh: props.on_refresh, on_stop: props.on_stop, on_adopt: props.on_adopt,
-                                            on_remove_open: props.on_remove_open, on_jump,
-                                        }
-                                    },
-                                    _ => rsx! {
-                                        // ───── the room page ─────
-                                        if is_mirror { span { class: "tag", "Read-only" } }
-                                        else if is_hosted && props.observer.as_ref().is_some_and(|o| !o.sends_on) && ph != Phase::Loading { span { class: "tag posting", "Posting off" } }
-                                        div { id: "statusbar",
-                                            h1 { class: "title", "{room_name}" }
-                                            p { class: "sentence", id: "stat-line", {sentence(ph, props.observer.as_ref(), asks, omitted, props.read.as_ref().and_then(|r| r.quiet_secs))} }
-                                        }
-                                        if let Pane::Failed(e) = &props.pane { p { class: "err", style: "margin-top:18px", "{e}" } }
-                                        if pane_kind == PaneKind::Ready && !offline && ph != Phase::Loading && (is_mirror || props.observer.is_some()) {
-                                            if let Some((id, label)) = phase::primary(ph, props.observer.as_ref().is_some_and(|o| o.has_record)) {
-                                                div { class: "btns hact", style: "margin-top:26px",
-                                                    if id == "arm" { button { class: "btn pri", id: "arm", onclick: move |_| arming.set(true), "{label}" } }
-                                                    else if id == "pause" { button { class: "btn pri", id: "pause", onclick: move |_| props.on_pause.call(()), "{label}" } }
-                                                    else { button { class: "btn pri", id: "import-room", onclick: move |_| props.on_import.call(()), "{label}" } }
+                                for k in [page_key.clone()] {
+    div { key: "{k}", class: "page",
+                                        match page {
+                                            Page::Transcript => rsx! { TranscriptPage { room_name: room_name.clone(), pane: props.pane.clone(), read: props.read.clone(), hosted: is_hosted, expanded, on_back: move |_| go.call(Page::Room), on_mark_read: props.on_mark_read } },
+                                            Page::Observer if is_hosted && pane_kind == PaneKind::Ready && props.observer.is_some() => rsx! {
+                                                ObserverPage {
+                                                    room_name: room_name.clone(), o: props.observer.clone().unwrap_or_default(), read: props.read.clone(), engine_down: offline,
+                                                    adopt_text, arming, remove: props.remove.clone(), notice_for_nothing: (),
+                                                    on_back: move |_| go.call(Page::Room),
+                                                    on_pause: props.on_pause, on_refresh: props.on_refresh, on_stop: props.on_stop, on_adopt: props.on_adopt,
+                                                    on_remove_open: props.on_remove_open, on_jump,
                                                 }
+                                            },
+                                            _ => rsx! {
+                                                // ───── the room page ─────
+                                                if is_mirror { span { class: "tag", "Read-only" } }
+                                                else if is_hosted && props.observer.as_ref().is_some_and(|o| !o.sends_on) && ph != Phase::Loading { span { class: "tag posting", "Posting off" } }
+                                                div { id: "statusbar",
+                                                    h1 { class: "title", "{room_name}" }
+                                                    for k in [format!("{ph:?}")] {
+                                                p { key: "{k}", class: "sentence", id: "stat-line", {sentence(ph, props.observer.as_ref(), asks, omitted, props.read.as_ref().and_then(|r| r.quiet_secs))} }
                                             }
-                                        }
-                                        if pane_kind == PaneKind::Ready && ph != Phase::Loading {
-                                            div { class: "stack",
-                                                if is_hosted {
-                                                    StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: can_reply, msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
-                                                    if props.observer.as_ref().is_some_and(|o| o.armed && o.ownership_unverified) {
-                                                        section { class: "alert dash", id: "owner-unverified",
-                                                            div { class: "lbl", "Decisions are held" }
-                                                            h3 { "Another Patch Parliament process may own decisions." }
-                                                            p { "This app only reads this room until that is sorted out. Nothing will be sent automatically." }
+                                                }
+                                                if let Pane::Failed(e) = &props.pane { p { class: "err", style: "margin-top:18px", "{e}" } }
+                                                if pane_kind == PaneKind::Ready && !offline && ph != Phase::Loading && (is_mirror || props.observer.is_some()) {
+                                                    if let Some((id, label)) = phase::primary(ph, props.observer.as_ref().is_some_and(|o| o.has_record)) {
+                                                        div { class: "btns hact", style: "margin-top:26px",
+                                                            if id == "arm" { button { class: "btn pri", id: "arm", onclick: move |_| arming.set(true), "{label}" } }
+                                                            else if id == "pause" { button { class: "btn pri", id: "pause", onclick: move |_| props.on_pause.call(()), "{label}" } }
+                                                            else { button { class: "btn pri", id: "import-room", onclick: move |_| props.on_import.call(()), "{label}" } }
                                                         }
                                                     }
-                                                    MemberTroubleCard { trouble: props.observer.as_ref().map(|o| o.member_trouble.clone()).unwrap_or_default(), held: props.observer.as_ref().is_some_and(|o| o.armed && o.trouble_held), on_resume: props.on_resume_members }
-                                                    if let Some(r) = props.read.clone() {
-                                                        NeedsYou { read: r, can_reply, on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
-                                                    }
-                                                    StuckWorkCard { stuck: props.observer.as_ref().map(|o| o.stuck_work.clone()).unwrap_or_default(), msg: props.release_msg.clone(), on_release: props.on_release_card }
-                                                    if let Some(o) = props.observer.clone().filter(|o| o.armed && (o.limit_hit || o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c))) {
-                                                        section { class: "alert", id: "rounds-block",
-                                                            div { class: "lbl", "Round allowance" }
-                                                            h3 { "{o.rounds_used} of {o.rounds_cap.unwrap_or(0)} follow-up rounds used." }
-                                                            p { "The app won't start more rounds on its own." }
-                                                            if o.sends_on && !offline {
-                                                                div { class: "btns",
-                                                                    button { class: "btn pri", id: "rounds-continue", title: "Allow more follow-up rounds; nothing is sent by pressing this", onclick: move |_| props.on_continue.call(()), span { id: "continue-rounds", "Allow +{o.continue_by} more" } }
+                                                }
+                                                if pane_kind == PaneKind::Ready && ph != Phase::Loading {
+                                                    div { class: "stack",
+                                                        if is_hosted {
+                                                            StalledCard { stalled: props.stalled.clone(), ignored: props.observer.as_ref().map(|o| o.native_ignored.clone()).unwrap_or_default(), sends_on: can_reply, msg: props.stalled_msg.clone(), on_retry: props.on_retry_task, on_ignore: props.on_ignore_task }
+                                                            if props.observer.as_ref().is_some_and(|o| o.armed && o.ownership_unverified) {
+                                                                section { class: "alert dash", id: "owner-unverified",
+                                                                    div { class: "lbl", "Decisions are held" }
+                                                                    h3 { "Another Patch Parliament process may own decisions." }
+                                                                    p { "This app only reads this room until that is sorted out. Nothing will be sent automatically." }
                                                                 }
-                                                            } else { p { class: "mut small", "Posting is off, so the allowance can't be raised here." } }
-                                                        }
-                                                    }
-                                                    if let Some(r) = props.read.clone() {
-                                                        BriefingPanel { read: r.clone(), observer: props.observer.clone(), held, msg: props.briefing_msg.clone(), on_ask: props.on_request_briefing, on_jump }
-                                                        if let Some(v) = r.verdicts.first().cloned() {
-                                                            div { class: "verdictline", id: "verdictline",
-                                                                span { class: "lbl", style: "display:inline;margin-right:8px", "Chair's latest verdict" }
-                                                                span { class: format!("chip v-{}{}", v.kind.to_lowercase(), if v.kind == "GREEN" { " solid" } else { " dash" }), "{v.kind}" }
-                                                                " {v.detail} "
-                                                                span { class: "mut", "· {v.who}, {v.when} ago " }
-                                                                button { class: "linkbtn", onclick: { let s = v.seq; move |_| on_jump.call(s) }, "Show" }
+                                                            }
+                                                            MemberTroubleCard { trouble: props.observer.as_ref().map(|o| o.member_trouble.clone()).unwrap_or_default(), held: props.observer.as_ref().is_some_and(|o| o.armed && o.trouble_held), on_resume: props.on_resume_members }
+                                                            if let Some(r) = props.read.clone() {
+                                                                NeedsYou { read: r, can_reply, on_reply: props.on_reply, on_send: props.on_send, on_dismiss: props.on_dismiss, on_jump }
+                                                            }
+                                                            StuckWorkCard { stuck: props.observer.as_ref().map(|o| o.stuck_work.clone()).unwrap_or_default(), msg: props.release_msg.clone(), on_release: props.on_release_card }
+                                                            if let Some(o) = props.observer.clone().filter(|o| o.armed && (o.limit_hit || o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c))) {
+                                                                section { class: "alert", id: "rounds-block",
+                                                                    div { class: "lbl", "Round allowance" }
+                                                                    h3 { "{o.rounds_used} of {o.rounds_cap.unwrap_or(0)} follow-up rounds used." }
+                                                                    p { "The app won't start more rounds on its own." }
+                                                                    if o.sends_on && !offline {
+                                                                        div { class: "btns",
+                                                                            button { class: "btn pri", id: "rounds-continue", title: "Allow more follow-up rounds; nothing is sent by pressing this", onclick: move |_| props.on_continue.call(()), span { id: "continue-rounds", "Allow +{o.continue_by} more" } }
+                                                                        }
+                                                                    } else { p { class: "mut small", "Posting is off, so the allowance can't be raised here." } }
+                                                                }
+                                                            }
+                                                            if let Some(r) = props.read.clone() {
+                                                                BriefingPanel { read: r.clone(), observer: props.observer.clone(), held, msg: props.briefing_msg.clone(), on_ask: props.on_request_briefing, on_jump }
+                                                                if let Some(v) = r.verdicts.first().cloned() {
+                                                                    div { class: "verdictline", id: "verdictline",
+                                                                        span { class: "lbl", style: "display:inline;margin-right:8px", "Chair's latest verdict" }
+                                                                        span { class: format!("chip v-{}{}", v.kind.to_lowercase(), if v.kind == "GREEN" { " solid" } else { " dash" }), "{v.kind}" }
+                                                                        " {v.detail} "
+                                                                        span { class: "mut", "· {v.who}, {v.when} ago " }
+                                                                        button { class: "linkbtn", onclick: { let s = v.seq; move |_| on_jump.call(s) }, "Show" }
+                                                                    }
+                                                                }
+                                                                if let Some(c) = r.chair.clone() {
+                                                                    div { class: "line", id: "chair-line", if r.chair_inferred { "Chair: {c} (guessed from who issues GREEN/BLOCK verdicts)" } else { "Chair: {c}" } }
+                                                                }
+                                                                if r.unread_messages > 0 && r.hosted {
+                                                                    div { class: "unread",
+                                                                        span { class: "chip solid", id: "unread", "{r.unread_messages} new" }
+                                                                        span { class: "mut small", "≈{r.unread_words} words from the council since you last looked" }
+                                                                        button { class: "linkbtn", id: "mark-read", onclick: move |_| props.on_mark_read.call(()), "Mark all read" }
+                                                                    }
+                                                                }
+                                                            }
+                                                            if let Some(o) = props.observer.clone().filter(|o| o.armed) {
+                                                                div { class: "line", id: "rounds-line",
+                                                                    match o.rounds_cap {
+                                                                        Some(c) => rsx! { "Follow-up rounds the app may send: {o.rounds_used} of {c} used" },
+                                                                        None => rsx! { "Follow-up rounds sent by the app: {o.rounds_used} (no limit)" },
+                                                                    }
+                                                                    if o.cards_total > 0 { " · {o.cards_running} of {o.cards_total} cards running" }
+                                                                }
                                                             }
                                                         }
-                                                        if let Some(c) = r.chair.clone() {
-                                                            div { class: "line", id: "chair-line", if r.chair_inferred { "Chair: {c} (guessed from who issues GREEN/BLOCK verdicts)" } else { "Chair: {c}" } }
+                                                        nav { class: "nav",
+                                                            button { class: "navrow", id: "open-transcript", onclick: move |_| go.call(Page::Transcript),
+                                                                span { class: "l", b { "Transcript" } span { class: "r",
+                                                                    {match &props.pane { Pane::Ready { lines, .. } => plural(lines.len(), "message"), _ => String::new() }}
+                                                                    if let Some(r) = props.read.as_ref().filter(|r| r.hosted && r.unread_messages > 0) { " · " em { "{r.unread_messages} new" } }
+                                                                }
+                            } }
                                                         }
-                                                        if r.unread_messages > 0 && r.hosted {
-                                                            div { class: "unread",
-                                                                span { class: "chip solid", id: "unread", "{r.unread_messages} new" }
-                                                                span { class: "mut small", "≈{r.unread_words} words from the council since you last looked" }
-                                                                button { class: "linkbtn", id: "mark-read", onclick: move |_| props.on_mark_read.call(()), "Mark all read" }
-                                                            }
-                                                        }
-                                                    }
-                                                    if let Some(o) = props.observer.clone().filter(|o| o.armed) {
-                                                        div { class: "line", id: "rounds-line",
-                                                            match o.rounds_cap {
-                                                                Some(c) => rsx! { "Follow-up rounds the app may send: {o.rounds_used} of {c} used" },
-                                                                None => rsx! { "Follow-up rounds sent by the app: {o.rounds_used} (no limit)" },
-                                                            }
-                                                            if o.cards_total > 0 { " · {o.cards_running} of {o.cards_total} cards running" }
-                                                        }
-                                                    }
-                                                }
-                                                nav { class: "nav",
-                                                    button { class: "navrow", id: "open-transcript", onclick: move |_| go.call(Page::Transcript),
-                                                        span { class: "l", b { "Transcript" } span { class: "r",
-                                                            {match &props.pane { Pane::Ready { lines, .. } => plural(lines.len(), "message"), _ => String::new() }}
-                                                            if let Some(r) = props.read.as_ref().filter(|r| r.hosted && r.unread_messages > 0) { " · " em { "{r.unread_messages} new" } }
-                                                        } }
-                                                    }
-                                                    if is_hosted {
-                                                        if let Some(o) = props.observer.clone() {
-                                                            button { class: "navrow", id: "open-observer", onclick: move |_| go.call(Page::Observer),
-                                                                span { class: "l", b { "Observer" } span { class: "r",
-                                                                    "{observer_word(&o)}{posting_word(&o)}"
-                                                                    if o.needs_look { " · " em { "needs a look" } }
-                                                                } }
+                                                        if is_hosted {
+                                                            if let Some(o) = props.observer.clone() {
+                                                                button { class: "navrow", id: "open-observer", onclick: move |_| go.call(Page::Observer),
+                                                                    span { class: "l", b { "Observer" } span { class: "r",
+                                                                        "{observer_word(&o)}{posting_word(&o)}"
+                                                                        if o.needs_look { " · " em { "needs a look" } }
+                                                                    } }
+                                                                }
                                                             }
                                                         }
                                                     }
                                                 }
                                             }
-                                        }
-                                    },
+                                        },
+                                    }
                                 }
                             } }
                             if sends_on && page != Page::Observer {
@@ -1682,6 +1693,48 @@ pub mod tests {
         TEST_REMOVE.with(|r| *r.borrow_mut() = Some(RemoveForm { room_id: "pp-a-1".into(), name: "Alpha".into(), members: 6, messages: 40, armed: true, cards_running: 1, sends_on: true, typed: String::new(), busy: false, error: None }));
         put("remove", observer_page(lines.clone(), Some(read), obs(false)));
         TEST_REMOVE.with(|r| *r.borrow_mut() = None);
+    }
+
+    /// The motion system is a stylesheet contract: every animation exists, only cheap properties move,
+    /// nothing is long except the loading dots, and reduced-motion switches all of it off.
+    #[test]
+    fn motion_is_defined_cheap_short_and_switched_off_for_reduced_motion() {
+        let css = include_str!("../assets/app.css");
+        let defined: Vec<&str> = css.split("@keyframes ").skip(1).filter_map(|r| r.split(['{', ' ']).next()).collect();
+        assert!(defined.len() >= 8, "{defined:?}");
+        // every `animation:` / `animation-name:` value names a defined keyframe (or none)
+        for decl in css.split("animation:").skip(1) {
+            let first = decl.trim_start().split([' ', ';', '}', ',', '!']).next().unwrap();
+            assert!(first == "none" || defined.contains(&first), "unknown keyframes '{first}'");
+        }
+        // the reduced-motion block turns animation and transition off for everything
+        let rm = css.split("prefers-reduced-motion:reduce").nth(1).expect("reduced-motion block");
+        assert!(rm.contains("animation:none!important") && rm.contains("transition:none!important"));
+        // design rule: no shadows or blurs (the select chevron's hard-stop gradient is a drawing, not a fade)
+        for bad in ["box-shadow", "text-shadow", "blur("] {
+            assert!(!css.contains(bad), "{bad} is not part of the style");
+        }
+        // keyframes only move transform / opacity / clip-path / colours
+        for kf in css.split("@keyframes ").skip(1) {
+            let body = kf.lines().next().unwrap();
+            for prop in ["width", "height", "top:", "left:", "margin", "padding"] {
+                assert!(!body.contains(prop), "keyframes must not animate {prop}: {body}");
+            }
+        }
+        // durations: tokens are 0.12 / 0.2 / 0.32 s; the only 1+ s animation is the loading loop
+        assert!(css.contains("--t-fast:.12s") && css.contains("--t:.2s") && css.contains("--t-slow:.32s"));
+        let long: Vec<&str> = css.lines().filter(|l| l.contains("animation:") && (l.contains(" 1.2s") || l.contains(" 1s") || l.contains(" 2s"))).collect();
+        assert!(long.len() == 1 && long[0].contains("pulse"), "{long:?}");
+    }
+
+    #[test]
+    fn a_new_page_notice_and_state_sentence_are_fresh_nodes_so_their_entrance_plays() {
+        // the page container carries the .page class the entrance targets
+        let lines = council();
+        let h = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(h.contains("class=\"page\"") && h.contains("class=\"stack\""));
+        let t = tpage(lines.clone(), rv(&lines, 0), Some(obs(false)));
+        assert!(t.contains("class=\"page\"") && t.contains("class=\"log\""));
     }
 
     #[test]

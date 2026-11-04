@@ -26,3 +26,15 @@ In the throwaway room, Arm is refused with `catching_up`: "Malformed or foreign 
 
 ## Not verified
 Real device / touch, screen reader, landscape phone, window resize in the live webview, Arm→Pause→Stop live (blocked above).
+
+## Motion (added on the same branch)
+Principle: motion explains a change the app made by itself; it never decorates. CSS only (no JS), `transform` / `opacity` / `clip-path` / colour only, no shadow, blur or bounce. Tokens: `--t-fast` 120 ms (feedback), `--t` 200 ms (arrival), `--t-slow` 320 ms (needs you), one easing `cubic-bezier(.2,.7,.2,1)`.
+- Feedback: hover/press on buttons, rows and nav rows (1 px press, arrow nudges 6 px), the room-list selection bar, the checkbox tick.
+- A new room or page: the page node is replaced (keyed), so its children rise in with a 40 ms stagger. Room-list rows stagger in once.
+- The state changed by itself: the state sentence and the room-list blurb are keyed by their phase/label, so they re-enter instead of changing silently.
+- Needs you: the solid block and bordered alerts are wiped in left to right (320 ms); a hot room row is wiped in the same way.
+- Results: a notice arrives inverted (accent flash) and drops in; each new message is a new node, so it replays. The engine banner drops in. "New since you last looked" wipes in. Drawers fade their rows in. Sheets: scrim fades, sheet rises from the edge (phone) or just below (wide).
+- Only entrances animate (a removed node is simply gone). The loading dots are the only loop.
+- `prefers-reduced-motion: reduce` switches every animation and transition off.
+
+Checks: unit test `motion_is_defined_cheap_short_and_switched_off_for_reduced_motion` (every animation has keyframes, no shadow/blur, nothing animates layout properties, only the loader is a long loop, reduced-motion block present); two live self-test steps prove the page node and the notice node are really replaced in the Dioxus webview (a plain `key` on one element did not do it; the fix is a keyed one-item `for`). Browser check of the real DOM+CSS: 15 animations on mount, 0 once settled, 0 with reduced motion; a frame frozen at 35 % looks right. Not checked: how it feels on a real device, dropped frames under load.

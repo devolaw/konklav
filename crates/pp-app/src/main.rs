@@ -1274,12 +1274,15 @@ try {{
   report('typing makes Send appear', enabled, '');
   $('#send').click();
   const sent = await until(() => $('#notice')?.textContent.includes('Sent'));
+  const sentNode = $('#notice');
   report('Send posts and shows "Sent."', sent, $('#notice')?.textContent ?? 'no notice');
   report('draft cleared after send', await until(() => $('#compose').value === ''), '');
   report('the main page is the summary, not the chat', !!$('#briefing') && !document.querySelector('.log') && !!$('#open-transcript'), '');
 
   // observer page: controls, then the Arm sheet with the board picker
+  const pageBefore = $('.page');
   report('Observer opens as its own page', await goObserver(), $('.obs-state')?.textContent ?? 'none');
+  report('a page change makes a fresh page node, and its entrance animation is defined', !!pageBefore && !!$('.page') && pageBefore !== $('.page') && getComputedStyle($('.page').firstElementChild).animationName !== 'none', getComputedStyle($('.page').firstElementChild).animationName);
   report('Stop button present (sends on)', $('#stop'), '');
   $('#arm').click();
   report('Arm opens a sheet with Chair and Board', await until(() => $('#arm-sheet') && $('#chair') && $('#board')), '');
@@ -1408,6 +1411,7 @@ try {{
   report('Chair defaults to the member labelled chair', await until(() => $('#chair')?.value === 'm-chair'), $('#chair')?.value);
   $('#arm-cancel').click();
   report('creation notice survives the selection', await until(() => /Created/.test($('#notice')?.textContent ?? '')), $('#notice')?.textContent ?? 'no notice');
+  report('a new notice is a fresh node, so it arrives instead of changing silently', !!sentNode && !!$('#notice') && sentNode !== $('#notice'), '');
 
   // ---- import a Desktop group ----
   const dg = await until(() => [...document.querySelectorAll('li.item')].find(l => l.textContent.includes('Patch Parliament Throwaway Room')));
