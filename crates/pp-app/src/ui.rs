@@ -289,8 +289,8 @@ fn AskActions(ask: AskView, can_reply: bool, on_reply: EventHandler<String>, on_
             }
         }
         if can_reply {
-            for o in a.options.clone() {
-                button { class: "btn pri opt", key: "{o}", onclick: { let (o, who, q) = (o.clone(), a.asker.clone(), a.question.clone()); move |_| confirm.set(Some(option_reply_text(&who, &q, &o))) },
+            for (n, o) in a.options.clone().into_iter().enumerate() {
+                button { class: "btn pri opt", key: "{n}-{o}", onclick: { let (o, who, q) = (o.clone(), a.asker.clone(), a.question.clone()); move |_| confirm.set(Some(option_reply_text(&who, &q, &o))) },
                     span { "{o}" }
                     {ic("fwd", "m")}
                 }
@@ -1000,7 +1000,7 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
     let state_tone = if o.armed && !o.headline.is_empty() { "red" } else { "" };
     rsx! {
         div { class: "bar",
-            button { class: "ib back", "aria-label": "{d.room_name}", title: "{d.room_name}", onclick: move |_| go.call(Page::Room), {ic("back", "")} }
+            button { class: "ib back", id: "back-briefing", "aria-label": "{d.room_name}", title: "{d.room_name}", onclick: move |_| go.call(Page::Room), {ic("back", "")} }
             span { class: "cap", "{d.room_name}" }
         }
         NoticeBar { notice: p.notice.clone(), on_dismiss: p.on_dismiss_notice }
@@ -1030,15 +1030,15 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
                     Blk { icon: "pulse", k: "Last check", "{o.activity}" }
                     if let Some(t) = o.target.clone() { Blk { icon: "target", k: "Working on", "{t}" } }
                     if let Some(x) = o.outstanding.clone() { Blk { icon: "send", k: "Next round", "{x}" } }
-                    for (k, v) in o.facts.clone() {
-                        Blk { key: "{k}", icon: "{detail_icon(&k)}", tone: if k == "Rounds" { "" } else { "red" }, k: "{k}", "{v}" }
+                    for (n, (k, v)) in o.facts.clone().into_iter().enumerate() {
+                        Blk { key: "{n}-{k}", icon: "{detail_icon(&k)}", tone: if k == "Rounds" { "" } else { "red" }, k: "{k}", "{v}" }
                     }
                 }
                 if show_cards {
                     div { class: "sec", id: "cards-drawer",
                         div { class: "cap mut", style: "margin-bottom:12px", "Tasks · {o.cards_total}" }
                         if o.tasks.is_empty() { p { class: "mut", "None yet." } }
-                        for t in o.tasks.clone() { div { class: "drow obs-card", key: "{t}", {ic("card", "m")} span { "{t}" } } }
+                        for (n, t) in o.tasks.clone().into_iter().enumerate() { div { class: "drow obs-card", key: "{n}-{t}", {ic("card", "m")} span { "{t}" } } }
                         if let Some(m) = o.link_marker.clone() {
                             div { class: "cap mut", style: "margin:24px 0 12px", "Task link" }
                             div { class: "code", id: "link-marker", "{m}" }
@@ -1055,8 +1055,8 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
                                 }
                             }
                             p { class: "mut small", "Tasks made before autopilot started are not seen. Add one by its id to follow it. The task itself is never changed." }
-                            for id in o.mentioned.clone() {
-                                div { class: "drow", key: "{id}",
+                            for (n, id) in o.mentioned.clone().into_iter().enumerate() {
+                                div { class: "drow", key: "{n}-{id}",
                                     "Named in the room: " b { class: "mono", "{id}" }
                                     button { class: "btn mini adopt-chip", onclick: { let id = id.clone(); move |_| on_adopt.call(id.clone()) }, {ic("plus", "m")} span { "Add" } }
                                 }
@@ -1094,8 +1094,8 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
                     div { class: "sec", id: "technical",
                         div { class: "cap mut", style: "margin-bottom:12px", "Technical" }
                         if let Some(h) = o.hold.clone() { div { class: "drow small mono", "{h}" } }
-                        for a in o.attention.clone() { div { class: "drow small mono", key: "{a}", "{a}" } }
-                        for (k, v) in o.technical.clone() { div { class: "drow small", key: "{k}", span { class: "mut", "{k}" } span { class: "mono", "{v}" } } }
+                        for (n, a) in o.attention.clone().into_iter().enumerate() { div { class: "drow small mono", key: "{n}-{a}", "{a}" } }
+                        for (n, (k, v)) in o.technical.clone().into_iter().enumerate() { div { class: "drow small", key: "{n}-{k}", span { class: "mut", "{k}" } span { class: "mono", "{v}" } } }
                     }
                 }
                 if !engine_down {
@@ -1452,6 +1452,8 @@ pub mod tests {
         static TEST_REMOVE: std::cell::RefCell<Option<RemoveForm>> = const { std::cell::RefCell::new(None) };
         static TEST_PAGE: std::cell::Cell<Page> = const { std::cell::Cell::new(Page::Room) };
         static TEST_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+        static TEST_STAGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        static TEST_OBS2: std::cell::RefCell<Option<ObserverView>> = const { std::cell::RefCell::new(None) };
     }
 
     /// Render the selected hosted room on its Observer page.
@@ -1479,10 +1481,17 @@ pub mod tests {
             briefing_msg: Option<String>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: TEST_NOTICE.with(|n| n.borrow().clone()), engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, release_msg: None, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: if TEST_STAGE.with(|s| s.get()) == 1 { TEST_OBS2.with(|o| o.borrow().clone()) } else { p.observer }, draft: String::new(), notice: TEST_NOTICE.with(|n| n.borrow().clone()), engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, release_msg: None, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, briefing_msg });
         vd.rebuild_in_place();
+        // a second observer, if a test set one: render it as an UPDATE, so the keyed diff runs (SSR alone never diffs)
+        if TEST_OBS2.with(|o| o.borrow().is_some()) {
+            TEST_STAGE.with(|s| s.set(1));
+            vd.mark_dirty(ScopeId::APP);
+            let _ = vd.render_immediate_to_vec();
+            TEST_STAGE.with(|s| s.set(0));
+        }
         // the stylesheet (with the embedded font) would drown every assertion message
         let html = dioxus_ssr::render(&vd);
         match (html.find("<style>"), html.find("</style>")) {
@@ -2286,6 +2295,34 @@ pub mod tests {
                 }
             }
         }
+    }
+
+    /// Dioxus panics when two siblings share a key while a screen UPDATES. Lists that repeat the same text are normal
+    /// here (the same attention note twice, the same option twice), so no list may be keyed by its text.
+    #[test]
+    fn a_screen_that_updates_with_repeated_text_in_its_lists_does_not_panic() {
+        let lines = council();
+        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let mut first = obs(false);
+        first.attention = vec!["one".into(), "two".into()];
+        let mut second = obs(false);
+        second.attention = vec!["same note".into(), "same note".into(), "same note".into()];
+        second.tasks = vec!["t1 — Build · running".into(), "t1 — Build · running".into()];
+        second.mentioned = vec!["t_5ecd3019".into(), "t_5ecd3019".into()];
+        second.facts = vec![("Rounds".into(), "1 of 2".into()), ("Rounds".into(), "1 of 2".into())];
+        second.technical = vec![("Read up to message".into(), "9".into()), ("Read up to message".into(), "9".into())];
+        for pg in [Page::Room, Page::Chat, Page::Summary, Page::Observer] {
+            TEST_OBS2.with(|o| *o.borrow_mut() = Some(second.clone()));
+            let h = on_page(pg, lines[..3].to_vec(), Some(calm.clone()), Some(first.clone()), vec![], None);
+            TEST_OBS2.with(|o| *o.borrow_mut() = None);
+            assert!(h.contains("class=\"screen\""), "{pg:?}: the update rendered");
+        }
+        // the same two options and the same two questions
+        let twin = vec![hline(1, "lead", false, "Ask-Owner: Go? | Yes / Yes", 1000.0)];
+        TEST_OBS2.with(|o| *o.borrow_mut() = Some(obs(false)));
+        let h = on_page(Page::Room, twin.clone(), Some(rv(&twin, 0)), Some(obs(false)), vec![], None);
+        TEST_OBS2.with(|o| *o.borrow_mut() = None);
+        assert!(h.contains("btn pri opt"));
     }
 
     /// PP_DUMP_DIR=/dir cargo test -p pp-app dump_states -- --ignored   (visual check of the real DOM + CSS in a browser)
