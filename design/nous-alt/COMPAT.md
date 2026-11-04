@@ -44,3 +44,6 @@ Rule-based "what the app can tell you" list; Chair's latest verdict with detail,
 - `scripts-ui-selftest.sh` against the new DOM (24 of its 75 steps touch a selector that moves page, is renamed or is removed — grep-based count; ids are preserved).
 - `ui.rs` unit tests (38 tests / 126 asserts): those asserting Observer controls on the summary page need a navigation step; filter tests go.
 - Screen reader, landscape phone, real device.
+
+## v4 note
+v4 changes presentation only: same registry, same ids (coverage 124 drawn + 1 removed of 125; two new data-appids, `council` and `tempo`), same rules. 109 checks pass in WKWebView at 1440/820/390. Icon-only buttons are looked up by `aria-label` in the tests.

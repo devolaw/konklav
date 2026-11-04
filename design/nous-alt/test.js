@@ -1,7 +1,7 @@
 (async()=>{
 const R=[];const ok=(n,c)=>R.push((c?'PASS ':'FAIL ')+n);
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-const byText=(t,scope='#app')=>[...document.querySelectorAll(scope+' button')].find(b=>b.textContent.trim().toLowerCase()===t.toLowerCase());
+const byText=(t,scope='#app')=>[...document.querySelectorAll(scope+' button')].find(b=>(b.getAttribute('aria-label')||b.textContent).trim().toLowerCase()===t.toLowerCase());
 const click=(sel,label)=>{const e=typeof sel==='string'?document.querySelector(sel):sel;if(!e)throw new Error('missing element: '+(label||sel));e.click()};
 const norm=s=>s.toLowerCase().replace(/\s+/g,' ');
 const has=s=>norm(document.querySelector('#app').textContent).includes(norm(s));
@@ -158,7 +158,7 @@ jump('norooms');ok('D no rooms: one New room button',!!byText('New room'));
 const small=[],over=[];
 for(const name of ['home','working','needs','trouble','holding','stuck','rounds','mirror','transcript','observer','observerbusy','newform','importform','formclash','arm','remove','nosummary','engine']){
   jump(name);
-  document.querySelectorAll('#app .btn,#app .navrow,#app .room,#app .back,#app .newrow,#app .switch,#app .linkbtn,#app select,#app input[type=text],#app summary').forEach(e=>{
+  document.querySelectorAll('#app .btn,#app .ib,#app .tile,#app .addrow,#app .navrow,#app .room,#app .back,#app .switch,#app .linkbtn,#app select,#app input[type=text],#app summary').forEach(e=>{
     const r=e.getBoundingClientRect();if(r.width===0||r.height===0)return;
     if(r.height<43.5) small.push(name+':'+(e.textContent||e.id||e.tagName).trim().slice(0,20)+' '+Math.round(r.height)+'px');
   });
@@ -185,6 +185,45 @@ for(const name of Object.keys(JUMP)){
   }
 }
 ok('F registry matches DOM: '+checks+' checks over '+Object.keys(JUMP).length+' states '+JSON.stringify(bad.slice(0,8)),bad.length===0);
+
+/* H. graphics: every state has its own glyph, every icon-only control has a name, the council is drawn, the meters are drawn */
+const glyphs=new Set(),bareBtn=[],bareSvg=[];
+const visTxt=b=>{const c=b.cloneNode(true);c.querySelectorAll('.sr,svg').forEach(x=>x.remove());return c.textContent.trim()};
+for(const name of Object.keys(JUMP)){
+  jump(name);
+  const pgs=(S.form||!room()||room().kind==='mirror'||room().pane!=='ready')?[null]:['room','transcript','observer'];
+  for(const pg of pgs){
+    if(pg){S.page=pg;render()}
+    document.querySelectorAll('#app [data-glyph]').forEach(e=>glyphs.add(e.dataset.glyph));
+    document.querySelectorAll('#app button').forEach(b=>{if(!visTxt(b)&&!b.getAttribute('aria-label'))bareBtn.push(name+'/'+(pg||'-')+':'+b.className)});
+    document.querySelectorAll('#app svg.ic:not([aria-hidden=true])').forEach(e=>bareSvg.push(name));
+  }
+}
+ok('H every room state has its own glyph ('+glyphs.size+' distinct icons: '+[...glyphs].join(',')+')',glyphs.size>=13);
+ok('H every icon-only button has an accessible name '+JSON.stringify(bareBtn.slice(0,5)),bareBtn.length===0);
+ok('H every decorative icon is aria-hidden '+JSON.stringify(bareSvg.slice(0,3)),bareSvg.length===0);
+jump('working');
+ok('H council drawn as seats: 4 members, the Chair has a crown, the speaker is filled, You on the podium',document.querySelectorAll('#app .hemi .seat').length===4&&!!q('.hemi .seat .crown')&&!!q('.hemi .seat.say')&&!!q('.hemi .pod'));
+jump('needs');
+ok('H the two members asking you are solid and linked to You',document.querySelectorAll('#app .hemi .seat.ask').length===2&&document.querySelectorAll('#app .hemi .link').length===2);
+jump('trouble');
+ok('H failing members are dashed seats',document.querySelectorAll('#app .hemi .seat.bad').length===2);
+jump('mirror');
+ok('H a mirror shows its 5 seats too (names unknown past the 2 speakers)',document.querySelectorAll('#app .hemi .seat').length===5&&document.querySelectorAll('#app .hemi .seat.empty').length===3);
+jump('working');
+ok('H rounds are a 7/20 gauge, cards are 3 pips',document.querySelectorAll('#app [data-appid=rounds-line] .gauge i').length===20&&document.querySelectorAll('#app [data-appid=rounds-line] .gauge i.on').length===7&&document.querySelectorAll('#app [data-appid=rounds-line] .pip').length===3);
+jump('unlimited');ok('H no limit: open-ended gauge with ∞, words kept for screen readers',!!q('[data-appid=rounds-line] .num .ic')&&has('(no limit)'));
+jump('rounds');ok('H allowance used up: full gauge in the block',document.querySelectorAll('#app [data-appid=rounds-block] .gauge i.on').length===20);
+jump('needs');S.sel=null;render();
+ok('H rail: every room has a state glyph; the hot room carries a count badge',document.querySelectorAll('#app .room .glyph').length===S.rooms.length&&q('.room.hot .badge').textContent==='2');
+jump('working');S.page='observer';render();
+ok('H observer controls are icon tiles with names for screen readers',document.querySelectorAll('#app .tile').length===3&&byText('Pause observer')&&!visTxt(byText('Pause observer')).includes('observer'));
+jump('transcript');
+ok('H transcript: avatars, verdict glyphs, ask/tag marks',document.querySelectorAll('#app .msg .av').length>=8&&!!q('.msg .vg.g')&&!!q('.msg .vg.y')&&document.querySelectorAll('#app .msg .vg').length>=4);
+{ // how much of a button is a word: icon-only vs labelled, across the main screens
+  const stat={};for(const [nm,pg] of [['needs','room'],['working','room'],['working','observer'],['transcript','transcript']]){jump(nm);S.page=pg;render();const bs=[...document.querySelectorAll('#app button')];stat[nm+'/'+pg]={buttons:bs.length,iconOnly:bs.filter(b=>!visTxt(b)).length,words:bs.reduce((n,b)=>n+visTxt(b).split(/\s+/).filter(Boolean).length,0),svgs:document.querySelectorAll('#app svg.ic,#app svg.hemi,#app svg.spark').length}}
+  R.push('METRIC '+JSON.stringify(stat));
+}
 
 /* G. coverage collection: every named state, every page, plus the mid-flow states */
 for(const name of Object.keys(JUMP)){

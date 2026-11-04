@@ -66,3 +66,13 @@ Rules that follow:
 | Danger | `#C0473A` | `#C72E4D` |
 
 Type: Courier Prime 700 for titles, labels, buttons (embedded subset); system sans for body. Square corners, no shadows.
+
+## v4 — graphics instead of words
+Brief: the UI was ~99 % text. Rule now: **a word is only used where a picture is ambiguous or the content is prose.** Everything else is drawn with the same square, 2 px, no-fill language. Icons: `icons.svg` (53 hand-drawn symbols, 24 grid, butt caps, mitre joins, `currentColor`), inlined at build.
+- **Room state = a glyph square** (one per phase): ? needs you · pause-box hold · broken-user trouble · hourglass stuck · rounds-ring allowance · tick fulfilled · stop · pause · power off · burst working · moon quiet · plug offline · copy mirror. Solid = needs you, ring = held, dashed = trouble/unavailable. The word stays beside it as a caption (rail) or as the sentence.
+- **The council is drawn** (`hemicycle`): members as seats on an arc, You on the podium; Chair has the crown + notched seat; seats asking you are solid with a dotted link to You; the last speaker is filled; failing members are dashed; unknown seats (mirror) are empty. Tempo bars under it: message rhythm, unseen ones solid.
+- **Buttons**: secondary actions are icon-only 48 px squares (reply, dismiss, show, mark read, cancel, track, remove member, send…), each with `aria-label` + tooltip. Primary actions keep icon + one short word. Observer controls are 4 icon **tiles** (Arm / Pause / Check / Stop). "Add member" and "New room" are a plus.
+- **Numbers are meters**: rounds = segmented gauge (∞ for no limit), cards = pips (solid running, dashed queued, hollow done), failures = pips, unread = chat icon + count, waiting = clock. Verdicts = ✓ / – / ✕ squares. Messages have initials avatars (Chair filled, You solid, app rounds dashed). Briefing points have a type icon (decided, in progress, next, open).
+- **Explanations fold behind a `?` button** (`<details class="why">`), the full sentence stays in the DOM. Details-drawer keys carry icons.
+- Accessibility: every icon-only button has a name, decorative icons are `aria-hidden`, the hemicycle is `role=img` with a spoken summary, the full app sentences remain as screen-reader text (`.sr`).
+- Measured (visible words, WKWebView 1440): needs room 216 → 154, working room 140 → 103, observer 70 → 48, trouble room 230 → 167; button words 48 → 23 on the needs room. Transcript is mostly message prose, so it only dropped 229 → 214.

@@ -1,4 +1,4 @@
-# Handoff — Patch Parliament Nous Alt v3
+# Handoff — Patch Parliament Nous Alt v4 (v3 + graphics; see DESIGN.md "v4")
 
 Prototype: `index.html` (single file, offline). Deep links: `index.html#needs,light,phone,sim` (any of the 50 named states in `JUMP`, theme, phone-width frame, open the Sim drawer). Source `src.html`; `./build.sh` inlines the font.
 Earlier versions: `v1/`, `v2/`. Compatibility evidence: `COMPAT.md`. No file under `crates/` was changed.
@@ -34,3 +34,9 @@ Single source of truth: `REG` in `index.html` (id, page, predicate, reason, DOM 
 - Layout: `container: app / inline-size` on the shell, `@container (min-width: 960px)` split view; works in the Dioxus webview.
 - Tokens + fonts: `DESIGN.md`; embed Courier Prime 400/700.
 - Test impact: see `COMPAT.md` ("Not verified").
+
+## v4 port notes
+- Icons: port `icons.svg` as one inline `<svg>` sprite (an `Icon { name }` component rendering `<svg class="ic"><use href="#i-name">`), keep `aria-hidden`.
+- Add `Glyph(phase)` next to `phase::blurb` (table `PG` in src.html), `Hemicycle(members, asking, failing, speaker, chair)` as an SVG component, `Meter`, `Pips`.
+- All v3 element ids are kept (125 ids; coverage gate 124 drawn + 1 removed). Icon buttons keep their ids; self-test text lookups (`textContent` of buttons) must use `aria-label` instead for icon-only ones.
+- v3 files are in `v3/`. Motion from the Dioxus port still applies; add `spin` for the loader icon.
