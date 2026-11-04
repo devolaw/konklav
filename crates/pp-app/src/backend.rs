@@ -224,7 +224,7 @@ pub async fn load_profiles() -> Result<Vec<pp_hermes::groups::ProfileInfo>, Stri
 pub async fn mirror_room(key: &str) -> Result<(String, pp_contracts::MirrorRoom), String> {
     let b = backend().await?;
     let m = b.client.bot_group_mirror().await.map_err(|e| e.to_string())?;
-    let r = m.rooms.get(key).cloned().ok_or_else(|| format!("Desktop group '{key}' is no longer in the mirror"))?;
+    let r = m.rooms.get(key).cloned().ok_or_else(|| format!("That Desktop group is no longer there."))?;
     Ok((r.name.clone().unwrap_or_else(|| key.to_string()), r))
 }
 
@@ -295,7 +295,7 @@ pub async fn remove_room(room_id: &str) -> Result<Vec<String>, String> {
         why
     };
     if let Err(e) = b.client.groups_disband(room_id).await {
-        return Err(restore(format!("Hermes refused to disband the room ({e}); nothing was changed")).await);
+        return Err(restore(format!("Hermes would not delete the room. Nothing changed. Technical: {e}")).await);
     }
     match b.client.groups_list().await {
         Ok(rooms) if rooms.iter().any(|r| r.room_id == room_id && r.disbanded_at.is_none()) => {
@@ -428,7 +428,7 @@ impl HostedTail {
 pub async fn load_mirror(key: &str) -> Result<(Vec<Line>, Option<u64>), String> {
     let b = backend().await?;
     let mirror = b.client.bot_group_mirror().await.map_err(|e| e.to_string())?;
-    let room = mirror.rooms.get(key).ok_or_else(|| "room no longer in the Desktop mirror".to_string())?;
+    let room = mirror.rooms.get(key).ok_or_else(|| "That Desktop group is no longer there.".to_string())?;
     Ok((groups::lines_from_mirror(room), room.omitted))
 }
 

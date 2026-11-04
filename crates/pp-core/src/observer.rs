@@ -148,7 +148,7 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             self.set_disposition(&b, Disposition::Held);
             self.engine.push_attention(
                 "ownership_unverified",
-                "Observer ownership is unverified — automatic decisions are held. Reads and projection continue.",
+                "Another copy of this app may be in charge. Automatic rounds are on hold. Reading goes on.",
             );
             return ObserveOutcome::HeldOwnership;
         }

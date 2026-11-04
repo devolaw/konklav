@@ -858,7 +858,7 @@ fn SummaryScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>) 
                             if !b.summary.is_empty() { p { class: "sumtx", "{b.summary}" } }
                             div { class: "meta", id: "briefing-meta",
                                 {ic("clock", "s")}
-                                span { class: "when", title: "{fmt_time_full(b.at)}", "{b.when} ago · {plural(b.since_messages, \"new message\")}" }
+                                span { class: "when", title: "{fmt_time_full(b.at)}", "{crate::readview::ago(&b.when)} · {plural(b.since_messages, \"new message\")}" }
                                 if b.stale { span { class: "chip", id: "briefing-stale", "maybe old" } }
                                 button { class: "ilink", onclick: { let s = b.seq; move |_| jump.call(s) }, {ic("jump", "s")} span { "See message" } }
                             }
@@ -883,7 +883,7 @@ fn SummaryScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>) 
                             div { class: "sec", id: "briefing-older",
                                 div { class: "cap mut", style: "margin-bottom:12px", "Older summaries · {read.briefings_older.len()}" }
                                 for o in read.briefings_older.clone() {
-                                    Blk { key: "{o.seq}", icon: "history", k: "{fmt_when(o.at)} · {o.when} ago",
+                                    Blk { key: "{o.seq}", icon: "history", k: "{fmt_when(o.at)} · {crate::readview::ago(&o.when)}",
                                         "{o.summary}"
                                         for (label, text) in o.points.clone() { br {} span { class: "mut small", if !label.is_empty() { "{label}: " } "{text}" } }
                                     }
@@ -906,7 +906,7 @@ fn SummaryScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>) 
                                     span { class: "cell {tone}", {ic(icon, "m")} }
                                     div { class: "body",
                                         span { class: "k", "Chair says" }
-                                        span { span { class: "vw {verdict_class(&v.kind)}", "{v.kind}" } " {v.detail} " span { class: "mut", "· {v.who}, {v.when} ago" } }
+                                        span { span { class: "vw {verdict_class(&v.kind)}", "{v.kind}" } " {v.detail} " span { class: "mut", "· {v.who}, {crate::readview::ago(&v.when)}" } }
                                         span { button { class: "ilink", onclick: { let s = v.seq; move |_| jump.call(s) }, {ic("jump", "s")} span { "See" } } }
                                     }
                                 }
@@ -1083,7 +1083,7 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
                             for v in verdicts.clone() {
                                 div { class: "drow", key: "{v.seq}",
                                     span { class: "vw {verdict_class(&v.kind)}", "{v.kind}" }
-                                    span { "{v.detail} " span { class: "mut", "· {v.when} ago" } }
+                                    span { "{v.detail} " span { class: "mut", "· {crate::readview::ago(&v.when)}" } }
                                     button { class: "ilink", onclick: { let s = v.seq; move |_| jump.call(s) }, {ic("jump", "s")} span { "See" } }
                                 }
                             }
@@ -2023,7 +2023,7 @@ pub mod tests {
         let h = spage(lines.clone(), rv(&lines, 0), Some(obs(false)));
         assert!(h.contains("id=\"briefing\"") && h.contains(">Summary<"));
         assert!(h.contains("The shipping plan is chosen") && h.contains("id=\"briefing-points\"") && h.contains("Building part one"));
-        assert!(h.contains("id=\"briefing-meta\"") && h.contains(" ago · "), "when it was written and how many messages came since");
+        assert!(h.contains("id=\"briefing-meta\"") && (h.contains(" ago · ") || h.contains("just now · ")), "when it was written and how many messages came since");
         assert!(h.contains("class=\"say\"") && h.contains("class=\"blk"), "the Chair's words and every point are filled blocks");
         assert!(!h.contains("class=\"msgs") && !h.contains("id=\"m-1\""), "no conversation on the summary");
         for bad in ["<details", "<summary", "class=\"kv\"", "class=\"rule\""] {
@@ -2323,6 +2323,19 @@ pub mod tests {
         let h = on_page(Page::Room, twin.clone(), Some(rv(&twin, 0)), Some(obs(false)), vec![], None);
         TEST_OBS2.with(|o| *o.borrow_mut() = None);
         assert!(h.contains("btn pri opt"));
+    }
+
+    #[test]
+    fn a_fresh_message_never_reads_just_now_ago() {
+        let mut lines = council();
+        let n = lines.len() as i64;
+        lines.push(Line { id: format!("room:{}", n + 1), author: "member:m-lead".into(), is_user: false, text: "Briefing: fresh\n- Now: x".into(), at: 4900.0 });
+        let calm = crate::readview::build(&lines, Some("m-lead"), "hosted:a", true, 0, 4930.0, &|_| true);
+        for pg in [Page::Summary, Page::Chat, Page::Room, Page::Observer] {
+            let h = on_page(pg, lines.clone(), Some(calm.clone()), Some(obs(false)), vec![], None);
+            assert!(!h.contains("just now ago"), "{pg:?}");
+        }
+        assert!(on_page(Page::Summary, lines.clone(), Some(calm), Some(obs(false)), vec![], None).contains("just now"));
     }
 
     /// PP_DUMP_DIR=/dir cargo test -p pp-app dump_states -- --ignored   (visual check of the real DOM + CSS in a browser)

@@ -388,7 +388,7 @@ fn App() -> Element {
                 spawn(async move {
                     use pp_core::runner::ComposeOutcome::*;
                     let msg = match backend::chair_handle(&room, &chair).await {
-                        Err(e) => format!("Could not find the Chair's handle in Hermes: {e}"),
+                        Err(e) => format!("Could not find the Chair in Hermes. Technical: {e}"),
                         Ok(handle) => match h.request_briefing(&format!("pp-brief-{}", SystemClock.uuid()), &handle).await {
                             Ok(Sent(_)) => "Asked the Chair. The summary appears above when they answer — usually within a minute or two.".to_string(),
                             Ok(Disabled) => "Not sent. Writing is off for this room.".to_string(),

@@ -172,7 +172,7 @@ pub fn ask_state(r: &ReadView, now: f64) -> AskState {
 pub fn rule_briefing(r: &ReadView, obs: Option<&ObserverView>) -> Vec<(&'static str, String)> {
     let mut v: Vec<(&'static str, String)> = vec![];
     match r.verdicts.first() {
-        Some(x) => v.push(("check", format!("Chair said {} {} ago: {}", x.kind, x.when, x.detail))),
+        Some(x) => v.push(("check", format!("Chair said {} {}: {}", x.kind, ago(&x.when), x.detail))),
         None => v.push(("check", "The Chair has not decided yet.".to_string())),
     }
     match r.asks.len() {
@@ -217,6 +217,11 @@ pub fn sent_view(r: &AppRound) -> SentView {
         format!("{} repl{} ({}) · {} · ~{} words", r.replies, if r.replies == 1 { "y" } else { "ies" }, r.repliers.join(", "), first, r.reply_words)
     };
     SentView { seq: r.seq, n: r.n, at: r.at, why: r.why.clone(), cards: r.cards.clone(), outcome }
+}
+
+/// "4 min ago", but never "just now ago".
+pub fn ago(when: &str) -> String {
+    if when == "just now" { when.to_string() } else { format!("{when} ago") }
 }
 
 pub fn waiting(at: f64, now: f64) -> String {
@@ -387,6 +392,8 @@ mod tests {
     #[test]
     fn waiting_time_reads_naturally() {
         assert_eq!(waiting(100.0, 130.0), "just now");
+        assert_eq!(ago("just now"), "just now");
+        assert_eq!(ago("4 min"), "4 min ago");
         assert_eq!(waiting(0.0, 125.0), "2 min");
         assert_eq!(waiting(0.0, 3600.0 * 2.0 + 600.0), "2 h 10 min");
         assert_eq!(waiting(0.0, 86_400.0 * 3.0 + 7200.0), "3 d 2 h");
