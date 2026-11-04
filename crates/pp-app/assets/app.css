@@ -275,4 +275,6 @@ select:focus,input[type=text]:focus{outline:none;border-bottom-color:var(--fbg)}
 /* an action in progress: a bar that slides (transform only), and the field that replaces the buttons it came from */
 .meter.run .tr{overflow:hidden}.meter.run .tr i{width:30%;animation:run 1.4s ease-in-out infinite}
 @keyframes run{0%{transform:translateX(-100%)}100%{transform:translateX(340%)}}
+/* "Show 5 more": a plain bar in the flow of the list. It scrolls away with it; it is never sticky. */
+.btn.more{display:flex;width:100%;justify-content:center;margin:0 0 14px}
 .fitem.doing .big{margin-bottom:18px}.sec .meter.run{margin-top:10px;margin-bottom:0}

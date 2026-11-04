@@ -134,6 +134,9 @@ pub struct ViewProps {
     /// Open this page first (tests and deep links).
     #[props(default)]
     pub open_page: Page,
+    /// How many of the newest messages / tasks to show at first (tests); 0 = the usual PAGE.
+    #[props(default)]
+    pub open_shown: usize,
     /// The Kanban created with this room (pre-selected in the Start picker).
     #[props(default)]
     pub default_board: String,
@@ -265,6 +268,26 @@ fn NoticeBar(notice: Option<String>, on_dismiss: EventHandler<()>) -> Element {
                 }
             }
         }
+    }
+}
+
+// ───────────────────────────── long lists: the newest few, older on request ─────────────────────────────
+
+/// A long list (the conversation, the tasks) shows this many of its newest items, and this many more per press.
+pub const PAGE: usize = 5;
+
+/// Where the shown part of a list starts: the newest `shown` items, widened to include `must_show` (an item the owner jumped to).
+fn window_from(total: usize, shown: usize, must_show: Option<usize>) -> usize {
+    let start = total.saturating_sub(shown.max(PAGE));
+    must_show.map_or(start, |i| start.min(i))
+}
+
+/// The bar at the top of a list that brings in older items. It sits in the flow: it scrolls away with the list and never sticks.
+#[component]
+fn MoreButton(id: String, hidden: usize, on_more: EventHandler<()>) -> Element {
+    let n = hidden.min(PAGE);
+    rsx! {
+        button { class: "btn more", id: "{id}", onclick: move |_| on_more.call(()), {ic("plus", "m")} span { "Show {n} more" } }
     }
 }
 
@@ -704,7 +727,7 @@ fn msg_view(l: &Line, m: Option<&pp_core::digest::RowMeta>, hl: Option<i64>) -> 
 }
 
 #[component]
-fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, reply: EventHandler<String>, hl: Option<i64>, arming: Signal<bool>) -> Element {
+fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, reply: EventHandler<String>, hl: Option<i64>, arming: Signal<bool>, shown: usize, on_more: EventHandler<()>) -> Element {
     let d = derive(&p);
     let mut arming = arming;
     let o = p.observer.clone();
@@ -722,6 +745,9 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
         _ => (vec![], None),
     };
     let r = p.read.clone().filter(|r| r.rows.len() == lines.len());
+    // the newest few, widened to the message the owner jumped to
+    let jumped = hl.and_then(|h| r.as_ref().and_then(|r| r.rows.iter().position(|m| m.seq == h)));
+    let start = window_from(lines.len(), shown, jumped);
     let draft = p.draft.clone();
     let hosted_ready = d.is_hosted && d.ready;
     let word = phase::blurb(d.ph, d.asks);
@@ -796,7 +822,8 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
             if d.is_mirror {
                 if let Some(n) = omitted { p { class: "mut small", "At least {n} earlier messages are not here." } }
             }
-            for (i, l) in lines.iter().enumerate() {
+            if start > 0 { MoreButton { id: "more-messages", hidden: start, on_more } }
+            for (i, l) in lines.iter().enumerate().skip(start) {
                 {
                     let m = r.as_ref().and_then(|r| r.rows.get(i));
                     // the line goes before the oldest message you have not seen
@@ -1025,7 +1052,7 @@ fn detail_icon(k: &str) -> &'static str {
 }
 
 #[component]
-fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, adopt_text: Signal<String>, arming: Signal<bool>) -> Element {
+fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, adopt_text: Signal<String>, arming: Signal<bool>, shown: usize, on_more: EventHandler<()>) -> Element {
     let d = derive(&p);
     let o = p.observer.clone().unwrap_or_default();
     let mut arming = arming;
@@ -1087,7 +1114,8 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
                     div { class: "sec", id: "cards-drawer",
                         div { class: "cap mut", style: "margin-bottom:12px", "Tasks · {o.cards_total}" }
                         if o.tasks.is_empty() { p { class: "mut", "None yet." } }
-                        for (n, t) in o.tasks.clone().into_iter().enumerate() { div { class: "drow obs-card", key: "{n}-{t}", {ic("card", "m")} span { "{t}" } } }
+                        if window_from(o.tasks.len(), shown, None) > 0 { MoreButton { id: "more-tasks", hidden: window_from(o.tasks.len(), shown, None), on_more } }
+                        for (n, t) in o.tasks.clone().into_iter().enumerate().skip(window_from(o.tasks.len(), shown, None)) { div { class: "drow obs-card", key: "{n}-{t}", {ic("card", "m")} span { "{t}" } } }
                         if let Some(m) = o.link_marker.clone() {
                             div { class: "cap mut", style: "margin:24px 0 12px", "Task link" }
                             div { class: "code", id: "link-marker", "{m}" }
@@ -1275,6 +1303,13 @@ pub fn View(props: ViewProps) -> Element {
     // (room the page belongs to, page): a different room always starts on its room page.
     let mut page_of = use_signal({ let (k, p) = (props.selected.clone(), props.open_page); move || (k, p) });
     let selected_key = props.selected.clone();
+    // how many of the newest messages / tasks are shown, per room (a different room starts over at PAGE)
+    let mut msgs_pick = use_signal({ let k = props.selected.clone(); let n = props.open_shown; move || (k, n) });
+    let mut tasks_pick = use_signal({ let k = props.selected.clone(); let n = props.open_shown; move || (k, n) });
+    let msgs_shown = if msgs_pick.read().0 == props.selected { msgs_pick.read().1 } else { PAGE };
+    let tasks_shown = if tasks_pick.read().0 == props.selected { tasks_pick.read().1 } else { PAGE };
+    let more_msgs = use_callback({ let k = props.selected.clone(); move |_: ()| { let now = if msgs_pick.read().0 == k { msgs_pick.read().1 } else { PAGE }; msgs_pick.set((k.clone(), now.max(PAGE) + PAGE)); } });
+    let more_tasks = use_callback({ let k = props.selected.clone(); move |_: ()| { let now = if tasks_pick.read().0 == k { tasks_pick.read().1 } else { PAGE }; tasks_pick.set((k.clone(), now.max(PAGE) + PAGE)); } });
     let go = use_callback({ let k = props.selected.clone(); move |p: Page| page_of.set((k.clone(), p)) });
     let page = if page_of.read().0 == props.selected { page_of.read().1 } else { Page::Room };
     let jump = use_callback(move |seq: i64| {
@@ -1415,9 +1450,9 @@ pub fn View(props: ViewProps) -> Element {
                                 div { key: "{k}", class: "screen",
                                     match screen {
                                         Page::Room => rsx! { FieldScreen { p: props.clone(), go, jump, reply } },
-                                        Page::Observer => rsx! { ObserverScreen { p: props.clone(), go, jump, adopt_text, arming } },
+                                        Page::Observer => rsx! { ObserverScreen { p: props.clone(), go, jump, adopt_text, arming, shown: tasks_shown, on_more: more_tasks } },
                                         Page::Summary => rsx! { SummaryScreen { p: props.clone(), go, jump } },
-                                        Page::Chat => rsx! { ChatScreen { p: props.clone(), go, jump, reply, hl: hl(), arming } },
+                                        Page::Chat => rsx! { ChatScreen { p: props.clone(), go, jump, reply, hl: hl(), arming, shown: msgs_shown, on_more: more_msgs } },
                                     }
                                 }
                             }
@@ -1502,6 +1537,7 @@ pub mod tests {
         static TEST_PAGE: std::cell::Cell<Page> = const { std::cell::Cell::new(Page::Room) };
         static TEST_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
         static TEST_STAGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
+        static TEST_SHOWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         static TEST_OBS2: std::cell::RefCell<Option<ObserverView>> = const { std::cell::RefCell::new(None) };
     }
 
@@ -1530,7 +1566,7 @@ pub mod tests {
             doing: Option<Doing>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: if TEST_STAGE.with(|s| s.get()) == 1 { TEST_OBS2.with(|o| o.borrow().clone()) } else { p.observer }, draft: String::new(), notice: TEST_NOTICE.with(|n| n.borrow().clone()), engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, on_request_briefing: |_| {}, doing: p.doing, on_answer: |_| {}, open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: if TEST_STAGE.with(|s| s.get()) == 1 { TEST_OBS2.with(|o| o.borrow().clone()) } else { p.observer }, draft: String::new(), notice: TEST_NOTICE.with(|n| n.borrow().clone()), engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, on_request_briefing: |_| {}, doing: p.doing, on_answer: |_| {}, open_shown: TEST_SHOWN.with(|n| n.get()), open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, doing });
         vd.rebuild_in_place();
@@ -1908,7 +1944,9 @@ pub mod tests {
     #[test]
     fn the_conversation_reads_oldest_to_newest_with_the_new_line_above_the_oldest_unread() {
         let lines = council();
+        TEST_SHOWN.with(|n| n.set(100)); // all of it, so the whole order can be read
         let h = tpage(lines.clone(), rv(&lines, 3), None);
+        TEST_SHOWN.with(|n| n.set(0));
         let pos = |id: &str| h.find(&format!("id=\"m-{id}\"")).unwrap_or_else(|| panic!("m-{id} missing"));
         assert!(pos("1") < pos("2") && pos("2") < pos("3") && pos("3") < pos("5") && pos("5") < pos("6"), "oldest message first, newest last");
         let mark = h.find("id=\"newmark\"").unwrap();
@@ -2079,7 +2117,7 @@ pub mod tests {
             assert!(!h.contains(bad), "{bad}");
         }
         let t = tpage(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(t.contains("id=\"pin\"") && t.contains("The shipping plan is chosen") && t.contains("class=\"msgs") && t.contains("id=\"m-1\""));
+        assert!(t.contains("id=\"pin\"") && t.contains("The shipping plan is chosen") && t.contains("class=\"msgs") && t.contains("id=\"m-7\""));
         assert!(!t.contains("id=\"briefing\"") && !t.contains("id=\"observer\""), "the conversation page is only the conversation");
         let f = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
         assert!(f.contains("id=\"needs-you\"") && f.contains("id=\"statusbar\"") && f.contains("id=\"open-transcript\""), "what needs you owns the room's own screen");
@@ -2390,6 +2428,10 @@ pub mod tests {
         assert!(on_page(Page::Summary, lines.clone(), Some(calm), Some(obs(false)), vec![], None).contains("just now"));
     }
 
+    pub fn set_shown(n: usize) {
+        TEST_SHOWN.with(|c| c.set(n));
+    }
+
     fn dg(target: Target, title: &str, text: &str, done: bool) -> Doing {
         Doing { id: 1, target, title: title.into(), text: text.into(), done }
     }
@@ -2512,6 +2554,84 @@ pub mod tests {
             }
         }
         assert!(seen >= 40, "the lint found only {seen} strings, so it is not looking at the right lines");
+    }
+
+    fn long_chat(n: usize) -> Vec<Line> {
+        (1..=n as i64).map(|i| hline(i, "lead", false, &format!("message number {i}"), 1000.0 + i as f64)).collect()
+    }
+
+    fn shown_ids(h: &str) -> Vec<i64> {
+        let mut v: Vec<i64> = h.split("id=\"m-").skip(1).filter_map(|c| c.split('"').next()?.parse().ok()).collect();
+        v.sort();
+        v.dedup();
+        v
+    }
+
+    #[test]
+    fn the_conversation_shows_the_newest_five_and_a_plain_bar_at_the_top_brings_in_five_more() {
+        let lines = long_chat(12);
+        let go = |shown: usize| {
+            set_shown(shown);
+            let h = tpage(lines.clone(), rv(&lines, 12), None);
+            set_shown(0);
+            h
+        };
+        let h = go(0);
+        assert_eq!(shown_ids(&h), vec![8, 9, 10, 11, 12], "only the newest five");
+        assert!(!h.contains("message number 7<") && h.contains("message number 12"));
+        let at = h.find("id=\"more-messages\"").expect("the bar is there");
+        assert!(h.contains("Show 5 more") && at < h.find("id=\"m-8\"").unwrap(), "the bar comes before the oldest shown message");
+        assert_eq!(h.matches("id=\"more-messages\"").count(), 1);
+        // pressing it again and again: ten, then all (the last bar says how many are left)
+        let h = go(10);
+        assert_eq!(shown_ids(&h), (3..=12).collect::<Vec<_>>());
+        assert!(h.contains("Show 2 more"), "only two are left");
+        let h = go(15);
+        assert_eq!(shown_ids(&h), (1..=12).collect::<Vec<_>>());
+        assert!(!h.contains("id=\"more-messages\""), "nothing older: no bar");
+        // short conversations never show a bar
+        let short = long_chat(5);
+        assert!(!tpage(short.clone(), rv(&short, 5), None).contains("id=\"more-messages\""));
+        // a plain bar: it is in the flow, never sticky, and no button anywhere hides things again
+        let css = include_str!("../assets/app.css");
+        let rule = css.split(".btn.more{").nth(1).expect("the bar has a rule").split('}').next().unwrap();
+        assert!(!rule.contains("sticky") && !rule.contains("fixed") && !rule.contains("absolute"), "{rule}");
+        for bad in ["Show less", "Hide", "Collapse"] {
+            assert!(!go(10).contains(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn jumping_to_an_older_message_widens_the_window_to_include_it() {
+        assert_eq!(window_from(12, 0, None), 7, "newest five of twelve start at index 7");
+        assert_eq!(window_from(12, 10, None), 2);
+        assert_eq!(window_from(3, 0, None), 0);
+        assert_eq!(window_from(12, 0, Some(1)), 1, "a message jumped to is always shown, and so is everything after it");
+        assert_eq!(window_from(12, 0, Some(10)), 7, "a recent one changes nothing");
+        assert_eq!(window_from(0, 0, None), 0);
+    }
+
+    #[test]
+    fn the_task_list_shows_the_newest_five_with_the_same_bar() {
+        let mut o = obs(false);
+        o.tasks = (1..=8).map(|i| format!("t{i} — Task number {i} · running")).collect();
+        o.cards_total = 8;
+        let go = |shown: usize| {
+            set_shown(shown);
+            let h = observer_page(vec![], None, o.clone());
+            set_shown(0);
+            h
+        };
+        let h = go(0);
+        assert!(h.contains("Tasks · 8") && h.contains("Task number 8") && h.contains("Task number 4") && !h.contains("Task number 3 "), "newest five (4 to 8) only");
+        assert_eq!(h.matches("class=\"drow obs-card\"").count(), 5);
+        assert!(h.contains("id=\"more-tasks\"") && h.contains("Show 3 more") && h.find("id=\"more-tasks\"").unwrap() < h.find("Task number 4").unwrap());
+        let h = go(10);
+        assert_eq!(h.matches("class=\"drow obs-card\"").count(), 8);
+        assert!(!h.contains("id=\"more-tasks\""));
+        o.tasks.truncate(5);
+        set_shown(0);
+        assert!(!observer_page(vec![], None, o).contains("id=\"more-tasks\""));
     }
 
     /// PP_DUMP_DIR=/dir cargo test -p pp-app dump_states -- --ignored   (visual check of the real DOM + CSS in a browser)
@@ -2676,7 +2796,12 @@ mod perf {
             .collect();
         let t = std::time::Instant::now();
         let groups = vec![GroupSummary { key: "mirror:a".into(), name: "A".into(), source: GroupSource::DesktopMirror, members: 2, omitted: None }];
+        // the usual view draws only the newest few; the worst case is the owner asking for all of them
+        let few = super::tests::render_all_o(Rail::Ready(groups.clone()), Some("mirror:a"), Pane::Ready { lines: lines.clone(), omitted: None }, None, None, None, HashMap::new(), None, vec![], true, None);
+        assert_eq!(few.matches("class=\"msg\"").count() + few.matches("class=\"msg you\"").count(), PAGE);
+        super::tests::set_shown(2000);
         let h = super::tests::render_all_o(Rail::Ready(groups), Some("mirror:a"), Pane::Ready { lines, omitted: None }, None, None, None, HashMap::new(), None, vec![], true, None);
+        super::tests::set_shown(0);
         let dt = t.elapsed();
         eprintln!("2000 msgs -> {} KiB html in {:?}", h.len() / 1024, dt);
         assert!(h.matches("class=\"msg\"").count() + h.matches("class=\"msg you\"").count() == 2000);

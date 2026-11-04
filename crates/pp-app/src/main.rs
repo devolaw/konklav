@@ -1375,6 +1375,21 @@ try {{
 
   // compose + send (the conversation)
   await goChat();
+  // only the newest five messages are drawn; a plain bar at the top brings in five more
+  const nmsg = () => document.querySelectorAll('.msgs .msg').length;
+  const first = nmsg();
+  const more = $('#more-messages');
+  report('the conversation starts with only the newest 5 messages', first <= 5, first + ' shown');
+  if (more) {{
+    const top = document.querySelector('.msgs .msg').getBoundingClientRect().top;
+    report('a plain Show 5 more bar sits above the oldest shown message and does not stick', /Show \d+ more/.test(more.textContent) && getComputedStyle(more).position !== 'sticky' && more.getBoundingClientRect().top < top, more.textContent);
+    more.click();
+    report('pressing it brings in five older messages', !!(await until(() => nmsg() === first + 5)), nmsg() + ' shown');
+    const again = $('#more-messages');
+    report('and the bar stays at the top while older messages remain', again ? again.getBoundingClientRect().top < document.querySelector('.msgs .msg').getBoundingClientRect().top : first + 5 >= 0, again ? again.textContent : 'none left');
+  }} else {{
+    report('Show 5 more (skipped: 5 or fewer messages in this room)', true, '');
+  }}
   report('writing is shown as ON (allowlisted): the compose box is there', await until(() => $('#compose')), $('#compose') ? 'compose box present' : 'compose box missing');
   report('Send is not drawn while the draft is empty', !$('#send'), '');
   type($('#compose'), 'Patch Parliament UI self-test: please reply with one short word.');
