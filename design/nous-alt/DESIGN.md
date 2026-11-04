@@ -84,3 +84,32 @@ Feedback on v4: boxing every icon made it worse. Rule: **if the icon or a fill c
 - Alerts and blocks use a single left bar (dotted = trouble) instead of a box. Sheets have no border.
 - The only outlines left: the keyboard focus ring, a temporary "jump to" highlight on a message, and divider rules.
 - Danger colour marks failing seats/buttons; "needs you" stays the inverted solid block.
+
+---
+
+# v6 — rebuilt from the ground (direction A "Field" + C "Chat")
+
+v1–v5 were one text page with decoration added. v6 starts from the four jobs: *does anything need me → answer it → where do things stand → (rarely) control the observer*. Chosen by the owner from the directions board (`directions.html`): **A** as the skeleton, **C**'s conversation for the room. Rejected by the owner: B's bottom bar and B's show/hide buttons on the room list.
+
+**Five screens, nothing else**
+1. **Rooms** — one full-width band per room. Rooms that need you are the accent colour with a giant count; problem rooms are red; calm rooms are navy.
+2. **Field** (a room that needs you) — the whole screen *is* the state. Cream/brand-blue = a question: one giant sentence, the options as full-width bars, Reply / Dismiss / Show message as icon + word. Red = a problem (Hermes holding, members failing, stuck work), same grammar. Several items stack as full screens.
+3. **Chat** (everything calm, or via the 💬 button from a field) — the room as a conversation. A one-line pinned summary on top (tap → Summary), messages, the open question as the last message with its answers, composer at the bottom. Header action: Pause (icon) or Arm / Import (word).
+4. **Summary** — giant state word, the Chair's sentence, decided / in progress / open, meters, Ask the Chair.
+5. **Observer** — giant state word, the actions as bars, details, cards, history, Remove (a plain underlined link in a quiet zone).
+Forms and the Arm / Remove sheets are unchanged in behaviour.
+
+**Rules (all enforced by tests, section H)**
+- No element draws a rectangular outline; separation is tone or one divider line.
+- No bottom bar, no fixed/sticky chrome; no show/hide or expand/collapse control anywhere (app rounds are shown in full, small and muted).
+- Icons only where universal: back, add, close/dismiss, send, pause, observer (eye), conversation. Every other action is a word, or icon + word. No orphan icons.
+- One typeface, ≤ 6 sizes; one primary action per field item; a question or a problem owns the screen's action (no Arm/Pause beside it, also in the chat view).
+- The state is the colour: question ≠ problem ≠ calm.
+
+**Deliberate behaviour changes vs v3/v5**
+- Retired self-test steps `.expand`, `.msg.auto .autoline`, `.msg.auto > .body` (collapse/expand of app rounds) — recorded in `removed-ids.json`.
+- The Observer row's "needs a look" flag is gone with the row; the ownership problem is a red strip in the room and a line in the Observer details.
+- Council seats, tempo bars, per-state glyphs (v4/v5 graphics) are removed: they carried no readable information.
+- Port note: the Dioxus `selftest_js` and the `ui.rs` DOM must be re-pointed at these screens (the `#briefing` "main page" assumption changes: the main page is now field or chat).
+
+**Verification (WKWebView, the app's engine)**: 112 checks pass at 1440 / 820 / 390; id coverage 121 drawn + 4 removed of 125, 0 unaccounted; 5 mutations (outline, sticky bar, expand toggle, nameless icon button, header action beside a question) each turn the suite red. **Not covered**: the native Dioxus render, screen reader, landscape, real touch device, more than ~5 council members, and the Hermes engine itself.

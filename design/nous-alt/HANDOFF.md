@@ -40,3 +40,7 @@ Single source of truth: `REG` in `index.html` (id, page, predicate, reason, DOM 
 - Add `Glyph(phase)` next to `phase::blurb` (table `PG` in src.html), `Hemicycle(members, asking, failing, speaker, chair)` as an SVG component, `Meter`, `Pips`.
 - All v3 element ids are kept (125 ids; coverage gate 124 drawn + 1 removed). Icon buttons keep their ids; self-test text lookups (`textContent` of buttons) must use `aria-label` instead for icon-only ones.
 - v3 files are in `v3/`. Motion from the Dioxus port still applies; add `spin` for the loader icon.
+
+
+## v6 (current)
+Source: `src.html` (logic from v3 + the v6 stylesheet and render layer), build `./build.sh` → `index.html`. Tests: `tools/run-wk.sh` (112 checks × 3 widths + id coverage). Earlier versions are in `v1/`..`v5/`; the directions board is `directions.html`. Screens and rules: see DESIGN.md "v6". Port to Dioxus is **not** done; it needs the owner's go, and `ui.rs`, `assets/app.css` and `selftest_js` must follow the five screens.
