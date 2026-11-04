@@ -60,7 +60,7 @@ click(byText('Dismiss','[data-appid=notice]'),'dismiss notice');ok('B3 notice ca
 /* B4. states the app has */
 jump('fulfilled');ok('B4 Fulfilled: sentence + Arm again',has('Fulfilled')&&!!byText('Arm again'));
 jump('stopped');ok('B4 Stopped: sentence + Arm again',has('Stopped')&&!!byText('Arm again'));
-jump('paused');toChat();ok('B4 Paused still distinct',has('Paused')&&!!byText('Arm again'));toSummary();ok('B4 Paused sentence on the summary',has('Paused.'));
+jump('paused');toChat();ok('B4 Paused still distinct',has('Paused')&&!!byText('Arm again'));toSummary();ok('B4 Paused sentence on the summary',has('The observer sends nothing until you arm it again'));
 jump('owner');ok('B4 ownership unverified: block explaining the app only reads; Observer row flags it',!!q('[data-appid=owner-unverified]')&&has('Nothing will be sent automatically'));
 jump('savefail');S.page='observer';render();ok('B4 save failure / read failures / unsent root shown in Details',has('last save failed')&&has('Read failures')&&has('NOT sent'));
 jump('roomloading');ok('B4 room loading: title + Loading…, no controls',has('Loading…')&&!q('.btn')&&!q('#draft'));
@@ -160,7 +160,7 @@ jump('norooms');ok('D no rooms: one New room button',!!byText('New room'));
 const small=[],over=[];
 for(const name of ['home','working','needs','trouble','holding','stuck','rounds','mirror','transcript','observer','observerbusy','newform','importform','formclash','arm','remove','nosummary','engine']){
   jump(name);
-  document.querySelectorAll('#app .btn,#app .ib,#app .tile,#app .addrow,#app .navrow,#app .room,#app .back,#app .switch,#app .linkbtn,#app select,#app input[type=text],#app summary').forEach(e=>{
+  document.querySelectorAll('#app .btn,#app .ib,#app .icap,#app .tile,#app .addrow,#app .navrow,#app .room,#app .back,#app .switch,#app .linkbtn,#app select,#app input[type=text],#app summary').forEach(e=>{
     const r=e.getBoundingClientRect();if(r.width===0||r.height===0)return;
     if(r.height<43.5) small.push(name+':'+(e.textContent||e.id||e.tagName).trim().slice(0,20)+' '+Math.round(r.height)+'px');
   });
@@ -232,6 +232,44 @@ ok('H at most one primary action per field item '+JSON.stringify(twoPrimary.slic
   const bad2=[];for(const nm of ['needs','trouble','holding','stuck','rounds']){jump(nm);toChat();if(q('.hact'))bad2.push(nm)}
   ok('H chat view of a room with a question/problem: no header action '+JSON.stringify(bad2),bad2.length===0);
   jump('working');toChat();ok('H calm room: exactly one header action (Pause)',document.querySelectorAll('#app .hact').length===1&&!!byText('Pause observer'));
+}
+{ // v7-1: content is divided by filled blocks + graphics, never by text alignment alone
+  const fill=e=>{const c=getComputedStyle(e).backgroundColor;return c!=='rgba(0, 0, 0, 0)'&&c!=='transparent'};
+  jump('working');toSummary();
+  const bl=[...document.querySelectorAll('#app .page .blk')];
+  ok('H7 summary: every statement is a filled block with its own icon ('+bl.length+' blocks)',bl.length>=6&&bl.every(b=>fill(b)&&!!b.querySelector('.cell svg')));
+  ok('H7 summary: the Chair’s words are a filled block with a bar (like a Chair message), not loose text',!!q('.say')&&fill(q('.say')));
+  for(const th of ['dark','light']){S.theme=th;render();
+    const cells=[...document.querySelectorAll('#app [data-appid=briefing-points] .blk .cell')].map(e=>getComputedStyle(e).backgroundColor);
+    ok('H7 summary ('+th+'): decided / in progress / open are told apart by tone and icon, not by position',cells.length===3&&new Set(cells).size===3);
+  }S.theme='dark';render();
+  const tiles=[...document.querySelectorAll('#app .tile')];
+  ok('H7 summary: rounds and cards are drawn as segment meters in tiles',tiles.length===2&&tiles.every(t=>fill(t)&&!!t.querySelector('.segs,.tr')));
+  const bord=[...document.querySelectorAll('#app .page *')].filter(e=>bw(e).some(x=>x>0)).map(e=>e.className);
+  ok('H7 summary: no divider rules at all, only fills '+JSON.stringify(bord.slice(0,3)),bord.length===0);
+  ok('H7 summary: no key/value text table left',!q('.page .kv')&&!q('.page .rule'));
+  jump('nosummary');toSummary();ok('H7 summary without a Chair summary: each rule is a block with an icon',document.querySelectorAll('#app [data-appid=briefing-rules] .blk').length>=4);
+  jump('working');S.page='observer';render();
+  ok('H7 observer: state, posting, details are blocks with icons; no key/value text table',document.querySelectorAll('#app .page .blk').length>=5&&!q('.page .kv'));
+  ok('H7 observer: list rows (cards, history) are filled',[...document.querySelectorAll('#app .drow')].every(fill));
+}
+{ // v7-2: the answer actions — one grid on every size
+  const near=(a,b,t=1.5)=>Math.abs(a-b)<=t;
+  for(const where of ['field','chat']){
+    jump('needs');if(where==='chat')toChat();
+    const host=q(where==='field'?'.fitem.ask':'.askcard'),ic3=host.querySelector('.ic3'),tiles=[...ic3.querySelectorAll('.icap')],opts=[...host.querySelectorAll('.opt')];
+    const r=tiles.map(t=>t.getBoundingClientRect()),g=ic3.getBoundingClientRect(),o=opts[0].getBoundingClientRect();
+    ok('H7 '+where+': Reply / Dismiss / Show message are 3 equal tiles in one row',tiles.length===3&&near(r[0].width,r[1].width)&&near(r[1].width,r[2].width)&&near(r[0].top,r[2].top));
+    ok('H7 '+where+': the 3 tiles fill the full width of the answer column (= the option bars)',near(r[0].left,g.left)&&near(r[2].right,g.right)&&near(g.width,o.width));
+    ok('H7 '+where+': options are full-width bars with an arrow',opts.length>=2&&opts.every(b=>near(b.getBoundingClientRect().width,g.width)&&!!b.querySelector('svg')));
+    if(!WIDE){
+      const sc=host.closest('.scroll,.msgs').getBoundingClientRect();
+      ok('H7 '+where+' (phone): the answer column spans the screen width (edge to edge minus the page margin)',g.width>=sc.width-2*34);
+    } else {
+      const qs=host.querySelector('.qside').getBoundingClientRect(),as=host.querySelector('.aside').getBoundingClientRect();
+      ok('H7 '+where+' (desktop): two columns — question left, answer column right, side by side',as.left>=qs.right+24&&as.width>=300&&as.width<=470);
+    }
+  }
 }
 { // how much of the screen is words vs graphics (informational)
   const stat={};for(const [nm,pg,ch] of [['needs','room',false],['working','room',true],['working','observer',false],['working','summary',false]]){jump(nm);S.page=pg;S.chat=ch;render();stat[nm+'/'+pg]={words:(document.querySelector('#app').innerText.match(/\S+/g)||[]).length,icons:document.querySelectorAll('#app svg.ic').length}}

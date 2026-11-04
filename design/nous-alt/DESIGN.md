@@ -113,3 +113,22 @@ Forms and the Arm / Remove sheets are unchanged in behaviour.
 - Port note: the Dioxus `selftest_js` and the `ui.rs` DOM must be re-pointed at these screens (the `#briefing` "main page" assumption changes: the main page is now field or chat).
 
 **Verification (WKWebView, the app's engine)**: 112 checks pass at 1440 / 820 / 390; id coverage 121 drawn + 4 removed of 125, 0 unaccounted; 5 mutations (outline, sticky bar, expand toggle, nameless icon button, header action beside a question) each turn the suite red. **Not covered**: the native Dioxus render, screen reader, landscape, real touch device, more than ~5 council members, and the Hermes engine itself.
+
+---
+
+# v7 — two corrections to v6 (owner feedback)
+
+**1. Content is divided by filled blocks and graphics, never by text alignment.** (v6 Summary/Observer were a heading plus text rows lined up in columns.) Rule: if it has to be words, the words sit in a filled block, like a message in the conversation; if it can be a graphic, it is one.
+- *Block* (`.blk`): an icon cell (tone = meaning) + a filled body. Used for the state sentence, Decided / In progress / Open, the Chair line, the verdict, earlier summaries, rule-based status lines, Observer state, posting, details, attention notes, and the “why not” lines.
+- *Chair’s words* (`.say`): a filled block with the same left bar as a Chair message in the conversation; the time and “Show message” live inside it.
+- *Tiles* (`.tile`): Rounds and Cards running as a number plus a segmented meter (a real graphic instead of a sentence). The sentence stays for screen readers only.
+- Tone vocabulary (no new colours): accent = good / done / waiting on you, muted = in progress, red = problem. Decided = accent + check, In progress = muted + spinner, Open = grey-blue + flag. (A first pass used the foreground colour for Open, which equals the accent in the dark theme; the test caught it.)
+- The summary has no divider rules at all (enforced); list rows (cards, history, sent) are filled rows, not ruled rows; the red field’s member/stuck items are filled blocks.
+- The big state word no longer repeats itself in the sentence under it.
+
+**2. Answer actions are one grid, on every size.**
+- Phone: Wait / Ship unsigned are full-width bars (label left, arrow right); Reply / Dismiss / Show message are three equal full-width tiles directly under them (icon over word).
+- Desktop (split view, ≥ 960 px): the field becomes two columns — the giant question on the left, one answer column (380–460 px) on the right with the option bars on top and the three tiles under them, all exactly the same width; bars are taller (88 px). The same two-column composition is used by the open-question card at the end of the conversation (max 1000 px).
+- Tests assert: 3 equal tiles in one row; tiles span exactly the width of the option bars; on phone the column spans the screen; on desktop question and answers sit side by side.
+
+**Verification** (WKWebView): 130 checks pass at 1440 / 820 / 390; id coverage 121 + 4 removed of 125, 0 unaccounted. Six new mutations (left-packed tiles, one narrow tile, unfilled blocks, divider rules back, accent/open collision, stacked desktop layout) each turn the suite red. Two real defects were found by the tests and fixed (tone collision in dark; the chat card's desktop rule being overridden by a later base rule). **Not covered**: native Dioxus render, screen reader, landscape, real touch device, more than ~5 members.

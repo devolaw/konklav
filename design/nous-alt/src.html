@@ -86,7 +86,28 @@ input,select,textarea{font:inherit;color:inherit}
 .ilink:hover span{text-decoration:underline;text-underline-offset:4px}
 .icap{display:inline-flex;flex-direction:column;align-items:center;gap:4px;min-width:72px;min-height:64px;padding:10px 8px;border:0;background:transparent;color:inherit}
 .icap:hover{background:rgba(127,127,127,.22)}
-.ic3{display:flex;gap:6px;flex-wrap:wrap;margin-left:-8px}
+.ic3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:0;width:100%}
+.ic3 .icap{min-width:0;width:100%;min-height:80px;justify-content:center;text-align:center;background:rgba(127,127,127,.24);padding:12px 6px}
+.ic3 .icap:hover{background:rgba(127,127,127,.38)}
+.ic3 .icap .cap{letter-spacing:.08em;line-height:1.25}
+.btn.opt{justify-content:space-between;text-align:left;min-height:68px;font-size:15px;letter-spacing:.1em}
+.btn.opt>span{min-width:0;overflow-wrap:anywhere}
+.aside{display:grid;gap:10px;width:100%;margin-top:auto;align-content:end}
+.qside{display:flex;flex-direction:column;gap:20px}
+.askcard .aside{margin-top:4px}
+.fitem .sitem{background:rgba(0,0,0,.2);border:0;padding:16px 18px;margin:0}
+.fitem .sitem+.sitem{margin-top:8px}
+@container app (min-width:960px){
+  .fitem.ask{display:grid;grid-template-columns:minmax(0,1fr) minmax(380px,460px);column-gap:72px;align-items:end;align-content:center;padding:56px 56px 64px}
+  .fitem.ask>*{max-width:none}
+  .fitem.ask .qside{align-self:end;max-width:760px}
+  .fitem.ask .aside{align-self:end;margin-top:0}
+  .fitem.ask .q{font-size:clamp(36px,4.4cqw,64px)}
+  .btn.opt{min-height:88px;font-size:16px;padding:0 24px}
+  .ic3 .icap{min-height:92px}
+  .msgs .askcard{grid-template-columns:minmax(0,1fr) minmax(340px,400px);column-gap:40px;align-items:center;max-width:1000px;padding:28px 32px}
+  .msgs .askcard .aside{margin-top:0}
+}
 .linkbtn{background:none;border:0;padding:10px 0;min-height:44px;font:700 12px var(--mono);letter-spacing:.14em;text-transform:uppercase;text-decoration:underline;text-underline-offset:5px;color:inherit}
 .linkbtn.danger{color:var(--dangertx)}
 
@@ -148,7 +169,7 @@ button.strip{width:100%;border:0;text-align:left;color:inherit}
 .vw{padding:0 6px;background:var(--bg3);color:var(--fg)}.vw.g{background:var(--fbg);color:var(--ffg)}.vw.b{background:var(--rbg);color:var(--rfg)}
 .newmark{display:flex;gap:12px;align-items:center;color:var(--fbg);font:700 11px var(--mono);letter-spacing:.16em;text-transform:uppercase}
 .newmark:before,.newmark:after{content:'';height:2px;background:var(--fbg);flex:1}
-.askcard{align-self:stretch;background:var(--fbg);color:var(--ffg);padding:18px;display:grid;gap:14px;--b1:var(--ffg);--b1t:var(--fbg)}
+.askcard{align-self:stretch;background:var(--fbg);color:var(--ffg);padding:18px;display:grid;gap:16px;--b1:var(--ffg);--b1t:var(--fbg)}
 .askcard .btn{background:rgba(127,127,127,.24);color:inherit}.askcard .btn.pri{background:var(--b1);color:var(--b1t)}
 .askcard .q{font:700 22px/1.2 var(--mono);letter-spacing:-.03em}
 .compose{display:flex;gap:6px;align-items:flex-end;padding:10px 12px calc(14px + env(safe-area-inset-bottom));background:var(--bg3);flex:none}
@@ -175,23 +196,42 @@ button.strip{width:100%;border:0;text-align:left;color:inherit}
 .page .lead{font:17px/1.45 var(--mono);color:var(--mut);margin:0;max-width:560px}
 .page .lead b{color:var(--fg)}
 .page .sumtx{font:700 clamp(20px,5.6cqw,26px)/1.3 var(--mono);letter-spacing:-.02em;margin:34px 0 0}
-.sec{margin-top:38px}
+.sec{margin-top:28px}
+.blk{display:grid;grid-template-columns:56px minmax(0,1fr);background:var(--bg2);margin:0 0 8px}
+.blk>.cell{display:grid;place-items:start center;padding-top:16px;background:var(--bg3);color:var(--fg)}
+.blk>.cell.acc{background:var(--fbg);color:var(--ffg)}
+.blk>.cell.inv{background:var(--mut);color:var(--bg)}
+.blk>.cell.red{background:var(--rbg);color:var(--rfg)}
+.blk>.body{padding:14px 16px;min-width:0;display:grid;gap:6px;align-content:center;font-size:16px;line-height:1.4;overflow-wrap:anywhere}
+.blk .k{font:700 11px/1.3 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
+.say{background:var(--bg2);box-shadow:inset 6px 0 0 var(--fg);padding:22px 20px 14px 30px;margin:20px 0 8px}
+.say .sumtx{margin:0 0 14px;font:700 clamp(20px,5.6cqw,28px)/1.25 var(--mono);letter-spacing:-.02em}
+.say .meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;color:var(--mut);font-size:14px}
+.say .meta .when{flex:1 1 0;min-width:0}
+.say .meta .ilink{flex:none;margin-left:-2px}
+@container app (max-width:560px){.say .meta .when{flex:1 1 calc(100% - 30px)}}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.tile{background:var(--bg2);padding:14px 16px 16px;display:grid;gap:12px;align-content:start}
+.tile .k{display:flex;gap:8px;align-items:center;font:700 11px/1.3 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
+.tile .v{font:700 clamp(26px,8cqw,36px)/1 var(--mono);letter-spacing:-.04em;display:flex;gap:8px;align-items:center}
+.segs{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:3px;height:14px}
+.segs i{background:var(--bg3)}.segs i.on{background:var(--fg)}.segs.full i{background:var(--fbg)}
+.tile .tr{height:14px;background:var(--bg3)}.tile .tr i{display:block;height:100%;background:var(--fg)}
+@container app (max-width:420px){.tiles{grid-template-columns:1fr}}
 .sec>.cap{color:var(--mut);margin:0 0 14px}
 .kv{display:grid;gap:12px}
 .kv>div{display:grid;grid-template-columns:104px 1fr;gap:14px;align-items:baseline;font-size:16px}
 .kv .k{font:700 11px/1.4 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--mut)}
 @container app (max-width:520px){.kv>div.stack{grid-template-columns:1fr;gap:2px}}
-.rule>div{padding:12px 0;border-top:2px solid var(--bg3)}
 .meter{display:grid;gap:8px;margin-bottom:18px;max-width:560px}
 .meter .t{display:flex;justify-content:space-between;align-items:baseline}
 .meter .t b{font:700 20px var(--mono)}
 .meter .tr{height:12px;background:var(--bg3)}.meter .tr i{display:block;height:100%;background:var(--fg)}
 .meter.full .tr i{background:var(--fbg)}
 .fitem .meter .tr{background:rgba(127,127,127,.3)}.fitem .meter .tr i{background:currentColor}
-.note{padding:6px 16px;border-left:6px solid var(--fbg);margin:16px 0 0}
+.note{padding:12px 16px 12px 24px;background:var(--bg2);box-shadow:inset 6px 0 0 var(--fbg);margin:8px 0 0}
 .code{font:13px/1.5 var(--mono);word-break:break-all;background:var(--input);padding:12px 14px;user-select:all}
-.drow{padding:10px 0;font-size:15px;display:flex;gap:10px;align-items:baseline;flex-wrap:wrap}
-.drow+.drow{border-top:2px solid var(--bg3)}
+.drow{padding:12px 16px;margin-bottom:8px;background:var(--bg2);font-size:15px;display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}
 .zone{margin-top:48px;padding-top:6px}
 .field{margin:0 0 18px}
 .field>span.k{display:block;font:700 11px var(--mono);letter-spacing:.16em;text-transform:uppercase;color:var(--mut);margin-bottom:8px}
@@ -559,6 +599,10 @@ const ic=(n,c)=>`<svg class="ic${c?' '+c:''}" aria-hidden="true" focusable="fals
 const ib=(icon,label,attrs='',cls='')=>`<button class="ib ${cls}" aria-label="${esc(label)}" title="${esc(label)}"${attrs}>${ic(icon)}</button>`;
 const btn=(icon,label,attrs='',cls='',aria='')=>`<button class="btn ${cls}"${aria?` aria-label="${esc(aria)}"`:''}${attrs}>${icon?ic(icon,'m'):''}<span>${label}</span></button>`;
 const ilink=(icon,label,attrs='')=>`<button class="ilink"${attrs}>${ic(icon,'s')}<span>${esc(label)}</span></button>`;
+const PHICON={mirror:'lock',offline:'plug',loading:'loader',failed:'alert',holding:'hold',trouble:'user-off',needs:'ask',stuck:'hourglass',roundsfull:'rounds',fulfilled:'done',stopped:'stop',paused:'pause',off:'power',working:'loader',quiet:'moon'};
+const PHTONE={needs:'acc',roundsfull:'acc',holding:'red',trouble:'red',stuck:'red',failed:'red',offline:'red'};
+const blk=(icon,k,v,tone='',attrs='',cls='')=>`<div class="blk${cls?' '+cls:''}"${attrs}><span class="cell ${tone}">${ic(icon,'m')}</span><div class="body">${k?`<span class="k">${esc(k)}</span>`:''}<span>${v}</span></div></div>`;
+const segs=(n,on,full)=>n>30?`<div class="tr" aria-hidden="true"><i style="width:${Math.round(on/n*100)}%"></i></div>`:`<div class="segs${full?' full':''}" aria-hidden="true">${Array.from({length:n},(_,i)=>`<i class="${i<on?'on':''}"></i>`).join('')}</div>`;
 const icap=(icon,label,attrs='')=>`<button class="icap" aria-label="${esc(label)}"${attrs}>${ic(icon)}<span class="cap">${esc(label)}</span></button>`;
 const BIG={mirror:'Read-only',loading:'Loading',failed:'Failed',offline:'Offline',holding:'On hold',trouble:'On hold',needs:'Needs you',stuck:'Stuck',roundsfull:'Rounds used',fulfilled:'Fulfilled',stopped:'Stopped',paused:'Paused',off:'Observer off',working:'Working',quiet:'Quiet'};
 const vcls=k=>k==='GREEN'?'g':(k==='BLOCK'||k==='RED')?'b':'';
@@ -638,7 +682,7 @@ function sentence(c){
 const confirmBox=a=>S.confirm&&S.confirm.seq===a.seq?`<div class="confirm"${A('confirm-box')}><div class="cap">This will be posted to the room as you:</div><div class="t"${A('confirm-text')}>${esc(S.confirm.text)}</div><div class="bars">${btn('send','Send',A('confirm-send',' data-act="confirmsend"'),'pri')}${btn('edit','Edit first',A('confirm-edit',' data-act="confirmedit"'))}${btn('x','Cancel',A('confirm-cancel',' data-act="confirmcancel"'))}</div></div>`:'';
 function askActions(c,a){
   const ans=vis('room.answer');
-  return confirmBox(a)+(ans&&a.options.length?`<div class="bars">${a.options.map(o=>`<button class="btn pri opt" data-act="opt" data-id="${a.seq}" data-v="${esc(o)}">${esc(o)}</button>`).join('')}</div>`:'')+`<div class="ic3">${ans?icap('reply','Reply',` data-act="reply" data-id="${a.seq}"`):''}${icap('x','Dismiss',` data-act="dismiss" data-id="${a.seq}"`)}${icap('jump','Show message',` data-act="show" data-id="${a.seq}"`)}</div>`;
+  return confirmBox(a)+(ans&&a.options.length?a.options.map(o=>`<button class="btn pri opt" data-act="opt" data-id="${a.seq}" data-v="${esc(o)}"><span>${esc(o)}</span>${ic('fwd','m')}</button>`).join(''):'')+`<div class="ic3">${ans?icap('reply','Reply',` data-act="reply" data-id="${a.seq}"`):''}${icap('x','Dismiss',` data-act="dismiss" data-id="${a.seq}"`)}${icap('jump','Show message',` data-act="show" data-id="${a.seq}"`)}</div>`;
 }
 const askCaps=a=>{const x=[];if(a.reminders)x.push(`<span class="cap">reminded ${a.reminders}×</span>`);if(a.explicit)x.push('<span class="cap">marked as a question</span>');if(a.fromBriefing)x.push(`<span class="cap"${A('from-briefing')} title="The Chair’s summary says only you can decide this. It is the Chair’s claim; answering in the room or Dismiss clears it.">from the Chair’s summary</span>`);return x.length?`<div class="caps">${x.join('')}</div>`:''};
 
@@ -659,7 +703,7 @@ function fieldItems(c){
     if(vis('room.resume')) h+=`<div class="bars push">${btn('play','Resume rounds — I have fixed it',A('trouble-resume',' data-act="resume"'),'pri')}</div>`;
     it.push({tone:'r',html:h+'</section>'});
   }
-  if(vis('room.needs')) r.asks.forEach((a,i)=>it.push({tone:'c',html:`<section class="fitem c ask"${A('needs-you')}><div class="cap">Needs you · ${i+1} of ${r.asks.length}</div><div class="cap"${A('ask-'+a.seq)} id="ask-${a.seq}">${esc(a.asker)} asks · waiting ${a.waiting}</div><div class="q">${esc(a.question)}</div>${askCaps(a)}<div class="push" style="display:grid;gap:12px">${askActions(c,a)}</div>${i===r.asks.length-1&&!vis('room.answer')?`<p class="small">${c.up?'Answering from here needs posting to be allowed for this room — or answer in Hermes Desktop.':'Reconnect to Hermes to answer.'}</p>`:''}</section>`}));
+  if(vis('room.needs')) r.asks.forEach((a,i)=>it.push({tone:'c',html:`<section class="fitem c ask"${A('needs-you')}><div class="qside"><div class="cap">Needs you · ${i+1} of ${r.asks.length}</div><div class="cap"${A('ask-'+a.seq)} id="ask-${a.seq}">${esc(a.asker)} asks · waiting ${a.waiting}</div><div class="q">${esc(a.question)}</div>${askCaps(a)}</div><div class="aside">${askActions(c,a)}${i===r.asks.length-1&&!vis('room.answer')?`<p class="small">${c.up?'Answering from here needs posting to be allowed for this room — or answer in Hermes Desktop.':'Reconnect to Hermes to answer.'}</p>`:''}</div></section>`}));
   if(vis('room.stuck')){
     let h=`<section class="fitem r"${A('stuck-work')}><div class="cap">Work the room is waiting on is stuck</div><div class="big">Stuck</div><p>Nobody is making these cards progress, so waiting for them would hold the room indefinitely. The app has told the council once so the Execution Manager can unblock them. You can also carry on without a card; nothing is changed on the board.</p>`;
     for(const s of r.stuck) h+=`<div class="sitem" id="stuck-${s.id}"${A('stuck-'+s.id)}><b class="mono">${s.id}</b> — ${esc(s.title)}<div class="small">${esc(s.who)} · ${s.status} · ${s.age}</div><div class="small" title="${s.source==='hermes'?'Hermes’ own board diagnostic':'The app’s own finding: no board activity for a long time'}">${esc(s.reason)}</div><div class="bars" style="margin-top:12px">${s.released?`<span${A('stuck-released-'+s.id)}>Carrying on without it.</span>`+btn('clock','Wait for it again',A('stuck-wait-'+s.id,' data-act="wait" data-id="'+s.id+'"')):btn('skip','Carry on without it',A('stuck-release-'+s.id,' data-act="release" data-id="'+s.id+'"'),'pri')}</div></div>`;
@@ -714,7 +758,7 @@ function chatHTML(c){
     h+=msgHTML(c,m);
     if(hosted&&r.unread>0&&r.markerSeq===m.seq) h+=`<div class="newmark"${A('newmark')}>New since you last looked · ${plural(r.unread,'message')}</div>`;
   }
-  if(hosted) for(const a of r.asks) h+=`<div class="askcard ask"${A('ask-'+a.seq)} id="ask-${a.seq}"><div class="cap">${esc(a.asker)} asks you · waiting ${a.waiting}</div><div class="q">${esc(a.question)}</div>${askCaps(a)}${askActions(c,a)}</div>`;
+  if(hosted) for(const a of r.asks) h+=`<div class="askcard ask"${A('ask-'+a.seq)} id="ask-${a.seq}"><div class="qside"><div class="cap">${esc(a.asker)} asks you · waiting ${a.waiting}</div><div class="q">${esc(a.question)}</div>${askCaps(a)}</div><div class="aside">${askActions(c,a)}</div></div>`;
   h+='</div>'+noticeHTML();
   if(vis('room.composer')) h+=`<div class="compose"><textarea id="draft"${A('compose')} placeholder="Write to the room…" aria-label="Message to the room">${esc(S.draft)}</textarea>${S.draft.trim()?ib('send','Send',' id="sendbtn"'+A('send',' data-act="send"')):'<span id="sendslot"></span>'}</div>`;
   return h;
@@ -723,33 +767,34 @@ function chatHTML(c){
 /* ───────── summary ───────── */
 function ruleBriefing(r){
   const v=[];const x=r.verdicts[0];
-  v.push(x?'The Chair’s latest decision ('+x.when+' ago): '+x.kind+' — '+x.detail:'The Chair has not given a decision yet.');
-  v.push(r.asks.length?plural(r.asks.length,'open question')+' for you.':'Nothing is waiting for you.');
-  if(r.cards.length) v.push('Linked cards: '+running(r)+' of '+r.cards.length+' still running.');
-  if(r.pending.length) v.push('Hermes is holding the room on a stalled turn (see above).');
-  if(r.sentTotal>0) v.push('The app has sent the council '+plural(r.sentTotal,'follow-up round')+'.');
-  if(r.quietSecs!=null) v.push(r.quietSecs<180?'The council is active right now.':'The council has been quiet for '+(r.quietSecs<5400?Math.round(r.quietSecs/60)+' min':Math.round(r.quietSecs/3600)+' h')+'.');
+  v.push(['check',x?'The Chair’s latest decision ('+x.when+' ago): '+x.kind+' — '+x.detail:'The Chair has not given a decision yet.']);
+  v.push(['ask',r.asks.length?plural(r.asks.length,'open question')+' for you.':'Nothing is waiting for you.']);
+  if(r.cards.length) v.push(['card','Linked cards: '+running(r)+' of '+r.cards.length+' still running.']);
+  if(r.pending.length) v.push(['hold','Hermes is holding the room on a stalled turn (see above).']);
+  if(r.sentTotal>0) v.push(['send','The app has sent the council '+plural(r.sentTotal,'follow-up round')+'.']);
+  if(r.quietSecs!=null) v.push(['clock',r.quietSecs<180?'The council is active right now.':'The council has been quiet for '+(r.quietSecs<5400?Math.round(r.quietSecs/60)+' min':Math.round(r.quietSecs/3600)+' h')+'.']);
   return v;
 }
+const PT={decided:['check','acc'],'in progress':['loader',''],open:['flag','inv']};
 function summaryHTML(c){
   const r=c.r,b=r.briefing;
-  let h=`<div class="bar">${ib('back',r.name,A('back-briefing',' data-act="toroom"'),'back')}<span class="cap">${esc(r.name)}</span><span class="sp"></span>${obsBtn(c)}</div>${noticeHTML()}<div class="scroll"><div class="page"${A('statusbar')}><div class="cap mut">Where things stand</div><div class="big">${BIG[c.ph]}</div><p class="lead"${A('stat-line')}>${sentence(c)}</p><section${A('briefing')}>`;
+  let h=`<div class="bar">${ib('back',r.name,A('back-briefing',' data-act="toroom"'),'back')}<span class="cap">${esc(r.name)}</span><span class="sp"></span>${obsBtn(c)}</div>${noticeHTML()}<div class="scroll"><div class="page"${A('statusbar')}><div class="cap mut">Where things stand</div><div class="big">${BIG[c.ph]}</div>${blk(PHICON[c.ph]||'doc','',sentence(c).replace(/^<b>([^<]*?)\.<\/b>\s*/,(m,w)=>w.toLowerCase()===BIG[c.ph].toLowerCase()?'':m)||sentence(c),PHTONE[c.ph]||'',A('stat-line'))}<section${A('briefing')}>`;
   if(b){
-    h+=`<p class="sumtx"${A('briefing-summary')}>${esc(b.summary)}</p><div class="sec"><div class="kv"${A('briefing-points')}>${b.points.map(([k,v])=>`<div><span class="k">${esc(k)}</span><span>${esc(v)}</span></div>`).join('')}</div></div>`;
-    h+=`<div class="sec"><div class="drow mut small"${A('briefing-meta')}><span>The Chair’s summary, written ${b.when} ago (${b.at}) · ${plural(b.since,'council message')} since</span>${vis('room.stale')?`<span class="chip"${A('briefing-stale')}>may be out of date</span>`:''}${ilink('jump','Show message',` data-act="show" data-id="${b.seq}"`)}</div></div>`;
-    if(vis('room.older')) h+=`<div class="sec"${A('briefing-older')}><div class="cap">Earlier summaries · ${r.older.length}</div>${r.older.map(o=>`<div class="drow" style="display:block"><div class="mut small">${o.at} · ${o.when} ago</div>${esc(o.summary)}${o.points.map(([k,v])=>`<div class="mut small">${esc(k)}: ${esc(v)}</div>`).join('')}</div>`).join('')}</div>`;
-  } else h+=`<p class="sumtx mut"${A('briefing-none')} style="font-weight:400;font-size:17px">The Chair has not written a summary yet. What the app can tell you from what it sees:</p><div class="sec rule"${A('briefing-rules')}>${ruleBriefing(r).map(t=>`<div>${esc(t)}</div>`).join('')}</div>`;
-  if(vis('room.verdict')){const v=r.verdicts[0];h+=`<div class="sec"${A('verdictline')}><div class="cap">Chair’s latest verdict</div><div class="drow"><span class="vw ${vcls(v.kind)}">${v.kind}</span><span>${esc(v.detail)} <span class="mut">· ${esc(v.who)}, ${v.when} ago</span></span>${ilink('jump','Show',` data-act="show" data-id="${v.seq}"`)}</div></div>`;}
-  if(vis('room.chairline')) h+=`<div class="sec"><div class="mut small"${A('chair-line')}>Chair: ${esc(r.chair)}${r.chairInferred?' (guessed from who issues GREEN/BLOCK verdicts)':''}</div></div>`;
+    h+=`<div class="say"${A('briefing-summary')}><p class="sumtx">${esc(b.summary)}</p><div class="meta"${A('briefing-meta')}>${ic('clock','s')}<span class="when">Chair · ${b.when} ago (${b.at}) · ${plural(b.since,'council message')} since</span>${vis('room.stale')?`<span class="chip"${A('briefing-stale')}>may be out of date</span>`:''}${ilink('jump','Show message',` data-act="show" data-id="${b.seq}"`)}</div></div>`;
+    h+=`<div${A('briefing-points')}>${b.points.map(([k,v])=>{const [i,t]=PT[k.toLowerCase()]||['doc',''];return blk(i,k,esc(v),t)}).join('')}</div>`;
+    if(vis('room.older')) h+=`<div class="sec"${A('briefing-older')}><div class="cap mut" style="margin-bottom:12px">Earlier summaries · ${r.older.length}</div>${r.older.map(o=>blk('history',o.at+' · '+o.when+' ago',esc(o.summary)+o.points.map(([k,v])=>`<br><span class="mut small">${esc(k)}: ${esc(v)}</span>`).join(''))).join('')}</div>`;
+  } else h+=`<p class="mut"${A('briefing-none')} style="margin:20px 0 12px">The Chair has not written a summary yet. What the app can tell you from what it sees:</p><div${A('briefing-rules')}>${ruleBriefing(r).map(([i,t])=>blk(i,'',esc(t))).join('')}</div>`;
+  if(vis('room.verdict')){const v=r.verdicts[0],bad=vcls(v.kind)==='b';h+=`<div class="blk"${A('verdictline')}><span class="cell ${v.kind==='GREEN'?'acc':bad?'red':''}">${ic(v.kind==='GREEN'?'check':bad?'x':'alert','m')}</span><div class="body"><span class="k">Chair’s latest verdict</span><span><span class="vw ${vcls(v.kind)}">${v.kind}</span> ${esc(v.detail)} <span class="mut">· ${esc(v.who)}, ${v.when} ago</span></span><span>${ilink('jump','Show',` data-act="show" data-id="${v.seq}"`)}</span></div></div>`;}
+  if(vis('room.chairline')) h+=blk('crown','Chair',esc(r.chair)+(r.chairInferred?' <span class="mut">(guessed from who issues GREEN/BLOCK verdicts)</span>':''),'',A('chair-line'));
   if(vis('room.progress')){
-    const nl=r.rounds.cap==null,pct=nl?100:Math.min(100,Math.round(r.rounds.used/r.rounds.cap*100));
-    const capTxt=nl?'Follow-up rounds sent by the app: '+r.rounds.used+' (no limit)':'Follow-up rounds the app may send: '+r.rounds.used+' of '+r.rounds.cap+' used';
-    h+=`<div class="sec"${A('rounds-line')}><div class="meter${nl?' full':''}"><div class="t"><span class="cap mut">Rounds</span><b>${nl?r.rounds.used+' (no limit)':r.rounds.used+' / '+r.rounds.cap}</b></div><div class="tr"><i style="width:${pct}%"></i></div></div>${r.cards.length?`<div class="meter"><div class="t"><span class="cap mut">Cards running</span><b>${running(r)} / ${r.cards.length}</b></div><div class="tr"><i style="width:${Math.round(running(r)/r.cards.length*100)}%"></i></div></div>`:''}<div class="mut small">${capTxt}${r.cards.length?' · '+running(r)+' of '+r.cards.length+' cards running':''}</div></div>`;
+    const nl=r.rounds.cap==null,rr=r.rounds;
+    const capTxt=nl?'Follow-up rounds sent by the app: '+rr.used+' (no limit)':'Follow-up rounds the app may send: '+rr.used+' of '+rr.cap+' used';
+    h+=`<div class="sec"${A('rounds-line')}><div class="tiles"><div class="tile"><span class="k">${ic('rounds','s')}Rounds</span><span class="v">${nl?rr.used+ic('inf','m')+'<span class="sr">(no limit)</span>':rr.used+' / '+rr.cap}</span>${nl?segs(1,1,true):segs(rr.cap,rr.used)}</div>${r.cards.length?`<div class="tile"><span class="k">${ic('card','s')}Cards running</span><span class="v">${running(r)} / ${r.cards.length}</span>${segs(r.cards.length,running(r))}</div>`:''}</div><span class="sr">${capTxt}${r.cards.length?' · '+running(r)+' of '+r.cards.length+' cards running':''}</span></div>`;
   }
-  if(vis('room.waiting')) h+=`<div class="note"${A(r.ask.state==='overdue'?'briefing-overdue':'briefing-waiting')}>${r.ask.state==='overdue'?'Asked the Chair at '+r.ask.at+' ('+r.ask.ago+' ago); still no answer. The Chair may be busy, or Hermes may be holding the room.':'Asked the Chair at '+r.ask.at+' ('+r.ask.ago+' ago) — waiting for the answer…'}</div>`;
+  if(vis('room.waiting')) h+=`<div class="sec">${blk('clock','',r.ask.state==='overdue'?'Asked the Chair at '+r.ask.at+' ('+r.ask.ago+' ago); still no answer. The Chair may be busy, or Hermes may be holding the room.':'Asked the Chair at '+r.ask.at+' ('+r.ask.ago+' ago) — waiting for the answer…','acc',A(r.ask.state==='overdue'?'briefing-overdue':'briefing-waiting'))}</div>`;
   if(S.msg.briefing) h+=`<div class="inl" style="margin-top:16px"${A('briefing-msg')}>${esc(S.msg.briefing)}</div>`;
   if(vis('room.askchair')) h+=`<div class="sec" style="max-width:560px">${S.ui.askConfirm?`<div class="confirm"${A('briefing-confirm')}><div>This posts one short message in the room, addressed to the Chair only. It does not count as a round and does not restart the council.</div><div class="bars">${btn('send','Send the request',A('briefing-yes',' data-act="askyes"'),'pri')}${btn('x','Cancel',A('briefing-no',' data-act="askno"'))}</div></div>`:btn('ask','Ask the Chair for an update…',A('briefing-ask',' data-act="ask"'))}</div>`;
-  else if(vis('room.askwhy')) h+=`<p class="mut small" style="margin-top:18px"${A('briefing-why')}>${!r.chair?'No Chair is known for this room yet (arm the room with a Chair first).':'Hermes is holding this room on a stalled turn; the Chair cannot answer until that is dealt with.'}</p>`;
+  else if(vis('room.askwhy')) h+=`<div class="sec">${blk('alert','',!r.chair?'No Chair is known for this room yet (arm the room with a Chair first).':'Hermes is holding this room on a stalled turn; the Chair cannot answer until that is dealt with.','',A('briefing-why'))}</div>`;
   return h+'</section></div></div>';
 }
 
@@ -757,7 +802,7 @@ function summaryHTML(c){
 function observerHTML(c){
   const r=c.r;
   const headline=r.armed&&r.troubleHeld?'Paused — '+(r.troubles[0]?r.troubles[0].member+' cannot run ('+r.troubles[0].cause+')':'a member cannot run')+'; fix it in Hermes, then press Resume':r.armed&&capHit(r)?'Paused at the round limit ('+r.rounds.used+' of '+r.rounds.cap+' rounds used)':r.armed?'Armed — watching for the next settled discussion':r.disarm==='user'||(r.hasRecord&&!r.disarm)?'Paused — continuation disarmed by you':r.disarm==='stop'?'Stopped — native Stop disarmed continuation':r.disarm==='chairDone'?'Fulfilled — the Chair declared the target done':'Not armed';
-  let h=`<div class="bar">${ib('back',r.name,' data-act="toroom"','back')}<span class="cap">${esc(r.name)}</span></div>${noticeHTML()}<div class="scroll"><div class="page"${A('observer')}><div class="cap mut">Observer</div><div class="big">${observerWord(r)}</div><p class="lead obs-state">${esc(headline)}</p><p class="lead" style="margin-top:12px"${r.sends?A('sends-note'):A('compose-off')}>${r.sends?'Posting is <b>on</b> for this room (owner-allowlisted): your messages and automatic continuation rounds are posted here.':'Posting is <b>off</b> — the app only reads and prepares; nothing is posted to the room. Allow it deliberately with <span class="mono">pp-app --allow-sends '+r.id.replace('hosted:','')+'</span>.'}</p>`;
+  let h=`<div class="bar">${ib('back',r.name,' data-act="toroom"','back')}<span class="cap">${esc(r.name)}</span></div>${noticeHTML()}<div class="scroll"><div class="page"${A('observer')}><div class="cap mut">Observer</div><div class="big">${observerWord(r)}</div>${blk(r.armed&&!r.troubleHeld&&!capHit(r)?'target':r.armed?'hold':r.disarm==='chairDone'?'done':r.disarm==='stop'?'stop':r.hasRecord?'pause':'power',esc(''),esc(headline),r.armed&&!r.troubleHeld&&!capHit(r)?'acc':r.armed?'red':'','','obs-state')}${blk(r.sends?'send':'send-off','',r.sends?'Posting is <b>on</b> for this room (owner-allowlisted): your messages and automatic continuation rounds are posted here.':'Posting is <b>off</b> — the app only reads and prepares; nothing is posted to the room. Allow it deliberately with <span class="mono">pp-app --allow-sends '+r.id.replace('hosted:','')+'</span>.','',r.sends?A('sends-note'):A('compose-off'))}`;
   const acts=[];
   if(vis('obs.arm')) acts.push(btn('target',r.hasRecord?'Arm again':'Arm observer',A('arm',' data-act="arm"'),'pri'));
   if(vis('obs.pause')) acts.push(btn('pause','Pause observer',A('pause',' data-act="pause"')));
@@ -770,15 +815,16 @@ function observerHTML(c){
   if(r.hasRecord) facts.push(['Rounds',r.rounds.cap==null?r.rounds.used+' continuation rounds sent (no limit)':r.rounds.used+' of '+r.rounds.cap+' continuation rounds used']);
   if(r.saveUncertain) facts.push(['State file','last save failed — decisions held until it succeeds']);
   const oc=r.outstanding&&({refused:'Continuation root '+r.outstanding.id+' is prepared but NOT sent (sends are off).',accepted:'Continuation root '+r.outstanding.id+' was sent; its episode is the one being waited on.',unknown:'Continuation root '+r.outstanding.id+': send unconfirmed — appends are held.',pending:'Continuation root '+r.outstanding.id+': sending…',superseded:'Continuation root '+r.outstanding.id+' was superseded.'}[r.outstanding.outcome]);
-  const kv=(k,v)=>`<div class="stack"><span class="k">${esc(k)}</span><span>${esc(v)}</span></div>`;
-  h+=`<div class="sec"${A('observer-details')}><div class="cap">Details</div><div class="kv">${kv('Ownership',r.ownership==='process'?'This app is the decision owner for this data directory.':'Another Patch Parliament process may own decisions — this app only reads.')}${kv('Activity',act)}${r.target?kv('Bound request',r.target+(r.followups?' + '+r.followups+' later message(s)':'')):''}${oc?kv('Root',oc):''}${r.lastError?kv('Hold',r.lastError):''}${facts.map(([k,v])=>kv(k,v)).join('')}</div>${r.attention.map(a=>`<div class="note">${esc(a)}</div>`).join('')}</div>`;
+  const KI={Ownership:'lock',Activity:'pulse','Bound request':'target',Root:'send',Hold:'alert','Room position':'pin','Pending triggers':'hourglass','Read failures':'alert',Rounds:'rounds','State file':'alert'};
+  const kv=(k,v)=>blk(KI[k]||'doc',k,esc(v),(k==='Hold'||k==='State file'||k==='Read failures')?'red':'');
+  h+=`<div class="sec"${A('observer-details')}><div class="cap mut" style="margin-bottom:12px">Details</div><div>${kv('Ownership',r.ownership==='process'?'This app is the decision owner for this data directory.':'Another Patch Parliament process may own decisions — this app only reads.')}${kv('Activity',act)}${r.target?kv('Bound request',r.target+(r.followups?' + '+r.followups+' later message(s)':'')):''}${oc?kv('Root',oc):''}${r.lastError?kv('Hold',r.lastError):''}${facts.map(([k,v])=>kv(k,v)).join('')}</div>${r.attention.map(a=>blk('alert','',esc(a),'red')).join('')}</div>`;
   if(vis('obs.cards')){
-    h+=`<div class="sec"${A('cards-drawer')}><div class="cap">Linked cards · ${r.cards.length}</div>${r.cards.length?r.cards.map(x=>`<div class="drow obs-card"><b class="mono">${x.id}</b> — ${x.status?esc(x.title)+' <span class="mut">'+x.status+'</span>':'<span class="mut">unreadable right now</span>'}</div>`).join(''):'<p class="mut">None yet.</p>'}`;
-    if(vis('obs.link')) h+=`<div class="cap mut" style="margin:24px 0 10px">Link line</div><div class="code"${A('link-marker')}>Patch-Parliament-Link: {"v":1,"goal":"g-31c","room":"${r.id}","board":"${esc(r.board)}"}</div><p class="mut small">Put this line in a Kanban card’s body to link the card to this goal; the card then appears here and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board.</p>`;
+    h+=`<div class="sec"${A('cards-drawer')}><div class="cap mut" style="margin-bottom:12px">Linked cards · ${r.cards.length}</div>${r.cards.length?r.cards.map(x=>`<div class="drow obs-card">${ic('card','m')}<b class="mono">${x.id}</b><span>${x.status?esc(x.title)+' <span class="mut">· '+x.status+'</span>':'<span class="mut">unreadable right now</span>'}</span></div>`).join(''):'<p class="mut">None yet.</p>'}`;
+    if(vis('obs.link')) h+=`<div class="cap mut" style="margin:24px 0 12px">Link line</div><div class="code"${A('link-marker')}>Patch-Parliament-Link: {"v":1,"goal":"g-31c","room":"${r.id}","board":"${esc(r.board)}"}</div><p class="mut small">Put this line in a Kanban card’s body to link the card to this goal; the card then appears here and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board.</p>`;
     if(vis('obs.adopt')) h+=`<div class="field" style="margin-top:22px"><span class="k">Adopt a card</span><input type="text" id="adopt-id"${A('adopt-id')} placeholder="t_5ecd3019" value="${esc(S.adopt||'')}"></div><div id="adopt-slot" class="bars">${S.adopt&&S.adopt.trim()?btn('plus','Track this card',A('adopt',' data-act="adopt"')):''}</div><p class="mut small">Cards without the link line (made before arming, or by an agent that ignored it) are invisible to the app. Adopting one starts tracking it. The card itself is never edited.</p>`+r.mentionedCards.map(id=>`<div class="drow">Named in the room: <b class="mono">${id}</b> ${btn('plus','Track',' data-act="adopt" data-id="'+id+'"','mini')}</div>`).join('');
     h+='</div>';
   }
-  if(vis('obs.history')) h+=`<div class="sec"${A('history-drawer')}>${r.sent.length?`<div class="cap"${A('sent-log')}>What the app sent · ${plural(r.sentTotal,'round')}</div>`+r.sent.map(s=>`<div class="drow"><span class="chip">#${s.n}</span><span class="mut">${s.at}</span><span>${esc(s.why)} <span class="mut">· ${s.outcome}</span></span>${ilink('jump','Show',` data-act="show" data-id="${s.seq}"`)}</div>`).join('')+(r.sentTotal>r.sent.length?`<div class="mut">…and ${r.sentTotal-r.sent.length} older</div>`:''):''}${r.verdicts.length>1?`<div class="cap"${A('decisions')} style="margin-top:24px">Chair’s decisions · ${r.verdicts.length}</div>`+r.verdicts.map(x=>`<div class="drow"><span class="vw ${vcls(x.kind)}">${x.kind}</span><span>${esc(x.detail)} <span class="mut">· ${x.when} ago</span></span>${ilink('jump','Show',` data-act="show" data-id="${x.seq}"`)}</div>`).join(''):''}</div>`;
+  if(vis('obs.history')) h+=`<div class="sec"${A('history-drawer')}>${r.sent.length?`<div class="cap mut" style="margin-bottom:12px"${A('sent-log')}>What the app sent · ${plural(r.sentTotal,'round')}</div>`+r.sent.map(s=>`<div class="drow"><span class="chip">#${s.n}</span><span class="mut">${s.at}</span><span>${esc(s.why)} <span class="mut">· ${s.outcome}</span></span>${ilink('jump','Show',` data-act="show" data-id="${s.seq}"`)}</div>`).join('')+(r.sentTotal>r.sent.length?`<div class="mut">…and ${r.sentTotal-r.sent.length} older</div>`:''):''}${r.verdicts.length>1?`<div class="cap mut"${A('decisions')} style="margin:24px 0 12px">Chair’s decisions · ${r.verdicts.length}</div>`+r.verdicts.map(x=>`<div class="drow"><span class="vw ${vcls(x.kind)}">${x.kind}</span><span>${esc(x.detail)} <span class="mut">· ${x.when} ago</span></span>${ilink('jump','Show',` data-act="show" data-id="${x.seq}"`)}</div>`).join(''):''}</div>`;
   if(vis('obs.remove')) h+=`<div class="zone"><button class="linkbtn danger"${A('remove-room',' data-act="removeopen"')}>Remove this room…</button><p class="mut small" style="margin:6px 0 0">Disbands the room in Hermes and forgets it here.</p></div>`;
   return h+'</div></div>';
 }

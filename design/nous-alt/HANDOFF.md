@@ -42,5 +42,5 @@ Single source of truth: `REG` in `index.html` (id, page, predicate, reason, DOM 
 - v3 files are in `v3/`. Motion from the Dioxus port still applies; add `spin` for the loader icon.
 
 
-## v6 (current)
-Source: `src.html` (logic from v3 + the v6 stylesheet and render layer), build `./build.sh` → `index.html`. Tests: `tools/run-wk.sh` (112 checks × 3 widths + id coverage). Earlier versions are in `v1/`..`v5/`; the directions board is `directions.html`. Screens and rules: see DESIGN.md "v6". Port to Dioxus is **not** done; it needs the owner's go, and `ui.rs`, `assets/app.css` and `selftest_js` must follow the five screens.
+## v6–v7 (current; v7 = block layout + answer grid, see DESIGN.md)
+Source: `src.html` (logic from v3 + the v6 stylesheet and render layer), build `./build.sh` → `index.html`. Tests: `tools/run-wk.sh` (130 checks × 3 widths + id coverage). Earlier versions are in `v1/`..`v5/`; the directions board is `directions.html`. Screens and rules: see DESIGN.md "v6". Port to Dioxus is **not** done; it needs the owner's go, and `ui.rs`, `assets/app.css` and `selftest_js` must follow the five screens.
