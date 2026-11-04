@@ -262,7 +262,7 @@ fn NoticeBar(notice: Option<String>, on_dismiss: EventHandler<()>) -> Element {
             for k in [n.clone()] {
                 div { key: "{k}", class: "noticebar", id: "notice", role: "status",
                     span { "{n}" }
-                    button { class: "ib", id: "notice-dismiss", "aria-label": "Dismiss", title: "Dismiss", onclick: move |_| on_dismiss.call(()), {ic("x", "")} }
+                    button { class: "ib", id: "notice-dismiss", "aria-label": "Close", title: "Close", onclick: move |_| on_dismiss.call(()), {ic("x", "")} }
                 }
             }
         }
@@ -1451,6 +1451,7 @@ pub mod tests {
     thread_local! {
         static TEST_REMOVE: std::cell::RefCell<Option<RemoveForm>> = const { std::cell::RefCell::new(None) };
         static TEST_PAGE: std::cell::Cell<Page> = const { std::cell::Cell::new(Page::Room) };
+        static TEST_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
     }
 
     /// Render the selected hosted room on its Observer page.
@@ -1478,7 +1479,7 @@ pub mod tests {
             briefing_msg: Option<String>,
         }
         fn wrap(p: W) -> Element {
-            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: None, engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, release_msg: None, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
+            rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: p.observer, draft: String::new(), notice: TEST_NOTICE.with(|n| n.borrow().clone()), engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, release_msg: None, stalled_msg: None, on_request_briefing: |_| {}, briefing_msg: p.briefing_msg, open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
         }
         let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, briefing_msg });
         vd.rebuild_in_place();
@@ -2162,6 +2163,7 @@ pub mod tests {
 
     #[test]
     fn every_icon_only_button_has_a_name_and_every_icon_is_hidden_from_readers() {
+        TEST_NOTICE.with(|n| *n.borrow_mut() = Some("Sent.".into()));
         let lines = council();
         let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
         let mut pages = vec![];
@@ -2188,7 +2190,9 @@ pub mod tests {
             for chunk in h.split("<svg class=\"ic").skip(1) {
                 assert!(chunk[..chunk.find('>').unwrap()].contains("aria-hidden=\"true\""), "a decorative icon must be aria-hidden");
             }
+            assert!(h.contains("id=\"notice-dismiss\""), "the notice bar was part of what was checked");
         }
+        TEST_NOTICE.with(|n| *n.borrow_mut() = None);
     }
 
     #[test]
@@ -2212,6 +2216,7 @@ pub mod tests {
         states.push(("off".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.armed = false; o.has_record = false; }), vec![]));
         states.push(("other copy in charge".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.ownership_unverified = true; o.owner_note = "Another copy of this app may be in charge. Nothing is sent from here.".into(); }), vec![]));
         states.push(("working".into(), lines[..3].to_vec(), calm, mk(&|_| {}), vec![]));
+        TEST_NOTICE.with(|n| *n.borrow_mut() = Some("Sent.".into()));
         let mut seen = 0;
         for (name, l, r, o, s) in states {
             for pg in [Page::Room, Page::Chat, Page::Summary, Page::Observer] {
@@ -2246,6 +2251,7 @@ pub mod tests {
             assert!(bad.is_empty(), "extra screen {i} uses jargon: {bad:?}");
             seen += 1;
         }
+        TEST_NOTICE.with(|n| *n.borrow_mut() = None);
         assert!(seen >= 56, "{seen}");
         // and the checker itself works
         assert!(!jargon_in("Armed — watching for the next settled discussion").is_empty() && jargon_in("Start. Pause. Stop the council.").is_empty());
