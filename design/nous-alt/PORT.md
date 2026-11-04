@@ -38,3 +38,17 @@ Principle: motion explains a change the app made by itself; it never decorates. 
 - `prefers-reduced-motion: reduce` switches every animation and transition off.
 
 Checks: unit test `motion_is_defined_cheap_short_and_switched_off_for_reduced_motion` (every animation has keyframes, no shadow/blur, nothing animates layout properties, only the loader is a long loop, reduced-motion block present); two live self-test steps prove the page node and the notice node are really replaced in the Dioxus webview (a plain `key` on one element did not do it; the fix is a keyed one-item `for`). Browser check of the real DOM+CSS: 15 animations on mount, 0 once settled, 0 with reduced motion; a frame frozen at 35 % looks right. Not checked: how it feels on a real device, dropped frames under load.
+
+---
+
+## v7 + plain-words port (2026-11-04)
+
+The app now draws the v7 design (Field / Chat / Summary / Autopilot, filled `.blk` blocks, icon sprite, 3-tile answer grid) and uses the words in `WORDING.md`.
+
+- CSS is generated: edit `src.html`, run `tools/gen-app-css.py` (never hand-edit `crates/pp-app/assets/app.css`).
+- Wording lives in Rust too: `pp-core/health.rs`, `pp-hermes/supervisor.rs`, `pp-app/{phase,observer_view,readview,roomform,roomremove,main,backend}.rs`. Raw system text is kept only under a "Technical" label.
+- `ago()` in `readview.rs` makes sure nothing reads "just now ago".
+- App tests lint every screen and state for jargon, label length, unnamed icon buttons and fold controls (all mutation-checked), plus an update-render test (Dioxus keyed siblings panic if keyed by repeating text).
+- Live self-test (`scripts-ui-selftest.sh`): 61 pass, 1 fail. The failure is Start → `catching_up` (room log fact refused), present in the old bundle too, independent of the UI. Add task / check now / pause / continue / stop therefore were not exercised live.
+- Not done: the prototype (`src.html`, `test.js`) still shows the pre-wording words; the app is the source of truth for wording. Rust sweep left alone on purpose: dev CLI output and text sent *to* Hermes (`root.rs`).
+- Bundle swapped into `dist/` after the user's "go"; backup in `dist/backup-*-prewords/`.
