@@ -75,3 +75,11 @@ and parked it in the no-change wait for good.
 - Observer: the signature carries a 5-minute clock bucket while such a round is pending, so the idle room is looked at again.
 - Tests: health unit test + 2 scenarios (RED on the old behaviour). A genuinely silent round still waits.
 Not an app bug: the host. VideoProc ffmpeg and a VM were running again while swap was full.
+
+## Sixth: "Hermes is waiting for an OK" made into a plain choice (2026-11-11)
+Hermes lists a member turn it set aside (`turn.deferred`, reason `member_unavailable`) as a `retry` action. The old screen showed one card per turn ("set aside ... The council waits.",
+"Skip it", "Try again", "Only Hermes Desktop can say OK") and nobody could tell what to do. Now:
+- One card, "Your call": "N turns did not run", one plain line per turn, then two buttons: **Carry on** (the council goes on without them) and **Run again** (Hermes tries once more; only when writing is on).
+- An approval only Hermes can give gets numbered steps: open Hermes Desktop, open this room, tap OK; the council continues by itself.
+- The app skips by itself a set-aside turn whose member has spoken or settled a later turn (`Engine::skip_superseded_native`): the council already went on without it, so it never needs asking.
+- Room list word `Waiting` -> `Your call`; the summary sentence says "N turns did not run. Choose how to go on."

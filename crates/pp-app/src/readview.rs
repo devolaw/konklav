@@ -81,7 +81,7 @@ pub struct StalledView {
 
 pub fn reason_label(code: &str) -> String {
     match code {
-        "member_unavailable" => "Hermes could not reach them or lost track of the turn".to_string(),
+        "member_unavailable" => "Hermes lost contact with them".to_string(),
         "" => "no reason given".to_string(),
         other => other.replace('_', " "),
     }
@@ -102,9 +102,9 @@ pub fn find_stalled(events: &[RoomEvent], task_id: &str) -> Option<StalledDetail
 
 pub fn stalled_view(kind: &str, task_id: &str, detail: Option<&StalledDetail>) -> StalledView {
     let text = match (kind, detail) {
-        ("retry", Some(d)) => format!("{}'s turn{} was set aside: {}. The council waits.", d.member, if d.round >= 0 { format!(" in round {}", d.round + 1) } else { String::new() }, reason_label(&d.reason)),
-        ("retry", None) => "A member's turn was set aside. The council waits.".to_string(),
-        (k, _) => format!("Hermes is waiting for an OK ({k}). Only Hermes Desktop can give it."),
+        ("retry", Some(d)) => format!("{}'s turn{} did not run: {}.", d.member, if d.round >= 0 { format!(" in round {}", d.round + 1) } else { String::new() }, reason_label(&d.reason)),
+        ("retry", None) => "A member's turn did not run.".to_string(),
+        (_, _) => "Hermes asks you to approve something.".to_string(),
     };
     StalledView { task_id: task_id.to_string(), kind: kind.to_string(), text, at: detail.map_or(0.0, |d| d.at), can_retry: kind == "retry" }
 }
@@ -184,7 +184,7 @@ pub fn rule_briefing(r: &ReadView, obs: Option<&ObserverView>) -> Vec<(&'static 
             v.push(("card", format!("{} of {} tasks running.", o.cards_running, o.cards_total)));
         }
         if !o.native_pending.is_empty() {
-            v.push(("hold", "Hermes is waiting for an OK (see above).".to_string()));
+            v.push(("hold", "The council is paused until you choose (see above).".to_string()));
         }
     }
     if r.sent_total > 0 {
@@ -382,11 +382,11 @@ mod tests {
         assert_eq!((d.member.as_str(), d.round, d.at), ("wizengamot-hermione", 1, 1002.0));
         assert!(find_stalled(&events, "dtask:none").is_none());
         let v = stalled_view("retry", "dtask:abc", Some(&d));
-        assert!(v.can_retry && v.text.contains("wizengamot-hermione's turn in round 2") && v.text.contains("could not reach them"), "{}", v.text);
+        assert!(v.can_retry && v.text.contains("wizengamot-hermione's turn in round 2 did not run") && v.text.contains("lost contact"), "{}", v.text);
         let unknown = stalled_view("retry", "dtask:abc", None);
-        assert!(unknown.can_retry && unknown.text.starts_with("A member's turn"));
+        assert!(unknown.can_retry && unknown.text.starts_with("A member's turn did not run"));
         let other = stalled_view("approval", "t", None);
-        assert!(!other.can_retry && other.text.contains("waiting for an OK"), "only retry-type stalls get the button");
+        assert!(!other.can_retry && other.text.contains("approve something"), "only retry-type stalls get the button");
     }
 
     #[test]

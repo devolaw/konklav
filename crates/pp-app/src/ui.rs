@@ -210,7 +210,10 @@ fn sentence_text(ph: Phase, o: Option<&ObserverView>, asks: usize, omitted: Opti
         Phase::Loading => None,
         Phase::Failed => Some("Tap the room to try again.".into()),
         Phase::Offline => Some("Hermes is off. You can read, not send.".into()),
-        Phase::Holding => Some("Hermes is waiting for an OK.".into()),
+        Phase::Holding => {
+            let n = o.native_pending.iter().filter(|(k, _)| k == "retry").count();
+            Some(if n > 0 && n == o.native_pending.len() { format!("{} Choose how to go on.", if n == 1 { "1 turn did not run.".to_string() } else { format!("{n} turns did not run.") }) } else { "Hermes needs your OK.".to_string() })
+        }
         Phase::Trouble => {
             let who = o.member_trouble.iter().find(|m| m.persistent).or(o.member_trouble.first()).map_or("A member".to_string(), |m| format!("{}: {}", m.member, m.cause));
             Some(format!("{who}. Fix it, then continue."))
@@ -517,26 +520,55 @@ fn strips(p: &ViewProps, d: &D, in_field: bool, on_ignore: EventHandler<(String,
 
 // ───────────────────────────── the field: a question or a problem owns the screen ─────────────────────────────
 
-/// One stalled turn: Hermes is waiting for an OK. Skip and Try again both act at once.
+/// Turns Hermes did not run (or an approval only Hermes can give), as ONE card with the choice spelled out. Both choices act at once.
 #[component]
-fn StalledField(s: StalledView, first: bool, can_reply: bool, up: bool, on_retry: EventHandler<String>, on_ignore: EventHandler<(String, bool)>) -> Element {
-    let id = if first { Some("stalled".to_string()) } else { None };
+fn StalledGroup(items: Vec<StalledView>, can_reply: bool, up: bool, on_retry: EventHandler<String>, on_ignore: EventHandler<(String, bool)>) -> Element {
+    let retry: Vec<StalledView> = items.iter().filter(|s| s.can_retry).cloned().collect();
+    let other: Vec<StalledView> = items.iter().filter(|s| !s.can_retry).cloned().collect();
+    let n = retry.len();
+    let big = if n == 1 { "1 turn did not run".to_string() } else { format!("{n} turns did not run") };
+    let skip_ids: Vec<String> = retry.iter().map(|s| s.task_id.clone()).collect();
+    let again_ids = skip_ids.clone();
+    let (them, again) = if n == 1 { ("that turn", "it") } else { ("those turns", "them") };
     rsx! {
-        section { class: "fitem r", id: id,
-            div { class: "cap", "Hermes is waiting" }
-            div { class: "big", "Waiting" }
-            p { id: "stalled-{s.task_id}", "{s.text}" }
-            if s.at > 0.0 { div { class: "cap", title: "{fmt_time_full(s.at)}", "since {fmt_when(s.at)}" } }
-            if s.can_retry && up {
-                p { "You can skip it. Nothing changes in Hermes." }
-                div { class: "bars push",
-                    button { class: "btn pri", id: "ignore", onclick: { let t = s.task_id.clone(); move |_| on_ignore.call((t.clone(), true)) }, {ic("skip", "m")} span { "Skip it" } }
-                    if can_reply {
-                        button { class: "btn", id: "retry", onclick: { let t = s.task_id.clone(); move |_| on_retry.call(t.clone()) }, {ic("refresh", "m")} span { "Try again" } }
+        if n > 0 && up {
+            section { class: "fitem r", id: "stalled",
+                div { class: "cap", "Your call" }
+                div { class: "big", "{big}" }
+                p { "The council is paused until you choose. Nothing is broken." }
+                for s in retry.clone() {
+                    div { class: "sitem", key: "{s.task_id}",
+                        p { id: "stalled-{s.task_id}", "{s.text}" }
+                        if s.at > 0.0 { div { class: "cap", title: "{fmt_time_full(s.at)}", "since {fmt_when(s.at)}" } }
                     }
                 }
-            } else {
-                p { "Only Hermes Desktop can say OK. We will wait." }
+                div { class: "bars push",
+                    button { class: "btn pri", id: "ignore", onclick: move |_| { for t in skip_ids.clone() { on_ignore.call((t, true)); } }, {ic("skip", "m")} span { "Carry on" } }
+                    if can_reply {
+                        button { class: "btn", id: "retry", onclick: move |_| { for t in again_ids.clone() { on_retry.call(t); } }, {ic("refresh", "m")} span { "Run again" } }
+                    }
+                }
+                p { class: "small", "Carry on: the council goes on without {them}. Run again: Hermes tries {again} once more." }
+            }
+        }
+        if n > 0 && !up {
+            section { class: "fitem r", id: "stalled",
+                div { class: "cap", "Hermes is off" }
+                div { class: "big", "{big}" }
+                p { "Start Hermes again. Then you can choose here." }
+            }
+        }
+        if !other.is_empty() {
+            section { class: "fitem r", id: if n == 0 { Some("stalled".to_string()) } else { None },
+                div { class: "cap", "Your call" }
+                div { class: "big", "Hermes needs your OK" }
+                p { "The council cannot go on until you give it. This app cannot give it for you." }
+                ol { class: "steps",
+                    li { "Open Hermes Desktop." }
+                    li { "Open this room." }
+                    li { "Tap OK on the waiting item." }
+                }
+                p { class: "small", "The council goes on by itself right after." }
             }
         }
     }
@@ -572,11 +604,11 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
         }
         NoticeBar { notice: p.notice.clone(), on_dismiss: p.on_dismiss_notice }
         div { class: "scroll fscroll", id: "statusbar",
-            for s in p.stalled.clone() {
-                if let Some(dg) = doing_is(&p.doing, &Target::Stalled(s.task_id.clone())) {
-                    DoingField { key: "{s.task_id}", d: dg.clone() }
+            if !p.stalled.is_empty() {
+                if let Some(dg) = p.stalled.iter().rev().find_map(|s| doing_is(&p.doing, &Target::Stalled(s.task_id.clone()))) {
+                    DoingField { d: dg.clone() }
                 } else {
-                    StalledField { key: "{s.task_id}", first: p.stalled.first().is_some_and(|f| f.task_id == s.task_id), s: s.clone(), can_reply: d.can_reply, up: !d.offline, on_retry, on_ignore }
+                    StalledGroup { items: p.stalled.clone(), can_reply: d.can_reply, up: !d.offline, on_retry, on_ignore }
                 }
             }
             if d.trouble_shown && doing_is(&p.doing, &Target::Trouble).is_some() {
@@ -879,7 +911,7 @@ fn AskChair(read: ReadView, observer: Option<ObserverView>, held: bool, doing: O
     } else if chair.is_none() {
         Some("No Chair is known for this room yet. Start autopilot with a Chair first.")
     } else {
-        Some("Hermes is waiting for an OK. The Chair can't answer until that is done.")
+        Some("The council is paused until you choose. The Chair can't answer until then.")
     };
     rsx! {
         match state {
@@ -1910,8 +1942,8 @@ pub mod tests {
         let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
         let go = |writing_off: bool| on_page(Page::Room, lines.clone(), Some(rv(&lines, 0)), Some(obs(writing_off)), st.clone(), None);
         let on = go(false);
-        assert!(on.contains("id=\"stalled\"") && on.contains("Waiting") && (on.contains("hermione&#39;s turn in round 2") || on.contains("hermione's turn in round 2")), "{on}");
-        assert!(on.contains("id=\"ignore\"") && on.contains("Skip it"), "the working option is the primary one");
+        assert!(on.contains("id=\"stalled\"") && on.contains("1 turn did not run") && on.contains("Your call") && (on.contains("hermione&#39;s turn in round 2 did not run") || on.contains("hermione's turn in round 2 did not run")), "{on}");
+        assert!(on.contains("id=\"ignore\"") && on.contains("Carry on") && on.contains("Run again"), "the working option is the primary one");
         assert!(on.contains("id=\"retry\"") && !on.contains("id=\"retry-yes\""), "retry asks first; nothing is confirmed by default");
         let off = go(true);
         assert!(off.contains("id=\"stalled\"") && !off.contains("id=\"retry\"") && off.contains("id=\"ignore\""), "skipping is local, so it needs no write permission; retry does");
@@ -2148,7 +2180,7 @@ pub mod tests {
         };
         assert!(!nochair.contains("id=\"briefing-ask\"") && nochair.contains("No Chair is known"));
         let held = go(Some(obs(false)), vec![crate::readview::stalled_view("retry", "dtask:x", None)]);
-        assert!(!held.contains("id=\"briefing-ask\"") && held.contains("waiting for an OK"));
+        assert!(!held.contains("id=\"briefing-ask\"") && held.contains("paused until you choose"));
         let mirror = render_all(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(crate::readview::build(&lines, None, "mirror:id:z", false, 0, 9e9, &|_| false)), HashMap::new(), None, vec![]);
         assert!(!mirror.contains("id=\"briefing-ask\"") && mirror.contains("A copy of a Desktop group"));
     }
@@ -2449,10 +2481,10 @@ pub mod tests {
 
         // a stalled turn: Skip and Try again are gone, and so is the error they belonged to
         let before = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), None);
-        assert!(before.contains("id=\"retry\"") && before.contains("id=\"ignore\"") && before.contains("Hermes is waiting"));
+        assert!(before.contains("id=\"retry\"") && before.contains("id=\"ignore\"") && before.contains("did not run"));
         let h = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Asking Hermes to run that turn again.", false)));
         working(&h, "Trying again");
-        assert!(!h.contains("id=\"retry\"") && !h.contains("id=\"ignore\"") && !h.contains("Hermes is waiting") && !h.contains("id=\"stalled\""), "{h}");
+        assert!(!h.contains("id=\"retry\"") && !h.contains("id=\"ignore\"") && !h.contains("did not run") && !h.contains("id=\"stalled\""), "{h}");
         assert!(before.contains("bar fbar r") && h.contains("bar fbar c") && !h.contains("bar fbar r"), "the header calms down with the screen");
         // something else being worked on leaves this one alone
         let other = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:other".into()), "Trying again", "x", false)));

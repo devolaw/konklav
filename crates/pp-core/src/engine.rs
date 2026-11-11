@@ -632,6 +632,32 @@ impl<C: Clock> Engine<C> {
         });
     }
 
+    /// A turn Hermes set aside (`turn.deferred` / `turn.indeterminate`) is moot once the same member has spoken or settled a later turn: the council went on
+    /// without it. Carry on without it automatically so the owner is never asked about a turn that no longer matters. Returns the ids skipped.
+    pub fn skip_superseded_native(&mut self, b: &Binding, pending: &[(String, String)], events: &[RoomEvent]) -> Vec<String> {
+        let mut skipped = vec![];
+        for (kind, task_id) in pending {
+            if kind != "retry" || self.store.record(b).is_some_and(|r| r.ignored_native_tasks.contains(task_id)) {
+                continue;
+            }
+            let Some(d) = events.iter().rfind(|e| (e.kind == "turn.deferred" || e.kind == "turn.indeterminate") && e.payload.get("task_id").and_then(Value::as_str) == Some(task_id.as_str())) else { continue };
+            let Some(member) = d.payload.get("member_id").and_then(Value::as_str) else { continue };
+            let spoke_since = events.iter().any(|e| {
+                e.seq > d.seq && (e.kind == "message.member" || e.kind == "turn.settled") && e.payload.get("member_id").and_then(Value::as_str).or(Some(e.actor.id.as_str())) == Some(member)
+            });
+            if spoke_since {
+                let id = task_id.clone();
+                self.update(b, |r| {
+                    if !r.ignored_native_tasks.contains(&id) {
+                        r.ignored_native_tasks.push(id.clone());
+                    }
+                });
+                skipped.push(task_id.clone());
+            }
+        }
+        skipped
+    }
+
     /// Owner decision: stop holding for Hermes turn `task_id` (or hold for it again when `on` is false).
     pub fn ignore_native(&mut self, b: &Binding, task_id: &str, on: bool) -> bool {
         let id = task_id.to_string();

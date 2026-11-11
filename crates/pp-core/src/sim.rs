@@ -166,6 +166,14 @@ impl FakeRoom {
     }
 
     /// A member's turn worked (`turn.settled` that names the member).
+    /// Hermes sets a member's turn aside (`turn.deferred`) and lists it as a `retry` action waiting for the owner.
+    pub fn defer_turn(&self, member: &str, task_id: &str) {
+        let mut s = self.0.lock().unwrap();
+        let id = format!("td{}", s.events.len() + 1);
+        Self::push(&mut s, "turn.deferred", &id, ("system", "driver"), json!({ "member_id": member, "task_id": task_id, "reason": "member_unavailable", "round_index": 0 }));
+        s.driver.pending_actions.push(json!({ "kind": "retry", "member_id": member, "task_id": task_id }));
+    }
+
     pub fn settle_turn(&self, member: &str) {
         let mut s = self.0.lock().unwrap();
         let id = format!("tm{}", s.events.len() + 1);

@@ -436,7 +436,7 @@ fn App() -> Element {
                         Ok(Retried) => settle(doing, id, "Trying again", "Hermes is running that turn again. The council carries on when it is done.", false, 180),
                         Ok(NotListed) => fail(doing, id, notice, "Hermes no longer lists that turn as waiting. Nothing was sent.".into()),
                         Ok(Disabled) => fail(doing, id, notice, "Not sent. Writing is off for this room.".into()),
-                        Ok(Failed(m)) if m.contains("lease is held") => fail(doing, id, notice, "Another Hermes runs this room's turns, so only it can try again. Skip it instead.".into()),
+                        Ok(Failed(m)) if m.contains("lease is held") => fail(doing, id, notice, "Another Hermes runs this room. Only it can run the turn again. Carry on instead.".into()),
                         Ok(Failed(m)) => fail(doing, id, notice, format!("Hermes said no. Technical: {m}")),
                         Err(_) => fail(doing, id, notice, "Autopilot is not running.".into()),
                     }

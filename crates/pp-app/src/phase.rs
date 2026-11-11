@@ -122,7 +122,7 @@ pub fn blurb(p: Phase, asks: usize) -> String {
         Phase::Loading => "Loading".into(),
         Phase::Failed => "Can't open".into(),
         Phase::Offline => "Offline".into(),
-        Phase::Holding => "Waiting".into(),
+        Phase::Holding => "Your call".into(),
         Phase::Trouble => "Problem".into(),
         Phase::Needs => {
             let _ = asks;
@@ -211,7 +211,7 @@ mod tests {
     fn room_list_wording() {
         assert_eq!(blurb(Phase::Needs, 3), "Needs you");
         assert_eq!(blurb(Phase::Trouble, 0), "Problem");
-        assert_eq!(blurb(Phase::Holding, 0), "Waiting");
+        assert_eq!(blurb(Phase::Holding, 0), "Your call");
         assert_eq!(blurb(Phase::Mirror, 0), "View only");
         assert_eq!(blurb(Phase::Fulfilled, 0), "Done");
         assert_eq!(blurb(Phase::Off, 0), "Off");

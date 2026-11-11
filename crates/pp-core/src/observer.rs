@@ -90,6 +90,10 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         let status = self.room().read_room_status().await;
         let Ok(st) = status else { return ObserveOutcome::Incomplete };
         self.native_pending = parse_pending(&st.driver_status.as_ref().map(|d| d.pending_actions.clone()).unwrap_or_default());
+        let listed: Vec<(String, String)> = self.native_pending.iter().map(|p| (p.kind.clone(), p.task_id.clone())).collect();
+        if !self.engine.skip_superseded_native(&b, &listed, &caught.events).is_empty() {
+            self.persist_now();
+        }
         let Some(rec) = self.engine.record(&b).cloned() else { return ObserveOutcome::Quiet };
 
         let key = observation_key(&b, "local", &st.room.authority_gateway_id, st.room.authority_epoch, &rec.board, &rec.goal_id);
@@ -328,6 +332,21 @@ mod tests {
         let again = r.observe(Ownership::ProcessLock, true).await;
         assert!(matches!(again, ObserveOutcome::Decided(ref t) if t.appended.is_some()), "the next poll decides: {again:?}");
         assert_eq!(room.send_count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_set_aside_turn_whose_member_has_since_spoken_is_skipped_by_itself_and_one_that_is_still_open_is_not() {
+        let (mut r, room, _b, _p) = setup();
+        let m = room.human("target");
+        r.arm(CHAIR, "fixture-board", Some(m)).await;
+        room.defer_turn(EM, "dtask:old");
+        room.settle("settled", &[(EM, "spoke after being set aside")]);
+        room.defer_turn(CHAIR, "dtask:open"); // the Chair has not spoken since
+        let _ = r.observe(Ownership::ProcessLock, true).await;
+        let ignored = r.record().unwrap().ignored_native_tasks.clone();
+        assert_eq!(ignored, vec!["dtask:old".to_string()], "only the moot one is skipped");
+        let waiting: Vec<String> = r.native_pending().into_iter().map(|p| p.task_id).collect();
+        assert_eq!(waiting, vec!["dtask:open".to_string()], "the open one still asks the owner");
     }
 
     #[tokio::test]
