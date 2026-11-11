@@ -1339,18 +1339,21 @@ try {{
     set.call(el, text); el.dispatchEvent(new Event('input', {{bubbles: true}}));
   }}
   const bigWord = () => ($('.page .big') ?? $('.big'))?.textContent ?? '';
-  const goObserver = async () => {{ $('#open-observer')?.click(); return await until(() => $('#observer')); }};
-  // Back from the summary or the autopilot page lands on the room's own screen: the field while something needs you, the conversation otherwise.
-  const goRoom = async () => {{ $('#back-briefing')?.click(); return await until(() => ($('.msgs') || $('.fitem')) && !$('#observer') && !$('#briefing')); }};
-  const goChat = async () => {{ if (!$('.msgs')) {{ $('#open-transcript')?.click(); }} return await until(() => $('.msgs')); }};
+  // A room opens on its home (the summary). Messages, Tasks and Autopilot open from there; every page goes back to home.
+  const home = () => document.querySelector('.page#statusbar') && !$('.msgs') && !$('#observer') && !$('#tasks');
+  const goHome = async () => {{ if (!home()) {{ ($('#back-home') ?? $('#back-briefing'))?.click(); }} return await until(home); }};
+  const goObserver = async () => {{ await goHome(); $('#open-observer')?.click(); return await until(() => $('#observer')); }};
+  const goTasks = async () => {{ await goHome(); $('#open-tasks')?.click(); return await until(() => $('#tasks')); }};
+  const goChat = async () => {{ if (!$('.msgs')) {{ await goHome(); $('#open-transcript')?.click(); }} return await until(() => $('.msgs')); }};
   const goSummary = async () => {{ await goChat(); $('#pin')?.click(); return await until(() => $('#briefing')); }};
   const aria = el => el?.getAttribute('aria-checked');
   const item = await until(() => [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(NAME)));
   report('rail lists the throwaway room', item, item ? item.textContent.slice(0, 60) : 'not found');
   if (!item) {{ report('done', true); return; }}
   item.click();
-  const room = await until(() => $('#open-observer') && ($('.msgs') || $('.fitem')));
-  report('selecting it opens the room: a conversation, or a field when something needs you', room, ($('.msgs') ? 'conversation' : 'field') + ' | ' + ($('.stat')?.textContent ?? $('#stat-line')?.textContent ?? ''));
+  const room = await until(() => $('#open-observer') && home());
+  report('selecting it opens its home, with autopilot status in the header', room && /Autopilot/.test($('#open-observer').textContent) && !/Summary/.test(document.querySelector('.page#statusbar .cap')?.textContent ?? ''), ($('#open-observer')?.textContent ?? '') + ' | ' + ($('#stat-line')?.textContent ?? ''));
+  report('home offers Messages and Tasks', !!$('#open-transcript') && !!$('#open-tasks'), ($('#open-transcript')?.textContent ?? '') + ' / ' + ($('#open-tasks')?.textContent ?? ''));
 
   // the icons are really drawn by the webview (a sprite <use> that does not resolve shows nothing)
   const visible = [...document.querySelectorAll('svg.ic')].filter(x => {{ let e = x; while (e) {{ if (getComputedStyle(e).display === 'none') return false; e = e.parentElement; }} return true; }});
@@ -1412,7 +1415,7 @@ try {{
   report('Ask for an update is a single button with no confirm step' + (ask ? '' : ' (not offered in this room right now)'), !$('#briefing-confirm') && !$('#briefing-yes') && !$('#briefing-no'), $('#briefing-why')?.textContent ?? '');
   report('no confirm step exists anywhere on the screen', !document.querySelector('.confirm, #confirm-box, #retry-confirm, #briefing-confirm'), '');
   report('no conversation filters are drawn (the app decides what matters)', !$('#filters') && document.querySelectorAll('.fchip').length === 0, '');
-  report('Back leaves the summary', await goRoom(), '');
+  report('Messages opens the conversation and Back returns home', await goChat() && await goHome(), '');
   await goChat();
   const autos = document.querySelectorAll('.msg.auto').length;
   report('app rounds are shown in full, nothing folds', document.querySelectorAll('.msg.auto > .tx').length === autos && !document.querySelector('.expand, .collapse, details, [aria-expanded]'), autos + ' app rounds');
@@ -1432,12 +1435,13 @@ try {{
   const armed = await until(() => $('#pause') && !$('#arm') && !$('#arm-sheet'));
   report('Start -> Pause button replaces Start', armed, bigWord() + ' | ' + ($('#notice')?.textContent ?? 'no notice') + ' | ' + ($('#observer-details')?.textContent ?? '').slice(0, 300));
   report('the state word reads On once started', armed ? await until(() => bigWord() === 'On') : true, bigWord());
+  await goTasks();
   const marker = await until(() => $('#link-marker')?.textContent.includes('"board":"default"'));
   report('the task link shows the chosen Kanban', marker, $('#link-marker')?.textContent.slice(0, 90) ?? 'none');
 
   // Everything below needs a started room. If Start was refused (the notice says why) the steps are reported as SKIPPED, never as passed.
   if (armed) {{
-  await goObserver();
+  await goTasks();
   report('Add a task is offered when started with a Kanban', !!$('#adopt-id'), '');
   report('Add task is not drawn while the box is empty', !$('#adopt'), '');
   typeInput($('#adopt-id'), 'nonsense');
@@ -1451,6 +1455,7 @@ try {{
   report('an unknown task id says not found', await until(() => /not found on this Kanban/.test($('#notice')?.textContent ?? ''), 20000), $('#notice')?.textContent ?? 'no notice');
   report('nothing was added', !document.querySelector('.obs-card') || !/deadbeef/.test(document.querySelector('.obs-card').textContent), '');
 
+  await goObserver();
   $('#refresh').click();
   await sleep(1500);
   report('Check now keeps the screen alive', $('#observer') && $('#pause'), '');
@@ -1498,7 +1503,9 @@ try {{
   $('#rf-create').click();
   const made = await until(() => !$('#roomform') && [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(RN)), 40000);
   report('Create makes the room, closes the form and lists it', made, made ? made.textContent.slice(0, 60) : ($('#rf-error')?.textContent ?? 'timeout'));
-  report('the new room is selected with the compose box (writing was allowed in the form)', await until(() => $('#compose')), '');
+  report('the new room opens on its home', await until(() => home()), '');
+  await goChat();
+  report('the new room has the compose box (writing was allowed in the form)', await until(() => $('#compose')), '');
   await goObserver();
   $('#arm').click();
   report('Chair defaults to the member labelled chair', await until(() => $('#chair')?.value === 'm-chair'), $('#chair')?.value);
@@ -1528,7 +1535,8 @@ try {{
     $('#rf-create').click();
     const made2 = await until(() => !$('#roomform') && [...document.querySelectorAll('li.item')].find(l => l.textContent.includes(RN + ' import')), 40000);
     report('copying creates a room', made2, made2 ? '' : ($('#rf-error')?.textContent ?? 'timeout'));
-    report('writing stays OFF for a copy unless ticked: no compose box, and the room says so', await until(() => !$('#compose') && [...document.querySelectorAll('.tag')].some(t => /Can.t write/.test(t.textContent))), '');
+    await goChat();
+    report('writing stays OFF for a copy unless ticked: no compose box, and the room says so', await until(() => !$('#compose') && [...document.querySelectorAll('.tag')].some(t => /Can.t write/.test(t.textContent))), 'compose=' + !!$('#compose') + ' msgs=' + !!$('.msgs') + ' tags=' + [...document.querySelectorAll('.tag')].map(t => t.textContent).join(',') + ' bar=' + (document.querySelector('.bar')?.textContent ?? ''));
     report('the notice names the Kanban that was made', await until(() => ($('#notice')?.textContent ?? '').includes("Kanban '" + SLUG + "'"), 20000), $('#notice')?.textContent ?? 'no notice');
     await goObserver();
     $('#arm').click();

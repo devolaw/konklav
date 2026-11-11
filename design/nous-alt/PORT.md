@@ -52,3 +52,12 @@ The app now draws the v7 design (Field / Chat / Summary / Autopilot, filled `.bl
 - Live self-test (`scripts-ui-selftest.sh`): 61 pass, 1 fail. The failure is Start → `catching_up` (room log fact refused), present in the old bundle too, independent of the UI. Add task / check now / pause / continue / stop therefore were not exercised live.
 - Not done: the prototype (`src.html`, `test.js`) still shows the pre-wording words; the app is the source of truth for wording. Rust sweep left alone on purpose: dev CLI output and text sent *to* Hermes (`root.rs`).
 - Bundle swapped into `dist/` after the user's "go"; backup in `dist/backup-*-prewords/`.
+
+---
+
+## Navigation: home hub (2026-11-04)
+
+- A hosted room opens on **Home** (`Page::Room`, the former Summary page, no "Summary" heading). Header: room name, `Autopilot <state>` (opens Autopilot's page) and the one control (Pause icon / Start / Continue, hidden while something needs the owner or an action is running).
+- Messages (`Page::Chat`) and Tasks (`Page::Tasks`, split out of the Autopilot page) open from two bars under the state. What needs the owner (`Page::Field`) opens from a `1 needs you` bar. Every sub-page goes back to Home (`#back-home`); a Desktop copy has no home and its conversation goes back to the room list.
+- The conversation no longer carries autopilot controls (only a Desktop copy keeps "Make a copy").
+- The design prototype (`src.html`) was not updated; the app is the reference.

@@ -63,10 +63,16 @@ pub enum Rail {
 /// the owner, and the conversation otherwise; `Chat` forces the conversation.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Page {
+    /// The room's home (the summary). Everything else is opened from here.
     #[default]
     Room,
+    /// The conversation.
     Chat,
-    Summary,
+    /// What needs the owner: questions and problems.
+    Field,
+    /// The tasks autopilot follows.
+    Tasks,
+    /// Autopilot's own page.
     Observer,
 }
 
@@ -460,9 +466,10 @@ fn screen_of(page: Page, d: &D, p: &ViewProps) -> Page {
     }
     match page {
         Page::Observer if p.observer.is_some() => Page::Observer,
-        Page::Summary if p.read.is_some() => Page::Summary,
+        Page::Tasks if p.observer.is_some() => Page::Tasks,
         Page::Chat => Page::Chat,
-        _ if d.blocking => Page::Room,
+        Page::Field if d.blocking => Page::Field,
+        _ if p.read.is_some() => Page::Room,
         _ => Page::Chat,
     }
 }
@@ -588,7 +595,6 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
     let on_release = p.on_release_card;
     let on_resume = p.on_resume_members;
     let on_continue = p.on_continue;
-    let on_back = p.on_back;
     let on_answer = p.on_answer;
     let on_dismiss = p.on_dismiss;
     let n_asks = asks.len();
@@ -596,11 +602,8 @@ fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, re
     let more_than_one = d.items > 1;
     rsx! {
         div { class: "bar fbar {tone}",
-            button { class: "ib back mobile", id: "back-rooms", "aria-label": "Rooms", title: "Rooms", onclick: move |_| on_back.call(()), {ic("back", "")} }
+            button { class: "ib back", id: "back-home", "aria-label": "Home", title: "Home", onclick: move |_| go.call(Page::Room), {ic("back", "")} }
             div { class: "ttl", span { class: "cap", "{d.room_name}" } if more_than_one { span { class: "cap", "{d.items} need you" } } }
-            span { class: "sp" }
-            button { class: "ib", id: "open-transcript", "aria-label": "Chat", title: "Chat", onclick: move |_| go.call(Page::Chat), {ic("chat", "")} }
-            button { class: "ib", id: "open-observer", "aria-label": "Autopilot", title: "Autopilot", onclick: move |_| go.call(Page::Observer), {ic("eye", "")} }
         }
         NoticeBar { notice: p.notice.clone(), on_dismiss: p.on_dismiss_notice }
         div { class: "scroll fscroll", id: "statusbar",
@@ -759,9 +762,8 @@ fn msg_view(l: &Line, m: Option<&pp_core::digest::RowMeta>, hl: Option<i64>) -> 
 }
 
 #[component]
-fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, reply: EventHandler<String>, hl: Option<i64>, arming: Signal<bool>, shown: usize, on_more: EventHandler<()>) -> Element {
+fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, reply: EventHandler<String>, hl: Option<i64>, shown: usize, on_more: EventHandler<()>) -> Element {
     let d = derive(&p);
-    let mut arming = arming;
     let o = p.observer.clone();
     let on_back = p.on_back;
     let on_ignore = p.on_ignore_task;
@@ -769,7 +771,6 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
     let on_answer = p.on_answer;
     let on_dismiss = p.on_dismiss;
     let on_mark_read = p.on_mark_read;
-    let on_pause = p.on_pause;
     let on_import = p.on_import;
     let on_draft = p.on_draft;
     let (lines, omitted) = match &p.pane {
@@ -801,41 +802,36 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
     });
     let unread = p.read.as_ref().filter(|r| r.hosted && r.unread_messages > 0 && hosted_ready).map(|r| (r.unread_messages, r.marker_seq));
     let asks: Vec<AskView> = if hosted_ready { p.read.as_ref().map(|r| r.asks.clone()).unwrap_or_default() } else { vec![] };
-    let arm_label = o.as_ref().map(|o| if o.disarm == Disarm::User { "Continue" } else if o.has_record { "Start again" } else { "Start" }).unwrap_or("Start");
     rsx! {
         div { class: "bar",
-            button { class: "ib back mobile", id: "back-rooms", "aria-label": "Rooms", title: "Rooms", onclick: move |_| on_back.call(()), {ic("back", "")} }
+            if hosted_ready {
+                button { class: "ib back", id: "back-home", "aria-label": "Home", title: "Home", onclick: move |_| go.call(Page::Room), {ic("back", "")} }
+            } else {
+                button { class: "ib back mobile", id: "back-rooms", "aria-label": "Rooms", title: "Rooms", onclick: move |_| on_back.call(()), {ic("back", "")} }
+            }
             div { class: "ttl",
                 b { "{d.room_name}" }
                 span { class: "stat{stat_tone}", i {} "{word}" if posting_off { span { class: "tag posting", "Can't write" } } }
             }
             span { class: "sp" }
-            if let Some((id, label)) = action {
+            // Start / Pause live on the home page; here only a Desktop copy has an action (make a copy)
+            if let Some((_, label)) = action.filter(|(id, _)| *id == "import-room") {
                 div { class: "hact",
-                    if id == "pause" {
-                        button { class: "ib pri", id: "pause", "aria-label": "{label}", title: "{label}", onclick: move |_| on_pause.call(()), {ic("pause", "")} }
-                    } else if id == "arm" {
-                        button { class: "btn mini pri", id: "arm", "aria-label": "{label}", onclick: move |_| arming.set(true), {ic("target", "m")} span { "{arm_label}" } }
-                    } else {
-                        button { class: "btn mini pri", id: "import-room", "aria-label": "{label}", onclick: move |_| on_import.call(()), {ic("import", "m")} span { "{label}" } }
-                    }
+                    button { class: "btn mini pri", id: "import-room", "aria-label": "{label}", onclick: move |_| on_import.call(()), {ic("import", "m")} span { "{label}" } }
                 }
-            }
-            if hosted_ready && o.is_some() {
-                button { class: "ib", id: "open-observer", "aria-label": "Autopilot", title: "Autopilot", onclick: move |_| go.call(Page::Observer), {ic("eye", "")} }
             }
         }
         if let Some(dg) = autopilot_doing {
             {doing_blk(&dg)}
         }
         if hosted_ready && d.blocking {
-            button { class: if stat_tone == " red" { "strip tofield r" } else { "strip tofield" }, id: "tofield", onclick: move |_| go.call(Page::Room),
+            button { class: if stat_tone == " red" { "strip tofield r" } else { "strip tofield" }, id: "tofield", onclick: move |_| go.call(Page::Field),
                 span { class: "grow", "{d.items} {item_word} you" }
                 {ic("fwd", "m")}
             }
         }
         if let Some((text, good)) = pin {
-            button { class: "strip pin", id: "pin", onclick: move |_| go.call(Page::Summary),
+            button { class: "strip pin", id: "pin", onclick: move |_| go.call(Page::Room),
                 {ic(if good { "check" } else { "doc" }, "m")}
                 span { class: "grow", "{text}" }
                 {ic("fwd", "m")}
@@ -931,7 +927,7 @@ fn AskChair(read: ReadView, observer: Option<ObserverView>, held: bool, doing: O
 }
 
 #[component]
-fn SummaryScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>) -> Element {
+fn HomeScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, arming: Signal<bool>) -> Element {
     let d = derive(&p);
     let Some(read) = p.read.clone() else { return rsx! {} };
     let o = p.observer.clone();
@@ -943,21 +939,66 @@ fn SummaryScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>) 
     let icon = phase_icon(d.ph);
     let tone = phase_tone(d.ph);
     let verdict = read.verdicts.first().cloned();
-    let on_back = move |_| go.call(Page::Room);
+    let on_back = p.on_back;
+    let on_pause = p.on_pause;
+    let mut arming = arming;
     let armed = o.as_ref().is_some_and(|o| o.armed);
+    // the header: autopilot's status (it opens autopilot's page) and its one control
+    let ap_word = o.as_ref().map(observer_word).unwrap_or("Off");
+    let ap_tone = match o.as_ref() { Some(o) if o.armed && o.headline.is_empty() => " hot", Some(o) if o.armed => " red", _ => "" };
+    let working = doing_is(&p.doing, &Target::Autopilot).cloned();
+    let action = if working.is_none() && d.ready && !d.offline && o.is_some() { phase::primary(d.ph, o.as_ref().is_some_and(|o| o.has_record)).filter(|(id, _)| *id != "import-room") } else { None };
+    let arm_label = o.as_ref().map(|o| if o.disarm == Disarm::User { "Continue" } else if o.has_record { "Start again" } else { "Start" }).unwrap_or("Start");
+    let red = !p.stalled.is_empty() || d.trouble_shown || o.as_ref().is_some_and(|o| !o.stuck_work.is_empty());
+    let item_word = if d.items == 1 { "needs" } else { "need" };
+    let unread = if read.hosted { read.unread_messages } else { 0 };
+    let tasks_total = o.as_ref().map_or(0, |o| o.cards_total);
     rsx! {
         div { class: "bar",
-            button { class: "ib back", id: "back-briefing", "aria-label": "{d.room_name}", title: "{d.room_name}", onclick: on_back, {ic("back", "")} }
-            span { class: "cap", "{d.room_name}" }
+            button { class: "ib back mobile", id: "back-rooms", "aria-label": "Rooms", title: "Rooms", onclick: move |_| on_back.call(()), {ic("back", "")} }
+            div { class: "ttl",
+                b { "{d.room_name}" }
+                if o.is_some() {
+                    button { class: "statlink", id: "open-observer", "aria-label": "Autopilot", title: "Autopilot", onclick: move |_| go.call(Page::Observer),
+                        span { class: "stat{ap_tone}", i {} "Autopilot {ap_word}" }
+                    }
+                }
+            }
             span { class: "sp" }
-            if o.is_some() { button { class: "ib", id: "open-observer", "aria-label": "Autopilot", title: "Autopilot", onclick: move |_| go.call(Page::Observer), {ic("eye", "")} } }
+            if let Some((id, label)) = action {
+                div { class: "hact",
+                    if id == "pause" {
+                        button { class: "ib pri", id: "pause", "aria-label": "{label}", title: "{label}", onclick: move |_| on_pause.call(()), {ic("pause", "")} }
+                    } else {
+                        button { class: "btn mini pri", id: "arm", "aria-label": "{label}", onclick: move |_| arming.set(true), {ic("target", "m")} span { "{arm_label}" } }
+                    }
+                }
+            }
         }
         NoticeBar { notice: p.notice.clone(), on_dismiss: p.on_dismiss_notice }
         div { class: "scroll",
             div { class: "page", id: "statusbar",
-                div { class: "cap mut", "Summary" }
                 div { class: "big", "{word}" }
                 if let Some(s) = sentence { Blk { icon: "{icon}", tone: "{tone}", id: "stat-line", "{s}" } }
+                if let Some(dg) = working.as_ref() { div { style: "margin-top:20px", {doing_blk(dg)} } }
+                if d.blocking {
+                    button { class: if red { "strip tofield r" } else { "strip tofield" }, id: "tofield", onclick: move |_| go.call(Page::Field),
+                        span { class: "grow", "{d.items} {item_word} you" }
+                        {ic("fwd", "m")}
+                    }
+                }
+                div { class: "sec navs",
+                    button { class: "btn opt", id: "open-transcript", onclick: move |_| go.call(Page::Chat),
+                        span { "Messages" if unread > 0 { " · {unread} new" } }
+                        {ic("fwd", "m")}
+                    }
+                    if o.is_some() {
+                        button { class: "btn opt", id: "open-tasks", onclick: move |_| go.call(Page::Tasks),
+                            span { "Tasks" if tasks_total > 0 { " · {tasks_total}" } }
+                            {ic("fwd", "m")}
+                        }
+                    }
+                }
                 section { id: "briefing",
                     if let Some(b) = b {
                         div { class: "say", id: "briefing-summary",
@@ -1084,21 +1125,18 @@ fn detail_icon(k: &str) -> &'static str {
 }
 
 #[component]
-fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, adopt_text: Signal<String>, arming: Signal<bool>, shown: usize, on_more: EventHandler<()>) -> Element {
+fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, arming: Signal<bool>) -> Element {
     let d = derive(&p);
     let o = p.observer.clone().unwrap_or_default();
     let mut arming = arming;
-    let mut adopt_text = adopt_text;
     let room_key = p.selected.clone().unwrap_or_default();
     let allow_cmd = format!("pp-app --allow-sends {}", room_key.strip_prefix("hosted:").unwrap_or(&room_key));
     let (sent, sent_total, verdicts) = p.read.as_ref().map(|r| (r.sent.clone(), r.sent_total, r.verdicts.clone())).unwrap_or_default();
-    let show_cards = !o.tasks.is_empty() || o.link_marker.is_some() || o.adopt_ok;
     let show_history = sent_total > 0 || verdicts.len() > 1;
     let engine_down = d.offline;
     let on_pause = p.on_pause;
     let on_refresh = p.on_refresh;
     let on_stop = p.on_stop;
-    let on_adopt = p.on_adopt;
     let on_remove_open = p.on_remove_open;
     let word = observer_word(&o);
     let arm_label = if o.disarm == Disarm::User { "Continue" } else if o.has_record { "Start again" } else { "Start" };
@@ -1142,37 +1180,6 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
                         Blk { key: "{n}-{k}", icon: "{detail_icon(&k)}", tone: if k == "Rounds" { "" } else { "red" }, k: "{k}", "{v}" }
                     }
                 }
-                if show_cards {
-                    div { class: "sec", id: "cards-drawer",
-                        div { class: "cap mut", style: "margin-bottom:12px", "Tasks · {o.cards_total}" }
-                        if o.tasks.is_empty() { p { class: "mut", "None yet." } }
-                        if window_from(o.tasks.len(), shown, None) > 0 { MoreButton { id: "more-tasks", hidden: window_from(o.tasks.len(), shown, None), on_more } }
-                        for (n, t) in o.tasks.clone().into_iter().enumerate().skip(window_from(o.tasks.len(), shown, None)) { div { class: "drow obs-card", key: "{n}-{t}", {ic("card", "m")} span { "{t}" } } }
-                        if let Some(m) = o.link_marker.clone() {
-                            div { class: "cap mut", style: "margin:24px 0 12px", "Task link" }
-                            div { class: "code", id: "link-marker", "{m}" }
-                            p { class: "mut small", "Paste this line into a Kanban task to connect it to this room. The app never edits the Kanban." }
-                        }
-                        if o.adopt_ok && !engine_down {
-                            div { class: "field", style: "margin-top:22px",
-                                span { class: "k", "Add a task" }
-                                input { id: "adopt-id", r#type: "text", placeholder: "t_5ecd3019", value: "{adopt_text}", oninput: move |e| adopt_text.set(e.value()) }
-                            }
-                            div { class: "bars", id: "adopt-slot",
-                                if !adopt_text.read().trim().is_empty() {
-                                    button { class: "btn", id: "adopt", onclick: move |_| { on_adopt.call(adopt_text.read().clone()); adopt_text.set(String::new()); }, {ic("plus", "m")} span { "Add task" } }
-                                }
-                            }
-                            p { class: "mut small", "Tasks made before autopilot started are not seen. Add one by its id to follow it. The task itself is never changed." }
-                            for (n, id) in o.mentioned.clone().into_iter().enumerate() {
-                                div { class: "drow", key: "{n}-{id}",
-                                    "Named in the room: " b { class: "mono", "{id}" }
-                                    button { class: "btn mini adopt-chip", onclick: { let id = id.clone(); move |_| on_adopt.call(id.clone()) }, {ic("plus", "m")} span { "Add" } }
-                                }
-                            }
-                        }
-                    }
-                }
                 if show_history {
                     div { class: "sec", id: "history-drawer",
                         if sent_total > 0 {
@@ -1212,6 +1219,57 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
                         button { class: "linkbtn danger", id: "remove-room", onclick: move |_| on_remove_open.call(()), "Delete room" }
                     }
                 }
+            }
+        }
+    }
+}
+
+#[component]
+fn TasksScreen(p: ViewProps, go: EventHandler<Page>, adopt_text: Signal<String>, shown: usize, on_more: EventHandler<()>) -> Element {
+    let d = derive(&p);
+    let o = p.observer.clone().unwrap_or_default();
+    let mut adopt_text = adopt_text;
+    let on_adopt = p.on_adopt;
+    let engine_down = d.offline;
+    rsx! {
+        div { class: "bar",
+            button { class: "ib back", id: "back-home", "aria-label": "Home", title: "Home", onclick: move |_| go.call(Page::Room), {ic("back", "")} }
+            span { class: "cap", "{d.room_name}" }
+        }
+        NoticeBar { notice: p.notice.clone(), on_dismiss: p.on_dismiss_notice }
+        div { class: "scroll",
+            div { class: "page", id: "tasks",
+                div { class: "big", "Tasks" }
+                if let Some(dg) = doing_is(&p.doing, &Target::Autopilot) { div { style: "margin-top:20px", {doing_blk(dg)} } }
+                    div { class: "sec", id: "cards-drawer",
+                        div { class: "cap mut", style: "margin-bottom:12px", "Tasks · {o.cards_total}" }
+                        if o.tasks.is_empty() { p { class: "mut", "None yet." } }
+                        if window_from(o.tasks.len(), shown, None) > 0 { MoreButton { id: "more-tasks", hidden: window_from(o.tasks.len(), shown, None), on_more } }
+                        for (n, t) in o.tasks.clone().into_iter().enumerate().skip(window_from(o.tasks.len(), shown, None)) { div { class: "drow obs-card", key: "{n}-{t}", {ic("card", "m")} span { "{t}" } } }
+                        if let Some(m) = o.link_marker.clone() {
+                            div { class: "cap mut", style: "margin:24px 0 12px", "Task link" }
+                            div { class: "code", id: "link-marker", "{m}" }
+                            p { class: "mut small", "Paste this line into a Kanban task to connect it to this room. The app never edits the Kanban." }
+                        }
+                        if o.adopt_ok && !engine_down {
+                            div { class: "field", style: "margin-top:22px",
+                                span { class: "k", "Add a task" }
+                                input { id: "adopt-id", r#type: "text", placeholder: "t_5ecd3019", value: "{adopt_text}", oninput: move |e| adopt_text.set(e.value()) }
+                            }
+                            div { class: "bars", id: "adopt-slot",
+                                if !adopt_text.read().trim().is_empty() {
+                                    button { class: "btn", id: "adopt", onclick: move |_| { on_adopt.call(adopt_text.read().clone()); adopt_text.set(String::new()); }, {ic("plus", "m")} span { "Add task" } }
+                                }
+                            }
+                            p { class: "mut small", "Tasks made before autopilot started are not seen. Add one by its id to follow it. The task itself is never changed." }
+                            for (n, id) in o.mentioned.clone().into_iter().enumerate() {
+                                div { class: "drow", key: "{n}-{id}",
+                                    "Named in the room: " b { class: "mono", "{id}" }
+                                    button { class: "btn mini adopt-chip", onclick: { let id = id.clone(); move |_| on_adopt.call(id.clone()) }, {ic("plus", "m")} span { "Add" } }
+                                }
+                            }
+                        }
+                    }
             }
         }
     }
@@ -1481,10 +1539,11 @@ pub fn View(props: ViewProps) -> Element {
                             for k in [page_key.clone()] {
                                 div { key: "{k}", class: "screen",
                                     match screen {
-                                        Page::Room => rsx! { FieldScreen { p: props.clone(), go, jump, reply } },
-                                        Page::Observer => rsx! { ObserverScreen { p: props.clone(), go, jump, adopt_text, arming, shown: tasks_shown, on_more: more_tasks } },
-                                        Page::Summary => rsx! { SummaryScreen { p: props.clone(), go, jump } },
-                                        Page::Chat => rsx! { ChatScreen { p: props.clone(), go, jump, reply, hl: hl(), arming, shown: msgs_shown, on_more: more_msgs } },
+                                        Page::Room => rsx! { HomeScreen { p: props.clone(), go, jump, arming } },
+                                        Page::Field => rsx! { FieldScreen { p: props.clone(), go, jump, reply } },
+                                        Page::Observer => rsx! { ObserverScreen { p: props.clone(), go, jump, arming } },
+                                        Page::Tasks => rsx! { TasksScreen { p: props.clone(), go, adopt_text, shown: tasks_shown, on_more: more_tasks } },
+                                        Page::Chat => rsx! { ChatScreen { p: props.clone(), go, jump, reply, hl: hl(), shown: msgs_shown, on_more: more_msgs } },
                                     }
                                 }
                             }
@@ -1566,7 +1625,7 @@ pub mod tests {
 
     thread_local! {
         static TEST_REMOVE: std::cell::RefCell<Option<RemoveForm>> = const { std::cell::RefCell::new(None) };
-        static TEST_PAGE: std::cell::Cell<Page> = const { std::cell::Cell::new(Page::Room) };
+        static TEST_PAGE: std::cell::Cell<Page> = const { std::cell::Cell::new(Page::Chat) };
         static TEST_NOTICE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
         static TEST_STAGE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
         static TEST_SHOWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -1574,10 +1633,17 @@ pub mod tests {
     }
 
     /// Render the selected hosted room on its Observer page.
+    pub fn tasks_page(lines: Vec<Line>, read: Option<ReadView>, o: ObserverView) -> String {
+        TEST_PAGE.with(|p| p.set(Page::Tasks));
+        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, Some(o), None, read, HashMap::new(), None, vec![], false, None);
+        TEST_PAGE.with(|p| p.set(Page::Chat));
+        h
+    }
+
     pub fn observer_page(lines: Vec<Line>, read: Option<ReadView>, o: ObserverView) -> String {
         TEST_PAGE.with(|p| p.set(Page::Observer));
         let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, Some(o), None, read, HashMap::new(), None, vec![], false, None);
-        TEST_PAGE.with(|p| p.set(Page::Room));
+        TEST_PAGE.with(|p| p.set(Page::Chat));
         h
     }
 
@@ -1679,13 +1745,13 @@ pub mod tests {
     fn on_page(pg: Page, lines: Vec<Line>, read: Option<ReadView>, o: Option<ObserverView>, stalled: Vec<StalledView>, doing: Option<Doing>) -> String {
         TEST_PAGE.with(|p| p.set(pg));
         let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, o, None, read, [("hosted:a".to_string(), 2usize)].into(), None, stalled, false, doing);
-        TEST_PAGE.with(|p| p.set(Page::Room));
+        TEST_PAGE.with(|p| p.set(Page::Chat));
         h
     }
 
     /// The summary screen.
     fn spage(lines: Vec<Line>, read: ReadView, o: Option<ObserverView>) -> String {
-        on_page(Page::Summary, lines, Some(read), o, vec![], None)
+        on_page(Page::Room, lines, Some(read), o, vec![], None)
     }
 
     /// Text a person sees: tags dropped, message bodies and raw system text left out, plus the words icons and fields announce.
@@ -1851,7 +1917,7 @@ pub mod tests {
 
     /// The room's own screen: the field while something needs you, the conversation otherwise.
     fn page(lines: Vec<Line>, read: ReadView, o: Option<ObserverView>) -> String {
-        on_page(Page::Room, lines, Some(read), o, vec![], None)
+        on_page(Page::Field, lines, Some(read), o, vec![], None)
     }
 
     #[test]
@@ -1890,20 +1956,23 @@ pub mod tests {
     }
 
     #[test]
-    fn a_question_owns_the_screen_so_the_header_offers_no_action_but_a_calm_room_offers_one() {
+    fn a_question_owns_the_action_so_home_offers_none_and_a_calm_home_offers_one() {
         let lines = council();
-        for pg in [Page::Room, Page::Chat] {
+        for pg in [Page::Room, Page::Field, Page::Chat] {
             let h = on_page(pg, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
             assert!(!h.contains("class=\"hact\"") && !h.contains("id=\"pause\"") && !h.contains("id=\"arm\""), "{pg:?}: a question owns the action");
         }
         let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
         let h = on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], None);
         assert!(h.contains("class=\"hact\"") && h.contains("id=\"pause\"") && h.contains("aria-label=\"Pause\""), "calm: one header action, a plain Pause icon");
-        assert!(!h.contains("class=\"fitem") && h.contains("class=\"msgs"), "a calm room is a conversation");
+        assert!(!h.contains("class=\"fitem") && !h.contains("class=\"msgs"), "home is not the conversation");
         let mut o = obs(true);
         o.armed = false;
-        let h = on_page(Page::Room, lines[..3].to_vec(), Some(calm), Some(o), vec![], None);
+        let h = on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
         assert!(h.contains("id=\"arm\"") && h.contains("Start"));
+        // the conversation has no autopilot controls at all: they live on home
+        let c = on_page(Page::Chat, lines[..3].to_vec(), Some(calm), Some(obs(false)), vec![], None);
+        assert!(!c.contains("id=\"pause\"") && !c.contains("id=\"arm\"") && !c.contains("id=\"open-observer\"") && c.contains("class=\"msgs"));
     }
 
     #[test]
@@ -1919,7 +1988,9 @@ pub mod tests {
         assert!(h2.contains("Nothing for you to do.") && !h2.contains("id=\"needs-you\""));
         // the observation service has not answered: questions still show and the room can still be opened
         let h3 = page(lines.clone(), rv(&lines, 0), None);
-        assert!(h3.contains("id=\"needs-you\"") && h3.contains("id=\"open-transcript\"") && !h3.contains("id=\"pause\""), "{h3}");
+        assert!(h3.contains("id=\"needs-you\"") && !h3.contains("id=\"pause\""), "{h3}");
+        let home = spage(lines.clone(), rv(&lines, 0), None);
+        assert!(home.contains("id=\"open-transcript\"") && !home.contains("id=\"pause\"") && !home.contains("id=\"open-tasks\""), "without the service: messages can be opened, there is no autopilot and no tasks");
     }
 
     #[test]
@@ -1940,14 +2011,14 @@ pub mod tests {
     fn a_stalled_turn_is_a_waiting_screen_with_skip_and_retry_only_where_writing_is_allowed() {
         let lines = council();
         let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
-        let go = |writing_off: bool| on_page(Page::Room, lines.clone(), Some(rv(&lines, 0)), Some(obs(writing_off)), st.clone(), None);
+        let go = |writing_off: bool| on_page(Page::Field, lines.clone(), Some(rv(&lines, 0)), Some(obs(writing_off)), st.clone(), None);
         let on = go(false);
         assert!(on.contains("id=\"stalled\"") && on.contains("1 turn did not run") && on.contains("Your call") && (on.contains("hermione&#39;s turn in round 2 did not run") || on.contains("hermione's turn in round 2 did not run")), "{on}");
         assert!(on.contains("id=\"ignore\"") && on.contains("Carry on") && on.contains("Run again"), "the working option is the primary one");
         assert!(on.contains("id=\"retry\"") && !on.contains("id=\"retry-yes\""), "retry asks first; nothing is confirmed by default");
         let off = go(true);
         assert!(off.contains("id=\"stalled\"") && !off.contains("id=\"retry\"") && off.contains("id=\"ignore\""), "skipping is local, so it needs no write permission; retry does");
-        let none = on_page(Page::Room, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
+        let none = on_page(Page::Field, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
         assert!(!none.contains("id=\"stalled\""));
     }
 
@@ -2029,21 +2100,26 @@ pub mod tests {
         let mut o = obs(true);
         o.adopt_ok = true;
         o.mentioned = vec!["t_5ecd3019".into()];
-        let h = observer_page(vec![], None, o.clone());
+        let h = tasks_page(vec![], None, o.clone());
         assert!(h.contains("id=\"adopt-id\"") && h.contains("Add a task") && h.contains("Named in the room") && h.contains("t_5ecd3019") && h.contains("never changed"));
         assert!(!h.contains("id=\"adopt\""), "the Add task button is drawn only once an id is typed");
         assert!(h.contains("t1 — ") && !h.contains("<i>x</i>"), "task titles are text, never html");
         o.adopt_ok = false;
-        let h = observer_page(vec![], None, o);
+        let h = tasks_page(vec![], None, o);
         assert!(!h.contains("adopt-id") && !h.contains("Named in the room"));
-        let h = observer_page(vec![], None, obs(true));
+        let h = tasks_page(vec![], None, obs(true));
         assert!(h.contains("id=\"cards-drawer\"") && h.contains("id=\"link-marker\"") && h.contains("Patch-Parliament-Link") && h.contains("Task link"));
     }
 
     #[test]
     fn add_rounds_appears_only_when_the_limit_holds() {
         let mut o = obs(false);
-        let room = |o: ObserverView| render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+        let room = |o: ObserverView| {
+            TEST_PAGE.with(|p| p.set(Page::Field));
+            let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+            TEST_PAGE.with(|p| p.set(Page::Chat));
+            h
+        };
         assert!(!room(o.clone()).contains("continue-rounds"));
         o.rounds_used = 20; // the cap
         let h = room(o.clone());
@@ -2140,7 +2216,7 @@ pub mod tests {
     fn the_summary_is_blocks_with_the_chairs_words_and_the_conversation_pins_one_line_of_it() {
         let lines = brief_lines();
         let h = spage(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(h.contains("id=\"briefing\"") && h.contains(">Summary<"));
+        assert!(h.contains("id=\"briefing\"") && !h.contains(">Summary<"), "home has no 'Summary' heading");
         assert!(h.contains("The shipping plan is chosen") && h.contains("id=\"briefing-points\"") && h.contains("Building part one"));
         assert!(h.contains("id=\"briefing-meta\"") && (h.contains(" ago · ") || h.contains("just now · ")), "when it was written and how many messages came since");
         assert!(h.contains("class=\"say\"") && h.contains("class=\"blk"), "the Chair's words and every point are filled blocks");
@@ -2152,7 +2228,7 @@ pub mod tests {
         assert!(t.contains("id=\"pin\"") && t.contains("The shipping plan is chosen") && t.contains("class=\"msgs") && t.contains("id=\"m-7\""));
         assert!(!t.contains("id=\"briefing\"") && !t.contains("id=\"observer\""), "the conversation page is only the conversation");
         let f = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(f.contains("id=\"needs-you\"") && f.contains("id=\"statusbar\"") && f.contains("id=\"open-transcript\""), "what needs you owns the room's own screen");
+        assert!(f.contains("id=\"needs-you\"") && f.contains("id=\"statusbar\"") && f.contains("id=\"back-home\""), "what needs you has its own screen, one step from home");
     }
 
     #[test]
@@ -2167,7 +2243,7 @@ pub mod tests {
     #[test]
     fn asking_the_chair_needs_writing_a_known_chair_and_no_waiting_room() {
         let lines = brief_lines();
-        let go = |o: Option<ObserverView>, st: Vec<StalledView>| on_page(Page::Summary, lines.clone(), Some(rv(&lines, 0)), o, st, None);
+        let go = |o: Option<ObserverView>, st: Vec<StalledView>| on_page(Page::Room, lines.clone(), Some(rv(&lines, 0)), o, st, None);
         let on = go(Some(obs(false)), vec![]);
         assert!(on.contains("id=\"briefing-ask\"") && on.contains("Ask for an update") && !on.contains("id=\"briefing-yes\""), "asks first; nothing is sent by default");
         let off = go(Some(obs(true)), vec![]); // writing off
@@ -2176,7 +2252,7 @@ pub mod tests {
             let mut o = obs(false);
             o.chair = None;
             let l = council();
-            on_page(Page::Summary, l.clone(), Some(crate::readview::build(&l[..1], None, "hosted:a", true, 0, 1300.0, &|_| false)), Some(o), vec![], None)
+            on_page(Page::Room, l.clone(), Some(crate::readview::build(&l[..1], None, "hosted:a", true, 0, 1300.0, &|_| false)), Some(o), vec![], None)
         };
         assert!(!nochair.contains("id=\"briefing-ask\"") && nochair.contains("No Chair is known"));
         let held = go(Some(obs(false)), vec![crate::readview::stalled_view("retry", "dtask:x", None)]);
@@ -2190,13 +2266,13 @@ pub mod tests {
         let mut lines = council();
         let n = lines.len() as i64;
         lines.push(Line { id: format!("room:{}", n + 1), author: "You".into(), is_user: true, text: format!("{} - sent\n@lead please", pp_core::root::BRIEFING_REQUEST_HEADER), at: 3_600.0 * 14.0 + 700.0 });
-        let h = on_page(Page::Summary, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
+        let h = on_page(Page::Room, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
         assert!(h.contains("id=\"briefing-waiting\"") || h.contains("id=\"briefing-overdue\""), "an unanswered request is visible");
         assert!(!h.contains("id=\"briefing-ask\""), "no second request while one is outstanding");
         // just clicked: the button is gone at once and the progress stands in its place, before the room has even logged the request
         let before = brief_lines();
         let dg = Doing { id: 1, target: Target::Briefing, title: "Asking the Chair".into(), text: "Sending the Chair one short message.".into(), done: false };
-        let h = on_page(Page::Summary, before.clone(), Some(rv(&before, 0)), Some(obs(false)), vec![], Some(dg));
+        let h = on_page(Page::Room, before.clone(), Some(rv(&before, 0)), Some(obs(false)), vec![], Some(dg));
         assert!(h.contains("id=\"doing\"") && h.contains("Asking the Chair") && !h.contains("id=\"briefing-ask\"") && h.contains("class=\"meter run\""), "{h}");
     }
 
@@ -2205,7 +2281,7 @@ pub mod tests {
         let mut lines = council();
         let n = lines.len() as i64;
         lines.push(Line { id: format!("room:{}", n + 1), author: "member:m-lead".into(), is_user: false, text: "Briefing: <script>alert(1)</script> [x](javascript:alert(1))\n- Now: <img src=x onerror=alert(1)>".into(), at: 3_600.0 * 14.0 + 800.0 });
-        for pg in [Page::Summary, Page::Room, Page::Chat] {
+        for pg in [Page::Room, Page::Field, Page::Chat] {
             let h = on_page(pg, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
             assert!(!h.contains("<script>alert") && !h.contains("<img src=x"), "{pg:?}: raw markup never reaches the page");
         }
@@ -2218,20 +2294,20 @@ pub mod tests {
         let m = |persistent: bool| MemberTroubleStatus { member: "wizengamot-mcgonagall".into(), cause: if persistent { "out of credits".into() } else { "blocked by a content filter".into() }, advice: "Add credit, or give this member another model in Hermes.".into(), persistent, failures: 3, since_at: 1_792_779_000.0, last_error: "HTTP 402: <b>spending-limit</b>".into() };
         // healthy and nothing asked: calm conversation, no card at all
         let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        let h = on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], None);
+        let h = on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], None);
         assert!(!h.contains("id=\"member-trouble\""));
         // held: the whole screen is the problem; names the member, cause, advice, the escaped provider text and Fixed — continue
         let mut o = obs(false);
         o.member_trouble = vec![m(true)];
         o.trouble_held = true;
-        let h = on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
+        let h = on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
         assert!(h.contains("class=\"fitem r\"") && h.contains("id=\"member-trouble\"") && h.contains("wizengamot-mcgonagall") && h.contains("out of credits") && h.contains("3 turns failed in a row"), "{h}");
         assert!(h.contains("another model in Hermes") && h.contains("id=\"trouble-held\"") && h.contains("id=\"trouble-resume\"") && h.contains("Fixed — continue"));
         assert!(!h.contains("<b>spending-limit</b>"), "provider text is not rendered as html");
         // an intermittent cause is listed (a red strip in the conversation) but never holds: no Continue button, no field
         let mut o = obs(false);
         o.member_trouble = vec![m(false)];
-        let h = on_page(Page::Room, lines[..3].to_vec(), Some(calm), Some(o), vec![], None);
+        let h = on_page(Page::Chat, lines[..3].to_vec(), Some(calm), Some(o), vec![], None);
         assert!(h.contains("id=\"member-trouble\"") && !h.contains("id=\"trouble-resume\"") && !h.contains("id=\"trouble-held\"") && !h.contains("class=\"fitem"));
     }
 
@@ -2241,7 +2317,7 @@ pub mod tests {
         let lines = council();
         let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
         let task = |released: bool| StuckWorkStatus { task_id: "t_10824a04".into(), title: "Produce the <b>packet</b>".into(), assignee: "atelier".into(), status: "ready".into(), age: "17.6h".into(), reason: "Ready for 17.6h with no worker".into(), source: "hermes".into(), released };
-        let go = |o: ObserverView| on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
+        let go = |o: ObserverView| on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
         assert!(!go(obs(false)).contains("id=\"stuck-work\""), "nothing when nothing is stuck");
         let mut o = obs(false);
         o.stuck_work = vec![task(false)];
@@ -2298,7 +2374,7 @@ pub mod tests {
         let lines = council();
         let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
         let mut pages = vec![];
-        for pg in [Page::Room, Page::Chat, Page::Summary, Page::Observer] {
+        for pg in [Page::Field, Page::Chat, Page::Room, Page::Observer, Page::Tasks] {
             pages.push(on_page(pg, lines.clone(), Some(rv(&lines, 3)), Some(obs(false)), vec![], None));
             pages.push(on_page(pg, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], None));
         }
@@ -2350,7 +2426,7 @@ pub mod tests {
         TEST_NOTICE.with(|n| *n.borrow_mut() = Some("Sent.".into()));
         let mut seen = 0;
         for (name, l, r, o, s) in states {
-            for pg in [Page::Room, Page::Chat, Page::Summary, Page::Observer] {
+            for pg in [Page::Field, Page::Chat, Page::Room, Page::Observer, Page::Tasks] {
                 let h = on_page(pg, l.clone(), Some(r.clone()), Some(o.clone()), s.clone(), None);
                 let bad = jargon_in(&visible_words(&h));
                 assert!(bad.is_empty(), "{name} / {pg:?} uses jargon: {bad:?}");
@@ -2392,7 +2468,7 @@ pub mod tests {
     fn labels_are_short_plain_verbs() {
         let lines = council();
         let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        for pg in [Page::Room, Page::Chat, Page::Summary, Page::Observer] {
+        for pg in [Page::Field, Page::Chat, Page::Room, Page::Observer, Page::Tasks] {
             for (l, r) in [(lines.clone(), rv(&lines, 3)), (lines[..3].to_vec(), calm.clone())] {
                 let h = on_page(pg, l, Some(r), Some(obs(false)), vec![], None);
                 for chunk in h.split("<button").skip(1) {
@@ -2433,7 +2509,7 @@ pub mod tests {
         second.mentioned = vec!["t_5ecd3019".into(), "t_5ecd3019".into()];
         second.facts = vec![("Rounds".into(), "1 of 2".into()), ("Rounds".into(), "1 of 2".into())];
         second.technical = vec![("Read up to message".into(), "9".into()), ("Read up to message".into(), "9".into())];
-        for pg in [Page::Room, Page::Chat, Page::Summary, Page::Observer] {
+        for pg in [Page::Field, Page::Chat, Page::Room, Page::Observer, Page::Tasks] {
             TEST_OBS2.with(|o| *o.borrow_mut() = Some(second.clone()));
             let h = on_page(pg, lines[..3].to_vec(), Some(calm.clone()), Some(first.clone()), vec![], None);
             TEST_OBS2.with(|o| *o.borrow_mut() = None);
@@ -2442,7 +2518,7 @@ pub mod tests {
         // the same two options and the same two questions
         let twin = vec![hline(1, "lead", false, "Ask-Owner: Go? | Yes / Yes", 1000.0)];
         TEST_OBS2.with(|o| *o.borrow_mut() = Some(obs(false)));
-        let h = on_page(Page::Room, twin.clone(), Some(rv(&twin, 0)), Some(obs(false)), vec![], None);
+        let h = on_page(Page::Field, twin.clone(), Some(rv(&twin, 0)), Some(obs(false)), vec![], None);
         TEST_OBS2.with(|o| *o.borrow_mut() = None);
         assert!(h.contains("btn pri opt"));
     }
@@ -2453,11 +2529,11 @@ pub mod tests {
         let n = lines.len() as i64;
         lines.push(Line { id: format!("room:{}", n + 1), author: "member:m-lead".into(), is_user: false, text: "Briefing: fresh\n- Now: x".into(), at: 4900.0 });
         let calm = crate::readview::build(&lines, Some("m-lead"), "hosted:a", true, 0, 4930.0, &|_| true);
-        for pg in [Page::Summary, Page::Chat, Page::Room, Page::Observer] {
+        for pg in [Page::Room, Page::Chat, Page::Field, Page::Observer, Page::Tasks] {
             let h = on_page(pg, lines.clone(), Some(calm.clone()), Some(obs(false)), vec![], None);
             assert!(!h.contains("just now ago"), "{pg:?}");
         }
-        assert!(on_page(Page::Summary, lines.clone(), Some(calm), Some(obs(false)), vec![], None).contains("just now"));
+        assert!(on_page(Page::Room, lines.clone(), Some(calm), Some(obs(false)), vec![], None).contains("just now"));
     }
 
     pub fn set_shown(n: usize) {
@@ -2480,24 +2556,24 @@ pub mod tests {
         let working = |h: &str, title: &str| assert!(h.contains("id=\"doing\"") && h.contains(title) && h.contains("class=\"meter run\""), "{title}: progress missing in {h}");
 
         // a stalled turn: Skip and Try again are gone, and so is the error they belonged to
-        let before = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), None);
+        let before = show(Page::Field, &lines[..3], &calm, obs(false), st.clone(), None);
         assert!(before.contains("id=\"retry\"") && before.contains("id=\"ignore\"") && before.contains("did not run"));
-        let h = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Asking Hermes to run that turn again.", false)));
+        let h = show(Page::Field, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Asking Hermes to run that turn again.", false)));
         working(&h, "Trying again");
         assert!(!h.contains("id=\"retry\"") && !h.contains("id=\"ignore\"") && !h.contains("did not run") && !h.contains("id=\"stalled\""), "{h}");
         assert!(before.contains("bar fbar r") && h.contains("bar fbar c") && !h.contains("bar fbar r"), "the header calms down with the screen");
         // something else being worked on leaves this one alone
-        let other = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:other".into()), "Trying again", "x", false)));
+        let other = show(Page::Field, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:other".into()), "Trying again", "x", false)));
         assert!(other.contains("id=\"retry\"") && !other.contains("id=\"doing\""));
         // finished: the result, no moving bar
-        let h = show(Page::Room, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Skipped", "The council carries on.", true)));
+        let h = show(Page::Field, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Skipped", "The council carries on.", true)));
         assert!(h.contains("id=\"doing\"") && h.contains("Skipped") && !h.contains("meter run") && h.contains(">Done<"));
 
         // a question answered with an option (or on the chat screen): the answers are gone
         let lines_o = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
         let ro = rv(&lines_o, 0);
         let qseq = ro.asks[0].seq;
-        for pg in [Page::Room, Page::Chat] {
+        for pg in [Page::Field, Page::Chat] {
             let before = show(pg, &lines_o, &ro, obs(false), vec![], None);
             assert!(before.contains("btn pri opt") && before.contains("icap reply"), "{pg:?}");
             let h = show(pg, &lines_o, &ro, obs(false), vec![], Some(dg(Target::Ask(qseq), "Sending", "Sending your answer.", false)));
@@ -2509,24 +2585,24 @@ pub mod tests {
         let mut o = obs(false);
         o.member_trouble = vec![MemberTroubleStatus { member: "forge".into(), cause: "out of credits".into(), advice: "Add credit.".into(), persistent: true, failures: 3, since_at: 0.0, last_error: String::new() }];
         o.trouble_held = true;
-        assert!(show(Page::Room, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"trouble-resume\""));
-        let h = show(Page::Room, &lines[..3], &calm, o, vec![], Some(dg(Target::Trouble, "Checking again", "Asking the members to try again.", false)));
+        assert!(show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"trouble-resume\""));
+        let h = show(Page::Field, &lines[..3], &calm, o, vec![], Some(dg(Target::Trouble, "Checking again", "Asking the members to try again.", false)));
         working(&h, "Checking again");
         assert!(!h.contains("id=\"trouble-resume\"") && !h.contains("id=\"member-trouble\""), "{h}");
 
         // stuck task
         let mut o = obs(false);
         o.stuck_work = vec![StuckWorkStatus { task_id: "t_1".into(), title: "Produce".into(), assignee: "atelier".into(), status: "ready".into(), age: "2h".into(), reason: "Ready for 2h with no worker".into(), source: "hermes".into(), released: false }];
-        assert!(show(Page::Room, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"stuck-release-t_1\""));
-        let h = show(Page::Room, &lines[..3], &calm, o, vec![], Some(dg(Target::Stuck("t_1".into()), "Skipping", "Telling the council to carry on without it.", false)));
+        assert!(show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"stuck-release-t_1\""));
+        let h = show(Page::Field, &lines[..3], &calm, o, vec![], Some(dg(Target::Stuck("t_1".into()), "Skipping", "Telling the council to carry on without it.", false)));
         working(&h, "Skipping");
         assert!(!h.contains("id=\"stuck-release-t_1\"") && !h.contains("id=\"stuck-wait-t_1\"") && h.contains("t_1"), "the task stays named, its buttons go");
 
         // used-up round limit
         let mut o = obs(false);
         o.rounds_used = 20;
-        assert!(show(Page::Room, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"rounds-continue\""));
-        let h = show(Page::Room, &lines[..3], &calm, o, vec![], Some(dg(Target::Rounds, "Adding rounds", "Adding 10 more rounds.", false)));
+        assert!(show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"rounds-continue\""));
+        let h = show(Page::Field, &lines[..3], &calm, o, vec![], Some(dg(Target::Rounds, "Adding rounds", "Adding 10 more rounds.", false)));
         working(&h, "Adding rounds");
         assert!(!h.contains("id=\"rounds-continue\"") && !h.contains("id=\"rounds-block\""));
 
@@ -2650,7 +2726,7 @@ pub mod tests {
         o.cards_total = 8;
         let go = |shown: usize| {
             set_shown(shown);
-            let h = observer_page(vec![], None, o.clone());
+            let h = tasks_page(vec![], None, o.clone());
             set_shown(0);
             h
         };
@@ -2663,7 +2739,74 @@ pub mod tests {
         assert!(!h.contains("id=\"more-tasks\""));
         o.tasks.truncate(5);
         set_shown(0);
-        assert!(!observer_page(vec![], None, o).contains("id=\"more-tasks\""));
+        assert!(!tasks_page(vec![], None, o).contains("id=\"more-tasks\""));
+    }
+
+    fn header_of(h: &str) -> &str {
+        let a = h.find("class=\"bar").expect("a header");
+        let b = h[a..].find("class=\"scroll").map_or(h.len(), |i| a + i);
+        &h[a..b]
+    }
+
+    #[test]
+    fn home_is_the_summary_with_autopilot_in_its_header_and_messages_and_tasks_one_tap_away() {
+        assert_eq!(Page::default(), Page::Room, "a room opens on home");
+        let lines = brief_lines();
+        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let go = |o: ObserverView| on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
+        let h = go(obs(false));
+        // the summary itself, with no heading of its own
+        assert!(h.contains("id=\"statusbar\"") && h.contains("id=\"briefing\"") && !h.contains(">Summary<") && !h.contains("class=\"msgs"), "{h}");
+        // autopilot's status and control sit in the header
+        let bar = header_of(&h);
+        assert!(bar.contains("id=\"open-observer\"") && bar.contains("Autopilot On") && bar.contains("id=\"pause\""), "{bar}");
+        // the other pages open from bars on home, never from the header
+        assert!(!bar.contains("id=\"open-transcript\"") && !bar.contains("id=\"open-tasks\""));
+        let body = &h[h.find("id=\"statusbar\"").unwrap()..];
+        assert!(body.contains("id=\"open-transcript\"") && body.contains(">Messages") && body.contains("id=\"open-tasks\"") && body.contains(">Tasks · 1"));
+        // the other states of the status and the control
+        let mut o = obs(true);
+        o.armed = false;
+        o.has_record = false;
+        let off = header_of(&go(o.clone())).to_string();
+        assert!(off.contains("Autopilot Off") && off.contains("id=\"arm\"") && off.contains("Start") && !off.contains("id=\"pause\""), "{off}");
+        o.has_record = true;
+        o.disarm = Disarm::User;
+        let paused = header_of(&go(o)).to_string();
+        assert!(paused.contains("Autopilot Paused") && paused.contains("id=\"arm\"") && paused.contains("Continue"), "{paused}");
+        // unread messages are counted on the bar that opens them
+        let ur = on_page(Page::Room, lines.clone(), Some(rv(&lines, 3)), Some(obs(false)), vec![], None);
+        assert!(ur.contains("Messages · "), "{ur}");
+        // something that needs the owner: a bar to the screen with the answers; no control in the header while it does
+        let q = on_page(Page::Room, council(), Some(rv(&council(), 0)), Some(obs(false)), vec![], None);
+        assert!(q.contains("id=\"tofield\"") && q.contains("1 needs you") && !q.contains("id=\"needs-you\"") && !header_of(&q).contains("id=\"pause\""), "{q}");
+        assert!(!h.contains("id=\"tofield\""), "calm: no bar");
+        // an autopilot action in progress replaces the header control and shows on home
+        let d = dg(Target::Autopilot, "Pausing", "Pausing autopilot.", false);
+        let w = on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], Some(d));
+        assert!(w.contains("id=\"doing\"") && !header_of(&w).contains("id=\"pause\""));
+    }
+
+    #[test]
+    fn every_page_but_home_goes_back_to_home_and_tasks_have_their_own_page() {
+        let lines = brief_lines();
+        let r = rv(&lines, 0);
+        for pg in [Page::Chat, Page::Field, Page::Tasks, Page::Observer] {
+            // Field needs something to show: the council's open question
+            let (l, rr) = if pg == Page::Field { (council(), rv(&council(), 0)) } else { (lines.clone(), r.clone()) };
+            let h = on_page(pg, l, Some(rr), Some(obs(false)), vec![], None);
+            assert!(h.contains("id=\"back-home\"") || (pg == Page::Observer && h.contains("id=\"back-briefing\"")), "{pg:?} has a way back to home");
+        }
+        // a Desktop copy has no home: its conversation goes back to the room list
+        let mirror = render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![], omitted: Some(5) });
+        assert!(mirror.contains("id=\"back-rooms\"") && !mirror.contains("id=\"back-home\""));
+        // tasks live on their own page, not on autopilot's
+        let mut o = obs(false);
+        o.tasks = vec!["t1 — Build · running".into()];
+        let ob = observer_page(lines.clone(), Some(r.clone()), o.clone());
+        assert!(ob.contains("id=\"observer\"") && !ob.contains("id=\"cards-drawer\"") && !ob.contains("id=\"adopt-id\""));
+        let tp = tasks_page(lines, Some(r), o);
+        assert!(tp.contains("id=\"tasks\"") && tp.contains("id=\"cards-drawer\"") && tp.contains("t1 — Build") && !tp.contains("id=\"observer\""));
     }
 
     /// PP_DUMP_DIR=/dir cargo test -p pp-app dump_states -- --ignored   (visual check of the real DOM + CSS in a browser)
@@ -2685,16 +2828,31 @@ pub mod tests {
         o.rounds_used = 7;
         o.cards_running = 1;
         o.cards_total = 3;
+        let mut o2 = obs(false);
+        o2.rounds_used = 7;
+        o2.cards_running = 1;
+        o2.cards_total = 3;
+        let calm_b = crate::readview::build(&b[..3], Some("m-lead"), "hosted:a", true, 3, 5000.0, &|_| false);
+        put("home_calm", on_page(Page::Room, b[..3].to_vec(), Some(calm_b), Some(o2), vec![], None));
+        let mut off = obs(true);
+        off.armed = false;
+        off.has_record = false;
+        put("home_off", on_page(Page::Room, b[..3].to_vec(), Some(crate::readview::build(&b[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false)), Some(off), vec![], None));
+        put("home_asks", on_page(Page::Room, council(), Some(rv(&council(), 0)), Some(obs(false)), vec![], None));
+        let mut ot = obs(false);
+        ot.tasks = (1..=7).map(|i| format!("t{i} — Task number {i} · running")).collect();
+        ot.cards_total = 7;
+        put("tasks", tasks_page(b.clone(), Some(rv(&b, 0)), ot));
         put("summary", spage(b.clone(), rv(&b, 0), Some(o)));
         let mut o = obs(false);
         o.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "forge".into(), cause: "out of credits".into(), advice: "Add credit, or give this member another model in Hermes.".into(), persistent: true, failures: 3, since_at: 0.0, last_error: "402 payment required".into() }];
         o.trouble_held = true;
         put("trouble", page(lines[..3].to_vec(), calm.clone(), Some(o)));
         let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
-        put("stalled", on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), st.clone(), None));
-        put("doing", on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), st, Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Hermes is running that turn again. The council carries on when it is done.", false))));
+        put("stalled", on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), st.clone(), None));
+        put("doing", on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), st, Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Hermes is running that turn again. The council carries on when it is done.", false))));
         let lo = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
-        put("doing_ask", on_page(Page::Room, lo.clone(), Some(rv(&lo, 0)), Some(obs(false)), vec![], Some(dg(Target::Ask(rv(&lo, 0).asks[0].seq), "Sent", "Your answer is sent. Waiting for the council.", false))));
+        put("doing_ask", on_page(Page::Field, lo.clone(), Some(rv(&lo, 0)), Some(obs(false)), vec![], Some(dg(Target::Ask(rv(&lo, 0).asks[0].seq), "Sent", "Your answer is sent. Waiting for the council.", false))));
         put("doing_auto", on_page(Page::Observer, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], Some(dg(Target::Autopilot, "Stopped", "The council is quiet.", true))));
         put("list", render(Rail::Ready(groups()), None, Pane::Idle));
         put("mirror", render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![line("You", true, "hi")], omitted: Some(5) }));
