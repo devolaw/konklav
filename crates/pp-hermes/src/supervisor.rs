@@ -142,7 +142,13 @@ mod tests {
 
     /// A stand-in for `hermes serve --port P …`: a websocket server on P that answers every request with `{"result":"pong"}`.
     fn fake_hermes() -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("pp-fake-hermes-{}-{}", std::process::id(), now_secs()));
+        fake_hermes_closing_first(0)
+    }
+
+    /// Like `fake_hermes`, but the first `n` websockets are accepted and then closed before any reply,
+    /// the way Hermes behaves while its gateway runtime is still starting.
+    pub(crate) fn fake_hermes_closing_first(n: u32) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("pp-fake-hermes-{}-{}-{n}", std::process::id(), now_secs()));
         std::fs::create_dir_all(&dir).unwrap();
         let py = dir.join("srv.py");
         std::fs::write(
@@ -150,6 +156,7 @@ mod tests {
             r#"
 import asyncio, sys, json
 port = int(sys.argv[sys.argv.index("--port") + 1])
+closing = [CLOSE_FIRST]
 async def handle(r, w):
     head = b""
     while b"\r\n\r\n" not in head:
@@ -160,6 +167,9 @@ async def handle(r, w):
     key = [l.split(b": ")[1] for l in head.split(b"\r\n") if l.lower().startswith(b"sec-websocket-key")][0]
     acc = base64.b64encode(hashlib.sha1(key + b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11").digest())
     w.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " + acc + b"\r\n\r\n"); await w.drain()
+    if closing[0] > 0:
+        closing[0] -= 1
+        w.write(bytes([0x88, 0x02]) + (4513).to_bytes(2, "big")); await w.drain(); w.close(); return
     while True:
         h = await r.read(2)
         if len(h) < 2: return
@@ -176,7 +186,8 @@ async def main():
     s = await asyncio.start_server(handle, "127.0.0.1", port)
     async with s: await s.serve_forever()
 asyncio.run(main())
-"#,
+"#
+            .replace("CLOSE_FIRST", &n.to_string()),
         )
         .unwrap();
         let sh = dir.join("hermes");
@@ -198,6 +209,16 @@ asyncio.run(main())
 
     fn pid_of(s: &HermesServer) -> u32 {
         s.child_pid().expect("running")
+    }
+
+    #[tokio::test]
+    async fn start_waits_until_room_calls_answer_so_the_first_call_works() {
+        // a cold Hermes: the first websockets are closed while its gateway runtime starts
+        let bin = fake_hermes_closing_first(3);
+        let server = HermesServer::spawn(&bin.to_string_lossy(), None, None).await.expect("ready once calls answer");
+        let client = RpcClient::connect(&server.ws_url()).await.expect("connect right after spawn");
+        assert_eq!(client.call("groups.list", serde_json::json!({}), Duration::from_secs(3)).await.unwrap(), "pong", "first call after start must not see a closed socket");
+        server.kill_now();
     }
 
     #[tokio::test]

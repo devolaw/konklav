@@ -10,6 +10,9 @@ pub enum ServerError {
     NotReady(Duration),
 }
 
+/// How long a start waits for Hermes' gateway runtime to serve room calls after the port opens (see `wait_ready`).
+const GATEWAY_GRACE: Duration = Duration::from_secs(90);
+
 /// An app-owned `hermes serve` with a token we minted (never the Desktop's).
 pub struct HermesServer {
     child: Mutex<Option<Child>>,
@@ -214,15 +217,37 @@ impl HermesServer {
         self.wait_ready(Duration::from_secs(60)).await
     }
 
+    /// Ready = the room calls answer, not just "the port is open". Hermes accepts the socket before its gateway runtime is up
+    /// and closes it (4513 gateway_unavailable) until then, so a first `groups.list` used to fail with `Closed` on a cold start.
+    /// The port must open within `total` (else `NotReady`). Waiting for the room calls is best effort, bounded by
+    /// `GATEWAY_GRACE`: a gateway slower than that (a busy machine, a first start) is NOT a failed start; the supervisor
+    /// reconnects once it serves, exactly as before this wait existed.
     async fn wait_ready(&self, total: Duration) -> Result<(), ServerError> {
         let deadline = tokio::time::Instant::now() + total;
-        while tokio::time::Instant::now() < deadline {
+        loop {
             if tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.is_ok() {
-                return Ok(());
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(ServerError::NotReady(total));
             }
             tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        Err(ServerError::NotReady(total))
+        let grace = tokio::time::Instant::now() + GATEWAY_GRACE;
+        while !self.room_calls_answer().await && tokio::time::Instant::now() < grace {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        Ok(())
+    }
+
+    /// One cheap `groups.list` on a throwaway connection. An error REPLY still proves the gateway is serving.
+    async fn room_calls_answer(&self) -> bool {
+        use crate::rpc::{RpcClient, RpcError};
+        let Ok(probe) = RpcClient::connect(&self.ws_url()).await else { return false };
+        matches!(
+            probe.call("groups.list", serde_json::json!({"limit": 1, "offset": 0}), Duration::from_secs(5)).await,
+            Ok(_) | Err(RpcError::Remote { .. })
+        )
     }
 
     /// Base URL for HTTP routes of the app-owned server (loopback only).

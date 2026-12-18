@@ -2,3 +2,5 @@ target/
 dist/
 .DS_Store
 dist-new/
+design/nous-alt/tools/wk
+design/nous-alt/test.full.js
