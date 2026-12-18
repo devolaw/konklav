@@ -1,4 +1,4 @@
-//! Pure continuation core (no IO). Ported from the Patch Parliament plugin's controller/observer.
+//! Pure continuation core (no IO). Ported from the Konklav plugin's controller/observer.
 pub mod catchup;
 pub mod digest;
 pub mod directive;

@@ -317,7 +317,7 @@ mod tests {
 
     #[tokio::test]
     async fn read_task_maps_found_missing_and_errors_distinctly() {
-        let (base, seen) = serve(vec![], (200, r#"{"task":{"id":"t9","title":"Do X","body":"Patch-Parliament-Link: {}","status":"running","assignee":"forge","result":null,"created_at":12.0}}"#)).await;
+        let (base, seen) = serve(vec![], (200, r#"{"task":{"id":"t9","title":"Do X","body":"Konklav-Link: {}","status":"running","assignee":"forge","result":null,"created_at":12.0}}"#)).await;
         let p = KanbanBoardPort::new(&base, "t", Some("b".into()));
         let t = p.read_task("t9").await.unwrap().unwrap();
         assert_eq!((t.id.as_str(), t.board.as_str(), t.status.as_str(), t.assignee.as_deref()), ("t9", "b", "running", Some("forge")));

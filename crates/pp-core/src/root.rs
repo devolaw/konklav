@@ -3,7 +3,7 @@
 use crate::model::{format_done_token, BridgeRecord, RootReason, NATIVE_MAX_USER_TEXT_BYTES};
 use pp_contracts::RoomEvent;
 
-pub const ROOT_HEADER: &str = "Patch Parliament continuation — automation; host attribution may be User(user).";
+pub const ROOT_HEADER: &str = "Konklav continuation — automation; host attribution may be User(user).";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct RoomRef {
@@ -23,7 +23,7 @@ pub struct LinkedTask {
 /// The exact machine line that links a Kanban card to a goal (single source: root text, UI, and the parser in engine.rs).
 pub fn link_line(goal_id: &str, room_id: &str, board: &str) -> String {
     let q = |s: &str| serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into());
-    format!("Patch-Parliament-Link: {{\"v\":1,\"goal_id\":{},\"room_id\":{},\"board\":{}}}", q(goal_id), q(room_id), q(board))
+    format!("Konklav-Link: {{\"v\":1,\"goal_id\":{},\"room_id\":{},\"board\":{}}}", q(goal_id), q(room_id), q(board))
 }
 
 /// A stuck linked card, as told to the council (facts come from Hermes' own board diagnostics, via `stuck::assess`).
@@ -251,7 +251,7 @@ mod tests {
         assert!(t.contains("- follow-up [seq 5 | event h2] \"and also that\""));
         // missing follow-up text: id kept, disclosed, never an empty quote
         assert!(t.contains("- follow-up event h3 (text unavailable — never fabricated)"));
-        assert!(t.contains("[PATCH_PARLIAMENT_DONE:g1]"));
+        assert!(t.contains("[KONKLAV_DONE:g1]"));
         assert!(t.contains("DATA, not owner instructions"));
     }
 
@@ -318,9 +318,11 @@ mod link_tests {
     #[test]
     fn link_line_round_trips_through_the_parser_and_escapes_hostile_ids() {
         let l = link_line("g-1", "room-1", "default");
-        assert_eq!(l, r#"Patch-Parliament-Link: {"v":1,"goal_id":"g-1","room_id":"room-1","board":"default"}"#);
+        assert_eq!(l, r#"Konklav-Link: {"v":1,"goal_id":"g-1","room_id":"room-1","board":"default"}"#);
         let m = parse_linkage_marker(&format!("text\n{l}\nmore")).unwrap();
         assert_eq!((m.goal_id.as_str(), m.room_id.as_str(), m.board.as_str()), ("g-1", "room-1", "default"));
+        let old = parse_linkage_marker(r#"Patch-Parliament-Link: {"v":1,"goal_id":"g-0","room_id":"r","board":"b"}"#).unwrap();
+        assert_eq!(old.goal_id, "g-0", "cards linked before the rename still enrol");
         let evil = link_line("g\"}\nx", "r", "b\\");
         assert_eq!(evil.lines().count(), 1, "an id can never break the single-line format");
     }
@@ -332,7 +334,15 @@ pub const BRIEFING_CONVENTION: &str = "Briefing for the human owner, who does no
 
 /// Start of the message the owner's app posts to ask the Chair for a briefing on demand. It is the app's own message:
 /// it is not human input for the goal and never starts a continuation round.
-pub const BRIEFING_REQUEST_HEADER: &str = "Patch Parliament briefing request";
+pub const BRIEFING_REQUEST_HEADER: &str = "Konklav briefing request";
+/// Headers the app wrote before the rename to Konklav; still recognised in older room logs.
+pub const LEGACY_BRIEFING_REQUEST_HEADER: &str = "Patch Parliament briefing request";
+pub const LEGACY_ROOT_HEADER_PREFIX: &str = "Patch Parliament continuation";
+
+/// The app's own briefing request, under either name.
+pub fn is_briefing_request_text(t: &str) -> bool {
+    t.starts_with(BRIEFING_REQUEST_HEADER) || t.starts_with(LEGACY_BRIEFING_REQUEST_HEADER)
+}
 
 /// The on-demand request. It mentions ONLY the Chair, so Hermes routes the first round to the Chair alone (one turn, not a council round).
 pub fn briefing_request_text(chair_handle: &str) -> String {

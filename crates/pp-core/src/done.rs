@@ -119,6 +119,7 @@ pub fn evaluate_chair_done(record: &BridgeRecord, events: &[RoomEvent], issued: 
 /// Whole-line exact token. Fenced (``` / ~~~) examples never count.
 pub fn token_exactly_on_own_line(text: &str, goal_id: &str) -> bool {
     let token = crate::model::format_done_token(goal_id);
+    let legacy = format!("{}{goal_id}]", crate::model::LEGACY_DONE_TOKEN_PREFIX);
     let mut in_fence = false;
     for raw in text.split('\n') {
         let line = raw.trim();
@@ -129,7 +130,7 @@ pub fn token_exactly_on_own_line(text: &str, goal_id: &str) -> bool {
         if in_fence {
             continue;
         }
-        if line == token {
+        if line == token || line == legacy {
             return true;
         }
     }
@@ -139,7 +140,7 @@ pub fn token_exactly_on_own_line(text: &str, goal_id: &str) -> bool {
 /// The app's own side request to the Chair (e.g. a briefing request). It is posted as a `message.user` because that is the only
 /// seam Hermes offers, but it is not the owner's input for the goal: it must never become a target, a follow-up or a trigger.
 pub fn is_app_request(e: &RoomEvent) -> bool {
-    e.kind == "message.user" && e.payload.get("text").and_then(|t| t.as_str()).is_some_and(|t| t.starts_with(crate::root::BRIEFING_REQUEST_HEADER))
+    e.kind == "message.user" && e.payload.get("text").and_then(|t| t.as_str()).is_some_and(crate::root::is_briefing_request_text)
 }
 
 /// (latest seq, event id) of genuine human `message.user` events — bridge roots excluded by RECORDED id.
@@ -175,7 +176,7 @@ mod tests {
         let ev = vec![
             user_msg(1, "h1", "do the thing"),
             user_msg(3, "user:root1", "automation root"),
-            member_msg(4, "m4", CHAIR, "user:root1", &format!("done\n[PATCH_PARLIAMENT_DONE:{G}]")),
+            member_msg(4, "m4", CHAIR, "user:root1", &format!("done\n[KONKLAV_DONE:{G}]")),
             settled(5, "m4"),
         ];
         (rec, ev, issued)
@@ -223,7 +224,7 @@ mod tests {
         let rec = record(G, CHAIR);
         let ev = vec![
             user_msg(1, "h1", "do it"),
-            member_msg(2, "m2", CHAIR, "h1", &format!("[PATCH_PARLIAMENT_DONE:{G}]")),
+            member_msg(2, "m2", CHAIR, "h1", &format!("[KONKLAV_DONE:{G}]")),
             settled(3, "m2"),
         ];
         assert_eq!(
@@ -253,12 +254,14 @@ mod tests {
 
     #[test]
     fn token_must_be_whole_line_and_not_fenced_or_inline() {
-        assert!(token_exactly_on_own_line("a\n  [PATCH_PARLIAMENT_DONE:g]  \nb", "g"));
-        assert!(!token_exactly_on_own_line("say [PATCH_PARLIAMENT_DONE:g] now", "g"));
-        assert!(!token_exactly_on_own_line("> [PATCH_PARLIAMENT_DONE:g]", "g"));
-        assert!(!token_exactly_on_own_line("```\n[PATCH_PARLIAMENT_DONE:g]\n```", "g"));
+        assert!(token_exactly_on_own_line("a\n  [KONKLAV_DONE:g]  \nb", "g"));
+        assert!(!token_exactly_on_own_line("say [KONKLAV_DONE:g] now", "g"));
+        assert!(!token_exactly_on_own_line("> [KONKLAV_DONE:g]", "g"));
+        assert!(!token_exactly_on_own_line("```\n[KONKLAV_DONE:g]\n```", "g"));
+        assert!(!token_exactly_on_own_line("[KONKLAV_DONE:other]", "g"));
+        assert!(token_exactly_on_own_line("[PATCH_PARLIAMENT_DONE:g]", "g"), "pre-rename token still accepted");
         assert!(!token_exactly_on_own_line("[PATCH_PARLIAMENT_DONE:other]", "g"));
         // fence closes: a token after the fence counts
-        assert!(token_exactly_on_own_line("~~~\nx\n~~~\n[PATCH_PARLIAMENT_DONE:g]", "g"));
+        assert!(token_exactly_on_own_line("~~~\nx\n~~~\n[KONKLAV_DONE:g]", "g"));
     }
 }

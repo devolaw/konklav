@@ -1,13 +1,13 @@
 ---
 version: 3.0
-name: Patch Parliament — Nous Alt (v3)
+name: Konklav — Nous Alt (v3)
 description: One calm screen per app state. The app changes its own state; the UI draws only the controls valid in that state. Single-pane on phones, rooms + room on desktop.
 platform: Dioxus 0.7 desktop now; same layout works at phone width (container-query driven)
 themes: [dark, light]
 source_of_tokens: hermes-agent apps/shared/src/theme-presets.ts → 'nous-alt'
 ---
 
-# Patch Parliament — Nous Alt, v3
+# Konklav — Nous Alt, v3
 
 v3 = v2 + the compatibility pass in `COMPAT.md` (every behaviour of the current app accounted for). Sections below describe the final design; the state table reflects the app's own `status_line` order.
 

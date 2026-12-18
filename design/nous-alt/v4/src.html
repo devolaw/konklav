@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Patch Parliament — Nous Alt v4</title>
+<title>Konklav — Nous Alt v4</title>
 <style>
 /*FONTS*/
 :root{
@@ -490,7 +490,7 @@ function fixtures(){
     {seq:1,a:'You',user:1,at:'03-11-2026 14:02',text:'Decide whether 0.9.2 ships Friday, and what must be true before it does.'},
     {seq:2,a:'Chair',chair:1,at:'03-11-2026 14:06',verdict:'YELLOW',text:'**YELLOW — not yet.** Notarisation has not run and the rollback plan is missing. Scout, own the rollback plan. Forge, start notarisation.'},
     {seq:3,a:'Scout',at:'03-11-2026 14:19',long:1,words:212,head:'Rollback plan: keep 0.9.1 signed and one click away',text:'Rollback plan: keep 0.9.1 signed and one click away. If the new build fails the launch check on any machine, the updater feed is pointed back at 0.9.1 within five minutes. Steps: 1) freeze the feed, 2) swap the manifest, 3) verify with the smoke command, 4) tell the room. The feed lives behind the signing key so only the Execution Manager can swap it. I recommend we rehearse the swap once before Friday and record the timing here.'},
-    {seq:4,a:'Patch Parliament',user:1,auto:1,at:'03-11-2026 14:31',head:'Round 2 — cards finished, asking the council to continue',text:'Pending linked-work milestones: task t_5ecd3019 completed.'},
+    {seq:4,a:'Konklav',user:1,auto:1,at:'03-11-2026 14:31',head:'Round 2 — cards finished, asking the council to continue',text:'Pending linked-work milestones: task t_5ecd3019 completed.'},
     {seq:5,a:'Forge',at:'03-11-2026 14:48',html:'<p>Notarisation submitted for build <strong>412</strong>. Status:</p><ul><li>card <code>t_5ecd3019</code> running</li><li>Apple usually answers within 20 minutes</li></ul><pre><code>xcrun notarytool log 412 --keychain-profile pp</code></pre><blockquote>Rollback rehearsal still pending.</blockquote><table><tr><th>Step</th><th>State</th></tr><tr><td>Upload</td><td>done</td></tr><tr><td>Staple</td><td>waiting</td></tr></table><p>Docs: <a href="https://developer.apple.com">developer.apple.com</a> and <del>an old plan</del>.</p>'},
     {seq:6,a:'Execution Manager',at:'03-11-2026 15:10',text:'Release notes drafted on card **t_91a0be22**. Waiting on the rollback rehearsal before I tag.'},
     {seq:7,a:'Chair',chair:1,at:'03-11-2026 15:22',verdict:'GREEN',text:'**GREEN — go ahead with the signed build.** Friday stands if notarisation passes and the rollback rehearsal is logged.'},
@@ -772,7 +772,7 @@ function blurb(r){
   return {mirror:'Read-only copy',offline:'Offline',loading:'Loading…',failed:'Could not open',holding:'On hold',trouble:'On hold',needs:plural(r.asks.length,'question')+' for you',stuck:'Waiting on stuck work',roundsfull:'Needs more rounds',fulfilled:'Fulfilled',stopped:'Stopped',paused:'Paused',off:'Observer off',working:'Working',quiet:'Quiet'}[ph];
 }
 function railHTML(c){
-  let b='<nav class="rail"><div class="rhead"><span class="t">'+ic('hemi')+'<span>Patch Parliament</span></span>'+(vis('home.new')?ib('plus','New room',A('new-room',' data-act="newform"'),'sm'):'')+'</div>'+(S.notice&&!S.sel?'<div class="railnotice" style="padding:0 24px">'+noticeHTML()+'</div>':'')+'<ul class="rooms">';
+  let b='<nav class="rail"><div class="rhead"><span class="t">'+ic('hemi')+'<span>Konklav</span></span>'+(vis('home.new')?ib('plus','New room',A('new-room',' data-act="newform"'),'sm'):'')+'</div>'+(S.notice&&!S.sel?'<div class="railnotice" style="padding:0 24px">'+noticeHTML()+'</div>':'')+'<ul class="rooms">';
   for(const r of S.rooms){
     const hot=r.asks.length>0&&!S.banner&&r.kind==='hosted';
     b+='<li class="item" data-act="select" data-id="'+r.id+'"><button class="room'+(S.sel===r.id&&!S.form?' sel':'')+(hot?' hot':'')+'" aria-label="'+esc(r.name+' — '+blurb(r))+'">'+glyph(phase(r,!S.banner),' sm')+'<span class="tx"><span class="nm">'+esc(r.name)+'</span><span class="st">'+blurb(r)+'</span></span>'+(hot?'<span class="badge" aria-hidden="true">'+r.asks.length+'</span>':'')+'</button></li>';
@@ -844,7 +844,7 @@ function roomHTML(c){
   }
   if(r.kind==='hosted'&&(r.pending.length||r.ignored.length)&&S.msg.stalled) h+='<div class="inl"'+A('stalled-msg')+'>'+esc(S.msg.stalled)+'</div>';
   if(vis('room.ignored')) h+='<div class="mut"'+A('ignored-note')+'>Carrying on without '+plural(r.ignored.length,'stalled turn')+' that Hermes still lists. '+btn('hold','Hold for it again',A('unignore',' data-act="unignore" data-id="'+r.ignored[0]+'"'),'sm')+'</div>';
-  if(vis('room.owner')) h+='<section class="alert dash"'+A('owner-unverified')+'>'+head('lock','Decisions are held','dash')+'<h3>Another Patch Parliament process may own decisions.</h3>'+why('This app only reads this room until that is sorted out. Nothing will be sent automatically.')+'</section>';
+  if(vis('room.owner')) h+='<section class="alert dash"'+A('owner-unverified')+'>'+head('lock','Decisions are held','dash')+'<h3>Another Konklav process may own decisions.</h3>'+why('This app only reads this room until that is sorted out. Nothing will be sent automatically.')+'</section>';
   if(vis('room.trouble')){
     h+='<section class="alert dash"'+A('member-trouble')+'>'+head('user-off','Members having trouble','dash');
     if(r.troubleHeld) h+=why('The app has stopped starting new rounds, because another round would only fail again for the same reason. Discussion in the room is not affected.','trouble-held');
@@ -965,7 +965,7 @@ function observerHTML(c){
   if(r.saveUncertain) facts.push(['State file','last save failed — decisions held until it succeeds']);
   const oc=r.outstanding&&({refused:'Continuation root '+r.outstanding.id+' is prepared but NOT sent (sends are off).',accepted:'Continuation root '+r.outstanding.id+' was sent; its episode is the one being waited on.',unknown:'Continuation root '+r.outstanding.id+': send unconfirmed — appends are held.',pending:'Continuation root '+r.outstanding.id+': sending…',superseded:'Continuation root '+r.outstanding.id+' was superseded.'}[r.outstanding.outcome]);
   let d='<details class="disc"'+A('observer-details')+'><summary><span class="lead">'+ic('list')+'<span>Details</span></span>'+ic('chev','chev')+'</summary><div class="rows"><div class="kv">'
-    +'<div><span class="k">'+ic('lock','s')+'Ownership</span><span>'+(r.ownership==='process'?'This app is the decision owner for this data directory.':'Another Patch Parliament process may own decisions — this app only reads.')+'</span></div>'
+    +'<div><span class="k">'+ic('lock','s')+'Ownership</span><span>'+(r.ownership==='process'?'This app is the decision owner for this data directory.':'Another Konklav process may own decisions — this app only reads.')+'</span></div>'
     +'<div><span class="k">'+ic('pulse','s')+'Activity</span><span>'+esc(act)+'</span></div>'
     +(r.target?'<div><span class="k">'+ic('target','s')+'Bound request</span><span>'+esc(r.target)+(r.followups?' + '+r.followups+' later message(s)':'')+'</span></div>':'')
     +(oc?'<div><span class="k">'+ic('send','s')+'Root</span><span>'+esc(oc)+'</span></div>':'')
@@ -974,7 +974,7 @@ function observerHTML(c){
     +'</div>'+r.attention.map(a=>'<div class="note">'+esc(a)+'</div>').join('')+'</div></details>';
   if(vis('obs.cards')){
     d+='<details class="disc"'+A('cards-drawer')+'><summary><span class="lead">'+ic('card')+'<span>Linked cards · '+r.cards.length+'</span>'+(r.cards.length?pips(r):'')+'</span>'+ic('chev','chev')+'</summary><div class="rows">'+(r.cards.length?r.cards.map(x=>'<div class="drow obs-card">'+ic('card','s')+' <b class="mono">'+x.id+'</b> — '+(x.status?esc(x.title)+' <span class="chip dash">'+x.status+'</span>':'<span class="mut">unreadable right now</span>')+'</div>').join(''):'<p class="mut">None yet.</p>');
-    if(vis('obs.link')) d+='<div class="lbl" style="margin-top:20px">'+ic('link','s')+' Link line</div><div class="code"'+A('link-marker')+'>Patch-Parliament-Link: {"v":1,"goal":"g-31c","room":"'+r.id+'","board":"'+esc(r.board)+'"}</div><p class="mut small">Put this line in a Kanban card’s body to link the card to this goal; the card then appears here and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board.</p>';
+    if(vis('obs.link')) d+='<div class="lbl" style="margin-top:20px">'+ic('link','s')+' Link line</div><div class="code"'+A('link-marker')+'>Konklav-Link: {"v":1,"goal":"g-31c","room":"'+r.id+'","board":"'+esc(r.board)+'"}</div><p class="mut small">Put this line in a Kanban card’s body to link the card to this goal; the card then appears here and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board.</p>';
     if(vis('obs.adopt')){
       d+='<div class="field" style="margin-top:18px"><span class="k">Adopt a card</span><input type="text" id="adopt-id"'+A('adopt-id')+' placeholder="t_5ecd3019" value="'+esc(S.adopt||'')+'"></div><div id="adopt-slot">'+(S.adopt&&S.adopt.trim()?btn('plus','Track this card',A('adopt',' data-act="adopt"')):'')+'</div><p class="mut small">Cards without the link line (made before arming, or by an agent that ignored it) are invisible to the app. Adopting one starts tracking it. The card itself is never edited.</p>'
         +r.mentionedCards.map(id=>'<div class="drow">Named in the room: <b class="mono">'+id+'</b> '+ib('plus','Track',' data-act="adopt" data-id="'+id+'"','sm')+'</div>').join('');

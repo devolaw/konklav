@@ -1152,12 +1152,13 @@ pub struct LinkageMarker {
     pub board: String,
 }
 
-/// Exact machine line `Patch-Parliament-Link: {"v":1,...}` (NOT authority). First match only.
+/// Exact machine line `Konklav-Link: {"v":1,...}` (NOT authority). First match only.
+/// The pre-rename `Patch-Parliament-Link:` form is still read, so cards linked before the rename keep working.
 pub fn parse_linkage_marker(body: &str) -> Option<LinkageMarker> {
     use regex::Regex;
     use std::sync::OnceLock;
     static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"(?m)^Patch-Parliament-Link:\s*(\{.*\})\s*$").unwrap());
+    let re = RE.get_or_init(|| Regex::new(r"(?m)^(?:Konklav|Patch-Parliament)-Link:\s*(\{.*\})\s*$").unwrap());
     let cap = re.captures(body)?;
     let v: Value = serde_json::from_str(cap.get(1)?.as_str()).ok()?;
     if v.get("v") != Some(&Value::from(1)) {

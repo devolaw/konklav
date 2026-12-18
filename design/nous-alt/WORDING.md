@@ -1,4 +1,4 @@
-# Patch Parliament — plain-words plan (v8 proposal)
+# Konklav — plain-words plan (v8 proposal)
 
 Goal: every word on screen is understandable by a 9-year-old. Nothing here changes behaviour, ids or layout; it changes words, and removes explanation text that only exists because the old words were unclear.
 

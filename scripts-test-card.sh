@@ -11,13 +11,13 @@ set -euo pipefail
 BOARD="${PP_BOARD:-default}"
 case "${1:-}" in
   create)
-    LINE="$(pbpaste | tr -d '\r' | grep -m1 '^Patch-Parliament-Link: {' || true)"
+    LINE="$(pbpaste | tr -d '\r' | grep -m1 '^Konklav-Link: {' || true)"
     if [ -z "$LINE" ]; then
-      echo "Clipboard does not contain a 'Patch-Parliament-Link: {...}' line. Arm the room with a board first, click the Link line, Cmd+C." >&2
+      echo "Clipboard does not contain a 'Konklav-Link: {...}' line. Arm the room with a board first, click the Link line, Cmd+C." >&2
       exit 1
     fi
     echo "using: $LINE" >&2
-    printf 'Manual Patch Parliament test card (unassigned; safe to archive).\n\n%s\n' "$LINE" |
+    printf 'Manual Konklav test card (unassigned; safe to archive).\n\n%s\n' "$LINE" |
       hermes kanban --board "$BOARD" create "PP manual test card (safe to archive)" --body-file - --json |
       python3 -c "import sys,json; d=json.load(sys.stdin); print(d.get('id') or d)"
     ;;

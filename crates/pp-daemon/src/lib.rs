@@ -1,4 +1,4 @@
-//! Resident side of Patch Parliament: durable state, single-owner lock, observation service.
+//! Resident side of Konklav: durable state, single-owner lock, observation service.
 pub mod filestore;
 pub mod clock;
 pub mod config;

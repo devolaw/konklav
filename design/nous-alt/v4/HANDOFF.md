@@ -1,4 +1,4 @@
-# Handoff — Patch Parliament Nous Alt v4 (v3 + graphics; see DESIGN.md "v4")
+# Handoff — Konklav Nous Alt v4 (v3 + graphics; see DESIGN.md "v4")
 
 Prototype: `index.html` (single file, offline). Deep links: `index.html#needs,light,phone,sim` (any of the 50 named states in `JUMP`, theme, phone-width frame, open the Sim drawer). Source `src.html`; `./build.sh` inlines the font.
 Earlier versions: `v1/`, `v2/`. Compatibility evidence: `COMPAT.md`. No file under `crates/` was changed.

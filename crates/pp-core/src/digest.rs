@@ -111,7 +111,7 @@ impl Digest {
 
 /// The app's on-demand request to the Chair (a `message.user` that is neither the owner's input nor a continuation round).
 pub fn is_briefing_request(l: &DLine) -> bool {
-    l.is_user && l.text.starts_with(crate::root::BRIEFING_REQUEST_HEADER)
+    l.is_user && crate::root::is_briefing_request_text(&l.text)
 }
 
 /// A status briefing the Chair wrote with the `Briefing:` convention. Display-only: the owner is never asked to act on it.
@@ -190,9 +190,9 @@ pub fn parse_briefing(text: &str) -> Option<(String, Vec<(String, String)>)> {
 }
 
 pub fn is_auto_round(l: &DLine) -> bool {
-    l.is_user && l.text.starts_with(ROOT_HEADER_PREFIX)
+    l.is_user && (l.text.starts_with(ROOT_HEADER_PREFIX) || l.text.starts_with(crate::root::LEGACY_ROOT_HEADER_PREFIX))
 }
-const ROOT_HEADER_PREFIX: &str = "Patch Parliament continuation";
+const ROOT_HEADER_PREFIX: &str = "Konklav continuation";
 
 /// `@handle` tokens, same shape Hermes scans.
 fn mentions_owner(text: &str) -> bool {
@@ -829,7 +829,7 @@ mod tests {
     fn the_sent_log_recovers_reason_cards_and_how_the_council_answered() {
         use crate::model::RootReason::*;
         let root = |reason: crate::model::RootReason, cards: &[&str]| {
-            let mut t = String::from("Patch Parliament continuation — automation; host attribution may be User(user).\nGoal: g.\n\n");
+            let mut t = String::from("Konklav continuation — automation; host attribution may be User(user).\nGoal: g.\n\n");
             if !cards.is_empty() {
                 t.push_str("Pending linked-work milestones (coalesced into this one root):\n");
                 for c in cards {
@@ -866,7 +866,7 @@ mod tests {
         for reason in [EpisodeSettledDecision, EpisodeBoundedContinuation, BoardResult, Combined] {
             assert_eq!(reason_of(&root(reason, &[])), Some(reason), "{reason:?} must round-trip through the real root text");
         }
-        assert_eq!(reason_of("Patch Parliament continuation — something else"), None);
+        assert_eq!(reason_of("Konklav continuation — something else"), None);
     }
 
     #[test]

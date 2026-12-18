@@ -2,7 +2,7 @@
 # Build a macOS .app bundle (ad-hoc signed) from the release binary. Usage: ./scripts-bundle.sh [outdir]
 set -euo pipefail
 cd "$(dirname "$0")"
-OUT="${1:-dist}"; APP="$OUT/Patch Parliament.app"
+OUT="${1:-dist}"; APP="$OUT/Konklav.app"
 VERSION=$(cargo metadata --no-deps --format-version 1 | python3 -c "import sys,json;print(next(p['version'] for p in json.load(sys.stdin)['packages'] if p['name']=='pp-app'))")
 # Always build into this repo's own target dir: a CARGO_TARGET_DIR left in the shell would build elsewhere and the next line would bundle a STALE binary.
 unset CARGO_TARGET_DIR
@@ -33,9 +33,9 @@ cat > "$APP/Contents/Info.plist" <<PL
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleName</key><string>Patch Parliament</string>
-<key>CFBundleDisplayName</key><string>Patch Parliament</string>
-<key>CFBundleIdentifier</key><string>com.patchparliament.app</string>
+<key>CFBundleName</key><string>Konklav</string>
+<key>CFBundleDisplayName</key><string>Konklav</string>
+<key>CFBundleIdentifier</key><string>com.konklav.app</string>
 <key>CFBundleExecutable</key><string>pp-app</string>
 <key>CFBundleIconFile</key><string>pp</string>
 <key>CFBundlePackageType</key><string>APPL</string>

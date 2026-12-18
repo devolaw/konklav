@@ -6,7 +6,7 @@ Hermes exposes no send seam for it), so the owner chose: create a hosted twin.
 
 - Created (one `groups.create`, idempotent): room `pp-throwaway-hosted`, "Patch Parliament Throwaway (hosted)",
   members `m-chair` (profile forge, handle chair), `m-scout` (scout), `m-scribe` (scribe) — all qwen3.8-flash.
-- Allowlisted in `~/Library/Application Support/PatchParliament/config.json` via `pp-app --allow-sends pp-throwaway-hosted`.
+- Allowlisted in `~/Library/Application Support/Konklav/config.json` via `pp-app --allow-sends pp-throwaway-hosted`.
 
 ## What is enabled
 - **Send gate = owner allowlist** (`config.json`, default empty, corrupt ⇒ empty). One gate for everything that posts:

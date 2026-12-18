@@ -1,4 +1,4 @@
-# Patch Parliament App (standalone, Rust)
+# Konklav (standalone, Rust)
 
 Standalone Rust app (Dioxus 0.7 desktop UI + tokio core) that connects to Hermes through its own `hermes serve`.
 Separate from the Desktop plugin in `../patch-parliament`.

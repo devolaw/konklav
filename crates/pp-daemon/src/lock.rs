@@ -6,7 +6,7 @@ use std::path::Path;
 
 #[derive(Debug, thiserror::Error)]
 pub enum LockError {
-    #[error("another Patch Parliament process owns this data directory (pid {0})")]
+    #[error("another Konklav process owns this data directory (pid {0})")]
     Held(String),
     #[error("lock io: {0}")]
     Io(#[from] std::io::Error),

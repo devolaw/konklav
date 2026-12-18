@@ -2,7 +2,7 @@
 //! (`pp-app --install-autostart`); nothing in the app installs it on its own.
 use std::path::{Path, PathBuf};
 
-pub const LABEL: &str = "com.patchparliament.app";
+pub const LABEL: &str = "com.konklav.app";
 
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")

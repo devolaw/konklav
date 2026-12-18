@@ -139,7 +139,7 @@ fn App() -> Element {
                 if !pp_daemon::config::load(&data_dir()).config.notifications {
                     continue;
                 }
-                let _ = tokio::task::spawn_blocking(|| notifier::show("Patch Parliament", "Hermes had stopped and was restarted. Nothing was lost.")).await;
+                let _ = tokio::task::spawn_blocking(|| notifier::show("Konklav", "Hermes had stopped and was restarted. Nothing was lost.")).await;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
@@ -238,7 +238,7 @@ fn App() -> Element {
     // Tray: closing the window only hides it, so the app and its observers keep running.
     let window = use_window();
     let show_id = use_hook(|| {
-        let show = MenuItem::new("Show Patch Parliament", true, None);
+        let show = MenuItem::new("Show Konklav", true, None);
         let quit = MenuItem::new("Quit", true, None);
         let menu = Menu::new();
         let _ = menu.append_items(&[&show, &quit]);
@@ -920,7 +920,7 @@ fn main() {
         std::process::exit(code);
     }
     if args.iter().any(|a| a == "--notify-test") {
-        match notifier::show("Patch Parliament — test", "If you can read this, notifications work.") {
+        match notifier::show("Konklav — test", "If you can read this, notifications work.") {
             Ok(()) => println!("notification sent via osascript (check the top-right of your screen / Notification Centre)"),
             Err(e) => {
                 eprintln!("notification failed: {e}");
@@ -1052,10 +1052,10 @@ fn main() {
     if let Err((pid, why)) = claim_instance() {
         if pid.is_some() {
             let raised = instance::ping_existing();
-            eprintln!("Patch Parliament is already running ({why}); {} Not starting a second copy.", if raised { "asked it to show its window." } else { "could not reach its window." });
+            eprintln!("Konklav is already running ({why}); {} Not starting a second copy.", if raised { "asked it to show its window." } else { "could not reach its window." });
             std::process::exit(0);
         }
-        eprintln!("Patch Parliament could not take its instance lock: {why}");
+        eprintln!("Konklav could not take its instance lock: {why}");
         std::process::exit(1);
     }
     instance::listen();
@@ -1066,7 +1066,7 @@ fn main() {
                 .with_close_behaviour(WindowCloseBehaviour::WindowHides)
                 .with_window(
                     dioxus::desktop::WindowBuilder::new()
-                        .with_title("Patch Parliament")
+                        .with_title("Konklav")
                         .with_visible(!background)
                         .with_inner_size(dioxus::desktop::LogicalSize::new(1100.0, 760.0)),
                 ),
@@ -1105,7 +1105,7 @@ async fn m4_live(room: &str) -> i32 {
         eprintln!("REFUSED: sends not enabled or not the owner");
         return 3;
     }
-    let request = "Patch Parliament M4 test. Each of you: reply in ONE short sentence saying who you are and what you would check first before declaring this test room healthy. Chair: after the continuation question arrives, declare completion with the exact token line it asks for.";
+    let request = "Konklav M4 test. Each of you: reply in ONE short sentence saying who you are and what you would check first before declaring this test room healthy. Chair: after the continuation question arrives, declare completion with the exact token line it asks for.";
     let id = format!("pp-compose-{}", SystemClock.uuid());
     match h.compose(&id, request).await {
         Ok(ComposeOutcome::Sent(a)) => log(&format!("composed human request: event {} seq {}", a.event_id, a.seq)),
@@ -1206,7 +1206,7 @@ async fn m5_live(room: &str, board: &str) -> i32 {
         eprintln!("REFUSED: sends not enabled or not the owner");
         return 3;
     }
-    let request = "Patch Parliament board test. Each member: reply in ONE short sentence on what you would verify first. Chair: a Kanban card with the result of a check is on its way. Do NOT declare this finished until the card result has been given to you in a later message.";
+    let request = "Konklav board test. Each member: reply in ONE short sentence on what you would verify first. Chair: a Kanban card with the result of a check is on its way. Do NOT declare this finished until the card result has been given to you in a later message.";
     let id = format!("pp-compose-{}", SystemClock.uuid());
     match h.compose(&id, request).await {
         Ok(ComposeOutcome::Sent(a)) => log(&format!("composed request seq {}", a.seq)),
@@ -1224,7 +1224,7 @@ async fn m5_live(room: &str, board: &str) -> i32 {
         return 1;
     };
     log(&format!("board={:?}  link line: {marker}", s.board));
-    let body = format!("Owner-approved live test card for Patch Parliament (unassigned; nothing should run it).\n\n{marker}\n");
+    let body = format!("Owner-approved live test card for Konklav (unassigned; nothing should run it).\n\n{marker}\n");
     let created = match kanban_cli(&["--board", board, "create", "PP live test card (safe to archive)", "--body-file", "-", "--json"], Some(&body)) {
         Ok(o) => o,
         Err(e) => {
@@ -1395,7 +1395,7 @@ try {{
   }}
   report('writing is shown as ON (allowlisted): the compose box is there', await until(() => $('#compose')), $('#compose') ? 'compose box present' : 'compose box missing');
   report('Send is not drawn while the draft is empty', !$('#send'), '');
-  type($('#compose'), 'Patch Parliament UI self-test: please reply with one short word.');
+  type($('#compose'), 'Konklav UI self-test: please reply with one short word.');
   const enabled = await until(() => $('#send'));
   report('typing makes Send appear', enabled, '');
   $('#send').click();
@@ -1605,7 +1605,7 @@ async fn m6_live(room: &str, board: &str) -> i32 {
     }
     let before_ids = board_task_ids(board);
     log(&format!("board has {} tasks before the test", before_ids.len()));
-    let request = "Patch Parliament multi-card test. Each member: reply in ONE short sentence on what you would verify first. Do NOT create any Kanban cards for this test; the owner creates them. Chair: do not declare completion until told so.";
+    let request = "Konklav multi-card test. Each member: reply in ONE short sentence on what you would verify first. Do NOT create any Kanban cards for this test; the owner creates them. Chair: do not declare completion until told so.";
     let id = format!("pp-compose-{}", SystemClock.uuid());
     if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
         eprintln!("compose failed");
@@ -1624,7 +1624,7 @@ async fn m6_live(room: &str, board: &str) -> i32 {
         tokio::time::sleep(Duration::from_secs(4)).await;
         let s = h.snapshot();
         let user_roots = |lines: &[pp_contracts::Line]| -> Vec<String> {
-            lines.iter().filter(|l| l.is_user && l.text.starts_with("Patch Parliament continuation")).map(|l| l.text.clone()).collect()
+            lines.iter().filter(|l| l.is_user && l.text.starts_with("Konklav continuation")).map(|l| l.text.clone()).collect()
         };
         let lines = load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l).unwrap_or_default();
         root_texts = user_roots(&lines);
@@ -1633,7 +1633,7 @@ async fn m6_live(room: &str, board: &str) -> i32 {
         roots = fresh.len();
         match phase {
             0 if roots >= 1 => {
-                let link_line = fresh[0].lines().find(|l| l.starts_with("Patch-Parliament-Link:")).unwrap_or("").to_string();
+                let link_line = fresh[0].lines().find(|l| l.starts_with("Konklav-Link:")).unwrap_or("").to_string();
                 log(&format!("root #1 posted; link line inside it: {}", if link_line.is_empty() { "MISSING".into() } else { link_line.clone() }));
                 if link_line.is_empty() {
                     verdict = "no_link_line_in_root";
@@ -1691,7 +1691,7 @@ async fn m6_live(room: &str, board: &str) -> i32 {
     // evidence from the room: which results does each root name?
     let goal = h.snapshot().goal_id.unwrap_or_default();
     let lines = load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l).unwrap_or_default();
-    let fresh: Vec<String> = lines.iter().filter(|l| l.is_user && l.text.starts_with("Patch Parliament continuation") && l.text.contains(&goal)).map(|l| l.text.clone()).collect();
+    let fresh: Vec<String> = lines.iter().filter(|l| l.is_user && l.text.starts_with("Konklav continuation") && l.text.contains(&goal)).map(|l| l.text.clone()).collect();
     let _ = root_texts;
     let mut ok = verdict == "three_roots" && fresh.len() == 3 && cards.len() == 3;
     for (i, t) in fresh.iter().enumerate() {
@@ -1780,7 +1780,7 @@ async fn m7_live(room: &str, board: &str) -> i32 {
         return 3;
     }
     let id = format!("pp-compose-{}", SystemClock.uuid());
-    let request = "Patch Parliament round-limit test. Each member: reply in ONE short sentence. Chair: do not declare completion.";
+    let request = "Konklav round-limit test. Each member: reply in ONE short sentence. Chair: do not declare completion.";
     if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
         eprintln!("compose failed");
         return 1;
@@ -1789,7 +1789,7 @@ async fn m7_live(room: &str, board: &str) -> i32 {
     log("armed with a limit of 1 round");
     let goal = h.snapshot().goal_id.unwrap_or_default();
     let roots = |goal: String| async move {
-        load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l.into_iter().filter(|x| x.is_user && x.text.starts_with("Patch Parliament continuation") && x.text.contains(&goal)).map(|x| x.text).collect::<Vec<_>>()).unwrap_or_default()
+        load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l.into_iter().filter(|x| x.is_user && x.text.starts_with("Konklav continuation") && x.text.contains(&goal)).map(|x| x.text).collect::<Vec<_>>()).unwrap_or_default()
     };
     let mut card: Option<String> = None;
     let mut verdict = "timeout";
@@ -1803,7 +1803,7 @@ async fn m7_live(room: &str, board: &str) -> i32 {
         let rs = roots(goal.clone()).await;
         let s = h.snapshot();
         if card.is_none() && !rs.is_empty() {
-            let line = rs[0].lines().find(|l| l.starts_with("Patch-Parliament-Link:")).unwrap_or("").to_string();
+            let line = rs[0].lines().find(|l| l.starts_with("Konklav-Link:")).unwrap_or("").to_string();
             log(&format!("root #1 posted (link line present: {})", !line.is_empty()));
             let body = format!("Owner-approved live test card (unassigned).\n\n{line}\n");
             let made = kanban_cli(&["--board", board, "create", "PP round-limit card (safe to archive)", "--body-file", "-", "--json"], Some(&body)).ok();
@@ -1899,7 +1899,7 @@ async fn m8_live(room: &str, board: &str, real_card: Option<String>) -> i32 {
         log(&format!("real card is done with a completed event: {real_ok}"));
     }
     let id = format!("pp-compose-{}", SystemClock.uuid());
-    let request = "Patch Parliament adopt-card test. Each member: reply in ONE short sentence. Do NOT create Kanban cards. Chair: do not declare completion.";
+    let request = "Konklav adopt-card test. Each member: reply in ONE short sentence. Do NOT create Kanban cards. Chair: do not declare completion.";
     if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
         eprintln!("compose failed");
         return 1;
@@ -1908,7 +1908,7 @@ async fn m8_live(room: &str, board: &str, real_card: Option<String>) -> i32 {
     log("armed");
     let goal = h.snapshot().goal_id.unwrap_or_default();
     let roots = |goal: String| async move {
-        load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l.into_iter().filter(|x| x.is_user && x.text.starts_with("Patch Parliament continuation") && x.text.contains(&goal)).map(|x| x.text).collect::<Vec<_>>()).unwrap_or_default()
+        load_transcript(format!("hosted:{room}")).await.map(|(l, _)| l.into_iter().filter(|x| x.is_user && x.text.starts_with("Konklav continuation") && x.text.contains(&goal)).map(|x| x.text).collect::<Vec<_>>()).unwrap_or_default()
     };
     // wait for root #1
     while t0.elapsed() < Duration::from_secs(300) && roots(goal.clone()).await.is_empty() {
@@ -1950,7 +1950,7 @@ async fn m8_live(room: &str, board: &str, real_card: Option<String>) -> i32 {
     let _ = h.pause().await;
     let stop = h.stop(&format!("pp-stop-{}", SystemClock.uuid())).await;
     let body_after = kanban_cli(&["--board", board, "show", &card], None).unwrap_or_default();
-    let untouched = !body_after.contains("Patch-Parliament-Link");
+    let untouched = !body_after.contains("Konklav-Link");
     log(&format!("card body still has no link line (never edited): {untouched}; stop={:?}", stop.ok()));
     match kanban_cli(&["--board", board, "archive", &card], None) {
         Ok(o) => log(&format!("archived {card}: {}", o.trim())),
@@ -2006,7 +2006,7 @@ async fn m9_live(room: &str) -> i32 {
     let members: Vec<(String, String)> = r.members.iter().map(|m| (m.member_id.clone().unwrap_or_default(), m.handle.clone().unwrap_or_default())).collect();
     log(&format!("members: {members:?}"));
     let Some((first_id, first_handle)) = members.first().cloned() else { return 1 };
-    let request = format!("Patch Parliament routing test. @{first_handle} please answer in ONE short sentence; nobody creates Kanban cards; Chair: do not declare completion.");
+    let request = format!("Konklav routing test. @{first_handle} please answer in ONE short sentence; nobody creates Kanban cards; Chair: do not declare completion.");
     let id = format!("pp-compose-{}", SystemClock.uuid());
     let Ok(ComposeOutcome::Sent(ack)) = h.compose(&id, &request).await else {
         eprintln!("compose failed");
@@ -2043,7 +2043,7 @@ async fn m9_live(room: &str) -> i32 {
         while t.elapsed() < Duration::from_secs(420) {
             tokio::time::sleep(Duration::from_secs(4)).await;
             if let Ok(p) = b.client.groups_log(room, base, 200).await {
-                if let Some(e) = p.events.iter().find(|e| e.kind == "message.user" && e.text().is_some_and(|t| t.starts_with("Patch Parliament continuation") && t.contains(&goal))) {
+                if let Some(e) = p.events.iter().find(|e| e.kind == "message.user" && e.text().is_some_and(|t| t.starts_with("Konklav continuation") && t.contains(&goal))) {
                     return Some((e.event_id.clone(), e.text().unwrap_or("").to_string()));
                 }
             }
@@ -2165,7 +2165,7 @@ async fn m10_live(room: &str) -> i32 {
     }
     let base = b.client.groups_list().await.ok().and_then(|rs| rs.into_iter().find(|r| r.room_id == room)).and_then(|r| r.latest_seq).unwrap_or(0);
     log(&format!("reply-style convention in rounds: {}", if want_convention { "ON" } else { "OFF" }));
-    let request = "Patch Parliament reply-style test. We must choose between plan A (ship Friday) and plan B (wait for the audit). Only the human owner can choose. Each member: at most three sentences. Chair: ask the owner to choose and do not declare completion.";
+    let request = "Konklav reply-style test. We must choose between plan A (ship Friday) and plan B (wait for the audit). Only the human owner can choose. Each member: at most three sentences. Chair: ask the owner to choose and do not declare completion.";
     let id = format!("pp-compose-{}", SystemClock.uuid());
     if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
         eprintln!("compose failed");
@@ -2189,7 +2189,7 @@ async fn m10_live(room: &str) -> i32 {
     let mut round_text: Option<String> = None;
     while t0.elapsed() < Duration::from_secs(420) {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        round_text = fetch().await.into_iter().find(|l| l.is_user && l.text.starts_with("Patch Parliament continuation")).map(|l| l.text);
+        round_text = fetch().await.into_iter().find(|l| l.is_user && l.text.starts_with("Konklav continuation")).map(|l| l.text);
         if round_text.is_some() {
             break;
         }
@@ -2264,7 +2264,7 @@ async fn m11_live(room: &str, fault: &str) -> i32 {
         return 3;
     }
     let base = b.client.groups_list().await.ok().and_then(|rs| rs.into_iter().find(|r| r.room_id == room)).and_then(|r| r.latest_seq).unwrap_or(0);
-    let request = "Patch Parliament fault test. Each member: ONE short sentence. Nobody creates Kanban cards. Chair: do not declare completion.";
+    let request = "Konklav fault test. Each member: ONE short sentence. Nobody creates Kanban cards. Chair: do not declare completion.";
     let id = format!("pp-compose-{}", SystemClock.uuid());
     if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
         eprintln!("compose failed");
@@ -2281,7 +2281,7 @@ async fn m11_live(room: &str, fault: &str) -> i32 {
         for _ in 0..10 {
             let Ok(p) = b.client.groups_log(room, since, 200).await else { return None };
             for e in &p.events {
-                if e.kind == "message.user" && e.text().is_some_and(|t| t.starts_with("Patch Parliament continuation")) {
+                if e.kind == "message.user" && e.text().is_some_and(|t| t.starts_with("Konklav continuation")) {
                     roots.push((e.seq, e.text().unwrap_or("").to_string()));
                 }
                 if e.kind == "message.member" {
@@ -2489,7 +2489,7 @@ async fn m12_live(room: &str) -> i32 {
     let native = || async {
         b.client.call("groups.state", serde_json::json!({"room_id": room}), Duration::from_secs(10)).await.ok().and_then(|v| v.get("driver_status").cloned())
     };
-    let request = "Patch Parliament stalled-turn test. Each member: write TWO paragraphs about the history of tea, then one short sentence. Nobody creates Kanban cards. Chair: do not declare completion.";
+    let request = "Konklav stalled-turn test. Each member: write TWO paragraphs about the history of tea, then one short sentence. Nobody creates Kanban cards. Chair: do not declare completion.";
     let id = format!("pp-compose-{}", SystemClock.uuid());
     if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
         eprintln!("compose failed");
@@ -2642,7 +2642,7 @@ async fn m13_live(room: &str) -> i32 {
         all
     };
     // ---- Phase A
-    let request = "Patch Parliament briefing test. Each member: write ONE short sentence about the history of tea. Nobody creates Kanban cards. Chair: do not declare completion.";
+    let request = "Konklav briefing test. Each member: write ONE short sentence about the history of tea. Nobody creates Kanban cards. Chair: do not declare completion.";
     let id = format!("pp-compose-{}", SystemClock.uuid());
     if !matches!(h.compose(&id, request).await, Ok(ComposeOutcome::Sent(_))) {
         eprintln!("compose failed");
@@ -2653,7 +2653,7 @@ async fn m13_live(room: &str) -> i32 {
     let mut round: Option<String> = None;
     while t0.elapsed() < Duration::from_secs(300) {
         tokio::time::sleep(Duration::from_secs(5)).await;
-        round = fetch().await.into_iter().find(|l| l.is_user && l.text.starts_with("Patch Parliament continuation")).map(|l| l.text);
+        round = fetch().await.into_iter().find(|l| l.is_user && l.text.starts_with("Konklav continuation")).map(|l| l.text);
         if round.is_some() {
             break;
         }

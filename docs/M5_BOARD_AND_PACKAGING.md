@@ -11,7 +11,7 @@ minted for its own server (`X-Hermes-Session-Token` header for HTTP, `?token=` f
 - Unconfigured port (`configured()==false`) ⇒ runner behaves exactly as with no board. Arm selects the board slug
   (`BoardPort::select_board`); the slug is persisted in the record and restored on restart.
 - UI: Board picker beside the Chair picker; the panel shows the goal's **link line**
-  (`Patch-Parliament-Link: {"v":1,"goal_id":…,"room_id":…,"board":…}`, selectable) to paste into a card body, and the linked
+  (`Konklav-Link: {"v":1,"goal_id":…,"room_id":…,"board":…}`, selectable) to paste into a card body, and the linked
   cards with live status (read-only; unreadable cards are labelled as such). Card text is escaped.
 - Cards only enrol when their body carries this goal's link line (tested: an unrelated card is never enrolled or shown).
 
@@ -21,12 +21,12 @@ GUI launches (Finder, LaunchAgent) have no shell PATH. `locate::resolve_hermes_b
 Failure message lists every path tried. Verified with `env -i PATH=/usr/bin:/bin` (smoke passes).
 
 ## Bundle
-`./scripts-bundle.sh [outdir]` → `dist/Patch Parliament.app` (release binary, generated .icns, Info.plist `com.patchparliament.app`,
+`./scripts-bundle.sh [outdir]` → `dist/Konklav.app` (release binary, generated .icns, Info.plist `com.konklav.app`,
 ad-hoc codesign; `codesign --verify --deep --strict` passes). Ad-hoc signed ⇒ not notarized: first open from Finder may need
 right-click → Open. `dist/` is git-ignored.
 
 ## Autostart (explicit owner action only)
-`pp-app --install-autostart` writes `~/Library/LaunchAgents/com.patchparliament.app.plist` (RunAtLoad, `--background` ⇒ window
+`pp-app --install-autostart` writes `~/Library/LaunchAgents/com.konklav.app.plist` (RunAtLoad, `--background` ⇒ window
 starts hidden, tray + observer run), pointing at the executable you ran it from — run it from the bundle in its final location.
 `--remove-autostart` deletes it. It does not call `launchctl`; it takes effect at next login. Tested only against a throwaway
 `PP_LAUNCH_AGENTS_DIR`; **nothing was installed into your real LaunchAgents.**
@@ -63,7 +63,7 @@ Observed, not a bug: the board-result root is deliberately deferred until the ro
   18 steps: rail → observer panel → compose box/Stop only for allowlisted rooms → Send disabled when empty → typing enables →
   Send posts ("Sent.", draft cleared, message appears in transcript) → board picker lists boards and sticks → Chair default →
   Arm (board in link line) → Check now → Pause → re-Arm → native Stop (disarms).
-  Result: 18/18 PASS from the dev binary AND from `Patch Parliament.app` launched through LaunchServices
+  Result: 18/18 PASS from the dev binary AND from `Konklav.app` launched through LaunchServices
   (`open -n --env … --stdout …`, i.e. the Finder path, no shell PATH).
 - **Bug found by it and fixed:** the Chair picker's default was computed once on the first render (before any room was
   selected), so in the real UI the Chair was always "(no Chair)" unless picked by hand. Now derived from the current members

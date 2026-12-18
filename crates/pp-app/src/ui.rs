@@ -1450,7 +1450,7 @@ pub fn View(props: ViewProps) -> Element {
                     if view != "conn" {
                         nav { class: "rail",
                             div { class: "rhead",
-                                span { class: "cap", "Patch Parliament" }
+                                span { class: "cap", "Konklav" }
                                 if !offline { button { class: "ib", id: "new-room", "aria-label": "New room", title: "New room", onclick: move |_| on_new_room.call(()), {ic("plus", "")} } }
                             }
                             if props.selected.is_none() && props.notice.is_some() {
@@ -1709,7 +1709,7 @@ pub mod tests {
             can_pause: !can_arm,
             sends_on: !can_arm,
             board: None,
-            link_marker: Some("Patch-Parliament-Link: {\"v\":1}".into()),
+            link_marker: Some("Konklav-Link: {\"v\":1}".into()),
             tasks: vec!["t1 — <i>x</i> · running".into()],
             limit_hit: false,
             rounds_used: 0,
@@ -1900,7 +1900,7 @@ pub mod tests {
             hline(1, "", true, "build it", 1000.0),
             hline(2, "lead", false, "**GREEN — go ahead with the edit.**\n\nDetails follow.", 1010.0),
             hline(3, "scout", false, &format!("{} <script>alert(1)</script>", "long attestation text. ".repeat(60)), 1020.0),
-            hline(4, "", true, "Patch Parliament continuation — automation; host attribution may be User(user).\nPending linked-work milestones (coalesced into this one root):\n- task t_5ecd3019 completed (event 6218)\n\nQuestion", 1030.0),
+            hline(4, "", true, "Konklav continuation — automation; host attribution may be User(user).\nPending linked-work milestones (coalesced into this one root):\n- task t_5ecd3019 completed (event 6218)\n\nQuestion", 1030.0),
             hline(5, "lead", false, "@user, **yes or no: may the Executor edit <b>the file</b>?**", 1100.0),
             hline(6, "scout", false, "@user @lead — logged.", 1110.0),
         ]
@@ -2108,7 +2108,7 @@ pub mod tests {
         let h = tasks_page(vec![], None, o);
         assert!(!h.contains("adopt-id") && !h.contains("Named in the room"));
         let h = tasks_page(vec![], None, obs(true));
-        assert!(h.contains("id=\"cards-drawer\"") && h.contains("id=\"link-marker\"") && h.contains("Patch-Parliament-Link") && h.contains("Task link"));
+        assert!(h.contains("id=\"cards-drawer\"") && h.contains("id=\"link-marker\"") && h.contains("Konklav-Link") && h.contains("Task link"));
     }
 
     #[test]

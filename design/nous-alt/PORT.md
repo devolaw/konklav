@@ -17,7 +17,7 @@ Nothing here touches `dist/` or the running bundle. Build, tests and the live se
 - Real DOM + real CSS dumped from the Dioxus tests (`PP_DUMP_DIR=… cargo test -p pp-app dump_states -- --ignored`) and viewed in a browser at 1440 px dark and 390 px light.
 
 ## Known issue found while testing (not caused by this port)
-In the throwaway room, Arm is refused with `catching_up`: "Malformed or foreign room fact" (`pp-core/src/catchup.rs` `ForeignFact`, cursor 0). The room log holds an event whose room id / authority epoch the app does not accept. `dist/Patch Parliament.app` (the current build) fails at the same step. Consequence: self-test steps for adopt / Check now / Pause / re-Arm / Stop are reported as SKIPPED, not passed. The UI side is covered by unit tests; the live path needs a healthy throwaway room.
+In the throwaway room, Arm is refused with `catching_up`: "Malformed or foreign room fact" (`pp-core/src/catchup.rs` `ForeignFact`, cursor 0). The room log holds an event whose room id / authority epoch the app does not accept. `dist/Konklav.app` (the current build) fails at the same step. Consequence: self-test steps for adopt / Check now / Pause / re-Arm / Stop are reported as SKIPPED, not passed. The UI side is covered by unit tests; the live path needs a healthy throwaway room.
 
 ## Deliberate differences (same as COMPAT.md)
 - No transcript filters. Create room is drawn only when the form is valid (`#rf-problem` shows the first problem; `#rf-error` is server-side only).

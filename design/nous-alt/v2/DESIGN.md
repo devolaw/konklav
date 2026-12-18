@@ -1,13 +1,13 @@
 ---
 version: 2.0
-name: Patch Parliament — Nous Alt (v2)
+name: Konklav — Nous Alt (v2)
 description: One calm screen per app state. The app changes its own state; the UI draws only the controls valid in that state. Single-pane on phones, rooms + room on desktop.
 platform: Dioxus 0.7 desktop now; same layout works at phone width (container-query driven)
 themes: [dark, light]
 source_of_tokens: hermes-agent apps/shared/src/theme-presets.ts → 'nous-alt'
 ---
 
-# Patch Parliament — Nous Alt, v2
+# Konklav — Nous Alt, v2
 
 ## What changed after review
 1. **The user never filters state.** v1 had a state switcher and transcript filter chips that read as "the user picks the state". v2 has neither. State is *derived* from what is happening (Hermes connection, council messages, member failures, holds, stuck cards, round cap, posting permission). The owner only acts (answer, arm, pause, carry on …) and the app moves on. In the prototype the **Sim** drawer (bottom-right) fires those happenings as events; it is not part of the app.

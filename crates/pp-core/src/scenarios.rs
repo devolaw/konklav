@@ -874,7 +874,7 @@ async fn root_with_a_board_carries_the_exact_link_line_and_that_line_links_a_car
     assert!(root.text.contains("put this exact line"));
 
     // round trip: an agent copies the line from the ROOT into a card body; that card is then tracked
-    let copied = root.text.lines().find(|l| l.starts_with("Patch-Parliament-Link:")).unwrap().to_string();
+    let copied = root.text.lines().find(|l| l.starts_with("Konklav-Link:")).unwrap().to_string();
     h.board.add_task("t_by_agent", "fixture-board", &format!("Implement it.\n\n{copied}\n"), "running");
     h.board.add_event("t_by_agent", "completed", Some(1));
     h.settle("settled", &[(EM, "ack")]);
@@ -893,7 +893,7 @@ async fn root_without_a_board_has_no_link_line() {
     h2.runner.arm(CHAIR, "", Some(m)).await;
     h2.settle("settled", &[(EM, "no decision")]);
     let root = h2.tick().await.appended.expect("root");
-    assert!(!root.text.contains("Patch-Parliament-Link") && !root.text.contains("Kanban cards for this goal"));
+    assert!(!root.text.contains("Konklav-Link") && !root.text.contains("Kanban cards for this goal"));
 }
 
 // ───────── soft round limit ─────────

@@ -1,4 +1,4 @@
-# Compatibility audit — Nous Alt v2 vs the current Patch Parliament app
+# Compatibility audit — Nous Alt v2 vs the current Konklav app
 
 Audited against `main` @ `fb788ef` (read-only; nothing under `crates/` touched, the running app untouched).
 

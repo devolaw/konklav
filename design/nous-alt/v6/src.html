@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Patch Parliament — Nous Alt v6</title>
+<title>Konklav — Nous Alt v6</title>
 <style>
 /*FONTS*/
 :root{--mono:'Courier Prime','Courier New',ui-monospace,Menlo,monospace}
@@ -287,7 +287,7 @@ function fixtures(){
     {seq:1,a:'You',user:1,at:'03-11-2026 14:02',text:'Decide whether 0.9.2 ships Friday, and what must be true before it does.'},
     {seq:2,a:'Chair',chair:1,at:'03-11-2026 14:06',verdict:'YELLOW',text:'**YELLOW — not yet.** Notarisation has not run and the rollback plan is missing. Scout, own the rollback plan. Forge, start notarisation.'},
     {seq:3,a:'Scout',at:'03-11-2026 14:19',long:1,words:212,head:'Rollback plan: keep 0.9.1 signed and one click away',text:'Rollback plan: keep 0.9.1 signed and one click away. If the new build fails the launch check on any machine, the updater feed is pointed back at 0.9.1 within five minutes. Steps: 1) freeze the feed, 2) swap the manifest, 3) verify with the smoke command, 4) tell the room. The feed lives behind the signing key so only the Execution Manager can swap it. I recommend we rehearse the swap once before Friday and record the timing here.'},
-    {seq:4,a:'Patch Parliament',user:1,auto:1,at:'03-11-2026 14:31',head:'Round 2 — cards finished, asking the council to continue',text:'Pending linked-work milestones: task t_5ecd3019 completed.'},
+    {seq:4,a:'Konklav',user:1,auto:1,at:'03-11-2026 14:31',head:'Round 2 — cards finished, asking the council to continue',text:'Pending linked-work milestones: task t_5ecd3019 completed.'},
     {seq:5,a:'Forge',at:'03-11-2026 14:48',html:'<p>Notarisation submitted for build <strong>412</strong>. Status:</p><ul><li>card <code>t_5ecd3019</code> running</li><li>Apple usually answers within 20 minutes</li></ul><pre><code>xcrun notarytool log 412 --keychain-profile pp</code></pre><blockquote>Rollback rehearsal still pending.</blockquote><table><tr><th>Step</th><th>State</th></tr><tr><td>Upload</td><td>done</td></tr><tr><td>Staple</td><td>waiting</td></tr></table><p>Docs: <a href="https://developer.apple.com">developer.apple.com</a> and <del>an old plan</del>.</p>'},
     {seq:6,a:'Execution Manager',at:'03-11-2026 15:10',text:'Release notes drafted on card **t_91a0be22**. Waiting on the rollback rehearsal before I tag.'},
     {seq:7,a:'Chair',chair:1,at:'03-11-2026 15:22',verdict:'GREEN',text:'**GREEN — go ahead with the signed build.** Friday stands if notarisation passes and the rollback rehearsal is logged.'},
@@ -589,7 +589,7 @@ function render(){
 }
 
 function railHTML(c){
-  let b=`<nav class="rail"><div class="rhead"><span class="cap">Patch Parliament</span>${vis('home.new')?ib('plus','New room',A('new-room',' data-act="newform"')):''}</div>`;
+  let b=`<nav class="rail"><div class="rhead"><span class="cap">Konklav</span>${vis('home.new')?ib('plus','New room',A('new-room',' data-act="newform"')):''}</div>`;
   if(S.notice&&!S.sel) b+=`<div class="railnotice">${noticeHTML()}</div>`;
   b+='<ul class="rooms">';
   for(const r of S.rooms){
@@ -684,7 +684,7 @@ function strips(c,inField){
   if(!H(c)) return h;
   if(S.msg.stalled&&(r.pending.length||r.ignored.length)) h+=`<div class="inl"${A('stalled-msg')}>${esc(S.msg.stalled)}</div>`;
   if(vis('room.ignored')) h+=`<div class="strip"${A('ignored-note')}><div class="grow">Carrying on without ${plural(r.ignored.length,'stalled turn')} that Hermes still lists.</div>${btn('hold','Hold for it again',A('unignore',' data-act="unignore" data-id="'+r.ignored[0]+'"'),'mini')}</div>`;
-  if(vis('room.owner')) h+=`<div class="strip red"${A('owner-unverified')}>${ic('lock','m')}<div class="grow"><b>Decisions are held.</b> Another Patch Parliament process may own decisions. This app only reads this room until that is sorted out. Nothing will be sent automatically.</div></div>`;
+  if(vis('room.owner')) h+=`<div class="strip red"${A('owner-unverified')}>${ic('lock','m')}<div class="grow"><b>Decisions are held.</b> Another Konklav process may own decisions. This app only reads this room until that is sorted out. Nothing will be sent automatically.</div></div>`;
   if(vis('room.trouble')&&!(inField&&r.armed&&r.troubleHeld)) h+=`<div class="strip red"${A('member-trouble')}>${ic('user-off','m')}<div class="grow"><b>Members having trouble</b>${r.troubles.map(t=>`<div class="sitem" id="trouble-${t.member}"${A('trouble-'+t.member)}><b>${esc(t.member)} — ${esc(t.cause)}</b><br>${plural(t.failures,'turn')} failed in a row · since ${t.since}<br>${esc(t.advice)}${t.lastError?`<br><span class="mono" title="As reported by Hermes">“${esc(t.lastError)}”</span>`:''}</div>`).join('')}${r.troubleHeld?`<p${A('trouble-held')}>The app has stopped starting new rounds, because another round would only fail again for the same reason. Discussion in the room is not affected.</p>`:''}</div></div>`;
   if(vis('room.tagged')) h+=`<div class="strip"${A('tagged')}>${ic('at','m')}<div class="grow">Also tagged you ${r.mentions}× without a question.</div></div>`;
   return h;
@@ -771,10 +771,10 @@ function observerHTML(c){
   if(r.saveUncertain) facts.push(['State file','last save failed — decisions held until it succeeds']);
   const oc=r.outstanding&&({refused:'Continuation root '+r.outstanding.id+' is prepared but NOT sent (sends are off).',accepted:'Continuation root '+r.outstanding.id+' was sent; its episode is the one being waited on.',unknown:'Continuation root '+r.outstanding.id+': send unconfirmed — appends are held.',pending:'Continuation root '+r.outstanding.id+': sending…',superseded:'Continuation root '+r.outstanding.id+' was superseded.'}[r.outstanding.outcome]);
   const kv=(k,v)=>`<div class="stack"><span class="k">${esc(k)}</span><span>${esc(v)}</span></div>`;
-  h+=`<div class="sec"${A('observer-details')}><div class="cap">Details</div><div class="kv">${kv('Ownership',r.ownership==='process'?'This app is the decision owner for this data directory.':'Another Patch Parliament process may own decisions — this app only reads.')}${kv('Activity',act)}${r.target?kv('Bound request',r.target+(r.followups?' + '+r.followups+' later message(s)':'')):''}${oc?kv('Root',oc):''}${r.lastError?kv('Hold',r.lastError):''}${facts.map(([k,v])=>kv(k,v)).join('')}</div>${r.attention.map(a=>`<div class="note">${esc(a)}</div>`).join('')}</div>`;
+  h+=`<div class="sec"${A('observer-details')}><div class="cap">Details</div><div class="kv">${kv('Ownership',r.ownership==='process'?'This app is the decision owner for this data directory.':'Another Konklav process may own decisions — this app only reads.')}${kv('Activity',act)}${r.target?kv('Bound request',r.target+(r.followups?' + '+r.followups+' later message(s)':'')):''}${oc?kv('Root',oc):''}${r.lastError?kv('Hold',r.lastError):''}${facts.map(([k,v])=>kv(k,v)).join('')}</div>${r.attention.map(a=>`<div class="note">${esc(a)}</div>`).join('')}</div>`;
   if(vis('obs.cards')){
     h+=`<div class="sec"${A('cards-drawer')}><div class="cap">Linked cards · ${r.cards.length}</div>${r.cards.length?r.cards.map(x=>`<div class="drow obs-card"><b class="mono">${x.id}</b> — ${x.status?esc(x.title)+' <span class="mut">'+x.status+'</span>':'<span class="mut">unreadable right now</span>'}</div>`).join(''):'<p class="mut">None yet.</p>'}`;
-    if(vis('obs.link')) h+=`<div class="cap mut" style="margin:24px 0 10px">Link line</div><div class="code"${A('link-marker')}>Patch-Parliament-Link: {"v":1,"goal":"g-31c","room":"${r.id}","board":"${esc(r.board)}"}</div><p class="mut small">Put this line in a Kanban card’s body to link the card to this goal; the card then appears here and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board.</p>`;
+    if(vis('obs.link')) h+=`<div class="cap mut" style="margin:24px 0 10px">Link line</div><div class="code"${A('link-marker')}>Konklav-Link: {"v":1,"goal":"g-31c","room":"${r.id}","board":"${esc(r.board)}"}</div><p class="mut small">Put this line in a Kanban card’s body to link the card to this goal; the card then appears here and, when it finishes or blocks, can trigger a continuation. Read-only: the app never edits the board.</p>`;
     if(vis('obs.adopt')) h+=`<div class="field" style="margin-top:22px"><span class="k">Adopt a card</span><input type="text" id="adopt-id"${A('adopt-id')} placeholder="t_5ecd3019" value="${esc(S.adopt||'')}"></div><div id="adopt-slot" class="bars">${S.adopt&&S.adopt.trim()?btn('plus','Track this card',A('adopt',' data-act="adopt"')):''}</div><p class="mut small">Cards without the link line (made before arming, or by an agent that ignored it) are invisible to the app. Adopting one starts tracking it. The card itself is never edited.</p>`+r.mentionedCards.map(id=>`<div class="drow">Named in the room: <b class="mono">${id}</b> ${btn('plus','Track',' data-act="adopt" data-id="'+id+'"','mini')}</div>`).join('');
     h+='</div>';
   }

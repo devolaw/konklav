@@ -5,7 +5,9 @@ use std::collections::BTreeMap;
 
 pub const NATIVE_MAX_USER_TEXT_BYTES: usize = 64 * 1024;
 pub const NATIVE_MAX_EVENT_ID_CHARS: usize = 128;
-pub const DONE_TOKEN_PREFIX: &str = "[PATCH_PARLIAMENT_DONE:";
+pub const DONE_TOKEN_PREFIX: &str = "[KONKLAV_DONE:";
+/// Before the rename to Konklav. Still accepted so a Chair told the old token in an earlier round can finish the goal.
+pub const LEGACY_DONE_TOKEN_PREFIX: &str = "[PATCH_PARLIAMENT_DONE:";
 pub const BOARD_WAKE_KINDS: [&str; 8] = [
     "completed",
     "blocked",

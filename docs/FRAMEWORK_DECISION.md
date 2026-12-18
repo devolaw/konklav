@@ -1,4 +1,4 @@
-# Patch Parliament App — framework decision (draft, 2026-10-20)
+# Konklav — framework decision (draft, 2026-10-20)
 
 Status: CONFIRMED by owner 2026-10-20 (Dioxus). M1 implemented; spike results below.
 Relationship: the existing `patch-parliament` Desktop plugin is kept as is. This is a separate, standalone app that talks to Hermes over its backend API.

@@ -333,7 +333,7 @@ pub(crate) mod tests {
             TaskView { id: "t2".into(), title: None, status: None },
         ];
         let v = from_status(&s);
-        assert_eq!(v.link_marker.unwrap(), "Patch-Parliament-Link: {\"v\":1,\"goal_id\":\"g-1\",\"room_id\":\"r\",\"board\":\"default\"}");
+        assert_eq!(v.link_marker.unwrap(), "Konklav-Link: {\"v\":1,\"goal_id\":\"g-1\",\"room_id\":\"r\",\"board\":\"default\"}");
         assert_eq!(v.tasks, vec!["t1 — Build it · running", "t2 — can't be read now"]);
         let mut no_board = s.clone();
         no_board.board = None;

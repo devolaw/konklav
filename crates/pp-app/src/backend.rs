@@ -30,9 +30,40 @@ pub fn data_dir() -> PathBuf {
     if let Some(d) = std::env::var_os("PP_DATA_DIR") {
         return PathBuf::from(d);
     }
-    std::env::var_os("HOME")
-        .map(|h| PathBuf::from(h).join("Library/Application Support/PatchParliament"))
-        .unwrap_or_else(std::env::temp_dir)
+    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return std::env::temp_dir() };
+    let dir = home.join("Library/Application Support/Konklav");
+    migrate_legacy_data_dir(&home.join("Library/Application Support/PatchParliament"), &dir);
+    dir
+}
+
+/// The app was called Patch Parliament before; move its data folder once so rooms, allowlist and state carry over.
+/// Only when the new folder does not exist yet; a failed move leaves both folders as they were (the app then starts fresh).
+fn migrate_legacy_data_dir(old: &std::path::Path, new: &std::path::Path) {
+    if !new.exists() && old.is_dir() {
+        if let Err(e) = std::fs::rename(old, new) {
+            eprintln!("could not move {} to {}: {e}", old.display(), new.display());
+        }
+    }
+}
+
+#[cfg(test)]
+mod data_dir_tests {
+    use super::migrate_legacy_data_dir;
+
+    #[test]
+    fn legacy_folder_moves_once_and_never_overwrites() {
+        let t = std::env::temp_dir().join(format!("konklav-mig-{}", std::process::id()));
+        let (old, new) = (t.join("PatchParliament"), t.join("Konklav"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("config.json"), "{}").unwrap();
+        migrate_legacy_data_dir(&old, &new);
+        assert!(new.join("config.json").exists() && !old.exists());
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("config.json"), "OLD").unwrap();
+        migrate_legacy_data_dir(&old, &new);
+        assert_eq!(std::fs::read_to_string(new.join("config.json")).unwrap(), "{}", "an existing Konklav folder is never replaced");
+        std::fs::remove_dir_all(&t).unwrap();
+    }
 }
 
 /// The GUI claims the owner lock at startup (single instance); `backend()` then reuses it.
@@ -57,15 +88,15 @@ pub fn status_report() -> String {
     let mut out = format!("data dir: {}\n", dir.display());
     let app_pid = match OwnerLock::acquire(&dir.join("owner.lock")) {
         Ok(_) => {
-            out.push_str("Patch Parliament: NOT running\n");
+            out.push_str("Konklav: NOT running\n");
             None
         }
         Err(pp_daemon::lock::LockError::Held(pid)) => {
-            out.push_str(&format!("Patch Parliament: RUNNING (pid {pid})\n"));
+            out.push_str(&format!("Konklav: RUNNING (pid {pid})\n"));
             Some(pid)
         }
         Err(e) => {
-            out.push_str(&format!("Patch Parliament: unknown ({e})\n"));
+            out.push_str(&format!("Konklav: unknown ({e})\n"));
             None
         }
     };
@@ -249,7 +280,7 @@ pub async fn create_room(plan: &crate::roomform::Plan) -> Result<String, CreateF
     let mut made: Option<String> = None;
     if let Some((slug, name)) = &plan.board {
         KanbanBoardPort::new(&b.http_base, &b.token, None)
-            .create_board(slug, name, &format!("Created by Patch Parliament for the room “{name}”."))
+            .create_board(slug, name, &format!("Created by Konklav for the room “{name}”."))
             .await
             .map_err(|e| fail(format!("the board '{slug}' could not be created ({e}); no room was created"), None))?;
         made = Some(slug.clone());

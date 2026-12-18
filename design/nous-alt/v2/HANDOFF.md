@@ -1,4 +1,4 @@
-# Handoff — Patch Parliament Nous Alt v2
+# Handoff — Konklav Nous Alt v2
 
 Prototype: `index.html` (single file, offline). Deep links: `index.html#needs,light,phone,sim` (state name, theme, phone-width frame, open the Sim drawer). Source: `src.html`; `./build.sh` inlines the font. `test.js` is the in-page test (paste into the console at any width; prints PASS/FAIL). v1 is kept in `v1/`.
 

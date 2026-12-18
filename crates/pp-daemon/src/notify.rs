@@ -27,7 +27,7 @@ fn clip(s: &str, n: usize) -> String {
 /// Notifications for what changed from `prev` to `next` (the first status ever seen is a baseline, never notified).
 pub fn transitions(room_name: &str, prev: &Status, next: &Status) -> Vec<Note> {
     let mut out = vec![];
-    let title = format!("Patch Parliament — {}", clip(room_name, 60));
+    let title = format!("Konklav — {}", clip(room_name, 60));
 
     // Chair declared the goal fulfilled
     if next.disarm_reason == Some(DisarmReason::ChairDone) && !next.armed && prev.disarm_reason != Some(DisarmReason::ChairDone) {
@@ -62,9 +62,9 @@ pub fn transitions(room_name: &str, prev: &Status, next: &Status) -> Vec<Note> {
                 kind: None,
                 title: title.clone(),
                 body: if p.kind == "retry" {
-                    "A member's turn stalled. The discussion cannot go on until you retry it (open the room in Patch Parliament).".into()
+                    "A member's turn stalled. The discussion cannot go on until you retry it (open the room in Konklav).".into()
                 } else {
-                    format!("Hermes is waiting for your decision ({}). Open the room in Patch Parliament.", p.kind)
+                    format!("Hermes is waiting for your decision ({}). Open the room in Konklav.", p.kind)
                 },
             });
         }
@@ -126,10 +126,10 @@ pub fn tray_state(statuses: &[Status]) -> TrayState {
 
 pub fn tray_tooltip(s: TrayState) -> String {
     match s {
-        TrayState::Idle => "Patch Parliament — idle".into(),
-        TrayState::Armed(n) => format!("Patch Parliament — watching {n} room{}", if n == 1 { "" } else { "s" }),
-        TrayState::NeedsYou(n) => format!("Patch Parliament — {n} room{} waiting for your answer", if n == 1 { "" } else { "s" }),
-        TrayState::Attention(n) => format!("Patch Parliament — {n} room{} need attention", if n == 1 { "" } else { "s" }),
+        TrayState::Idle => "Konklav — idle".into(),
+        TrayState::Armed(n) => format!("Konklav — watching {n} room{}", if n == 1 { "" } else { "s" }),
+        TrayState::NeedsYou(n) => format!("Konklav — {n} room{} waiting for your answer", if n == 1 { "" } else { "s" }),
+        TrayState::Attention(n) => format!("Konklav — {n} room{} need attention", if n == 1 { "" } else { "s" }),
     }
 }
 

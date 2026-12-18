@@ -1,13 +1,13 @@
 ---
 version: 1.0
-name: Patch Parliament — Nous Alt
-description: Minimal, bold, state-driven desktop UI for the Patch Parliament app. Nous Alt palette and type; every control exists only while it is usable.
+name: Konklav — Nous Alt
+description: Minimal, bold, state-driven desktop UI for the Konklav app. Nous Alt palette and type; every control exists only while it is usable.
 platform: Dioxus 0.7 desktop (macOS first), 1100–1600 px wide
 themes: [dark, light]
 source_of_tokens: hermes-agent apps/shared/src/theme-presets.ts → 'nous-alt'
 ---
 
-# Patch Parliament — Nous Alt redesign
+# Konklav — Nous Alt redesign
 
 ## Intent
 The current UI is an observer dashboard: every panel is always on screen and most of it is disabled, explained or irrelevant for the room you are looking at. The redesign inverts that. **The page is a pure function of state; what cannot be used right now is not drawn.** One quiet screen per state, one loud thing at a time.

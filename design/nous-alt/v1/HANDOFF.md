@@ -1,4 +1,4 @@
-# Handoff — Patch Parliament Nous Alt redesign
+# Handoff — Konklav Nous Alt redesign
 
 Prototype: `index.html` (single file, offline). Open it with a hash to jump to a state, e.g. `index.html#needs,light`. Source is `src.html`; `./build.sh` inlines the font. `test.js` is the behaviour test (run it in the page console; prints PASS/FAIL per check).
 

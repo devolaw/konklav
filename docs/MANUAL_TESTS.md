@@ -2,7 +2,7 @@
 
 Send/arm only in **Patch Parliament Throwaway (hosted)**. Check the app/server state any time with:
 
-    "/path/to/Patch Parliament.app/Contents/MacOS/pp-app" --status
+    "/path/to/Konklav.app/Contents/MacOS/pp-app" --status
     (or from source: ./target/debug/pp-app --status)
 
 It prints whether the app is running and whether the app-owned `hermes serve` is alive (and whether it is the app's child).
@@ -15,7 +15,7 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 
 ## Tray
 - T1. Menu-bar icon appears. **Left-click** = show window. **Right-click (or Ctrl-click)** = menu.
-- T2. Menu → "Show Patch Parliament" shows/raises the window after you closed it with the red button.
+- T2. Menu → "Show Konklav" shows/raises the window after you closed it with the red button.
 - T3. Menu → "Quit": app exits; `--status` says "NOT running" and "hermes serve (app-owned): none recorded".
   (If the menu items still do nothing, tell me: macOS version + whether the menu appears at all.)
 
@@ -24,7 +24,7 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 2. In the observer panel click the **Link line** (it selects itself), press **Cmd+C**.
 3. Terminal, in the project folder: `./scripts-test-card.sh create` → prints a card id (e.g. `t_ab12cd34`).
 4. Panel shows the card under "Linked cards" only after it has an event; now run `./scripts-test-card.sh done t_ab12cd34`.
-5. Expected within ~10 s: the card shows `done`. When the room's current round has ended, ONE new "Patch Parliament
+5. Expected within ~10 s: the card shows `done`. When the room's current round has ended, ONE new "Konklav
    continuation" message appears that mentions "task t_ab12cd34 completed".
 6. Clean up: `./scripts-test-card.sh archive t_ab12cd34`.
 7. Negative check: create a normal card by hand (no link line) and complete it — it must never appear in the panel.
@@ -36,7 +36,7 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 - Compose/Stop/Arm/Pause/Check-now/board picker/Chair default: covered by `./scripts-ui-selftest.sh`; eyeball them once.
 
 ## Real continuation round
-- Send a request, Arm (Chair set, no board): members answer, then exactly ONE "Patch Parliament continuation" message.
+- Send a request, Arm (Chair set, no board): members answer, then exactly ONE "Konklav continuation" message.
 - Let the Chair declare done → app disarms with a Chair-done message.
 
 ## Lifecycle
@@ -48,10 +48,10 @@ Do NOT use `ps ax | grep serve`: the server runs under a Python wrapper whose co
 ## Packaging
 - Quarantined copy: `xattr -w com.apple.quarantine "0081;00000000;Safari;" "copy.app"` → double-click blocked, right-click → Open works.
 - Autostart: `pp-app --install-autostart` (from the final location), log out/in → starts hidden, tray icon present, armed room watched.
-  Undo with `--remove-autostart`. Log: `~/Library/Application Support/PatchParliament/logs/app.log`.
+  Undo with `--remove-autostart`. Log: `~/Library/Application Support/Konklav/logs/app.log`.
 
 ## Round 1 additions (things automation cannot see)
-- N1. `pp-app --notify-test` → a macOS notification "Patch Parliament — test" appears (if not: System Settings → Notifications →
+- N1. `pp-app --notify-test` → a macOS notification "Konklav — test" appears (if not: System Settings → Notifications →
   allow "Script Editor"/osascript; tell me what you see).
 - N2. Real notification on events: arm the throwaway room, let the Chair declare done (or set `--round-limit 2` in a throwaway
   `PP_DATA_DIR` and wait) → a notification appears while the window is closed.

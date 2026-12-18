@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Patch Parliament — Nous Alt redesign</title>
+<title>Konklav — Nous Alt redesign</title>
 <style>
 /*FONTS*/
 /* ───────── Nous Alt tokens (from hermes-agent apps/shared/src/theme-presets.ts, 'nous-alt') ───────── */
@@ -233,7 +233,7 @@ select:focus,input[type=text]:focus,textarea:focus{outline:none;border-color:var
 <script>
 'use strict';
 /* ═════════════════════════════════════════════════════════════════════════
-   Patch Parliament — state-driven UI prototype.
+   Konklav — state-driven UI prototype.
    The UI is a pure function of state. Every optional element is registered in
    REG with the exact condition that makes it usable; when the condition is
    false the element is NOT rendered (never greyed out). The inspector on the
@@ -251,7 +251,7 @@ function fixtures(){
     {seq:1,a:'You',user:1,t:'14:02',text:'Decide whether 0.9.2 ships Friday, and what must be true before it does.'},
     {seq:2,a:'Chair',chair:1,t:'14:06',verdict:'YELLOW',text:'**YELLOW — not yet.** Notarisation has not run and the rollback plan is missing. Scout, own the rollback plan. Forge, start notarisation.'},
     {seq:3,a:'Scout',t:'14:19',long:1,words:212,head:'Rollback plan: keep 0.9.1 signed and one click away',text:'Rollback plan: keep 0.9.1 signed and one click away. If the new build fails the launch check on any machine, the updater feed is pointed back at 0.9.1 within five minutes. Steps: 1) freeze the feed, 2) swap the manifest, 3) verify with the smoke command, 4) tell the room. The feed lives behind the signing key so only the Execution Manager can swap it; I have asked for a second key holder. Risks: users who already updated stay on 0.9.2 until the next release, so the hot-fix path must stay short. I recommend we rehearse the swap once before Friday and record the timing here.'},
-    {seq:4,a:'Patch Parliament',user:1,auto:1,t:'14:31',head:'Round 2 — cards finished, asking the council to continue',text:'Pending linked-work milestones: task t_5ecd3019 completed.'},
+    {seq:4,a:'Konklav',user:1,auto:1,t:'14:31',head:'Round 2 — cards finished, asking the council to continue',text:'Pending linked-work milestones: task t_5ecd3019 completed.'},
     {seq:5,a:'Forge',t:'14:48',cards:1,text:'Notarisation submitted for build 412. Card **t_5ecd3019** is running; Apple usually answers within 20 minutes.'},
     {seq:6,a:'Execution Manager',t:'15:10',cards:1,text:'Release notes drafted on card **t_91a0be22**. Waiting on the rollback rehearsal before I tag.'},
     {seq:7,a:'Chair',chair:1,t:'15:22',verdict:'GREEN',text:'**GREEN — go ahead with the signed build.** Friday stands if notarisation passes and the rollback rehearsal is logged.'},
@@ -612,7 +612,7 @@ function observerHTML(c){
   if(vis('obs.check')) acts.push('<button class="btn" data-act="check">Check now</button>');
   if(vis('obs.stop')) acts.push('<button class="btn danger" data-act="stop">Stop discussion</button>');
   if(acts.length) h+='<section><div class="lbl">Controls</div><div class="btns">'+acts.join('')+'</div></section>';
-  if(vis('obs.link')) h+='<section><div class="lbl">Link line</div><div class="code">Patch-Parliament-Link: {"v":1,"room":"'+r.id+'","board":"'+esc(r.board)+'"}</div><p class="mut" style="margin:8px 0 0">Put this line in a Kanban card’s body to link the card to this room. When it finishes or blocks, it can trigger a continuation. The app never edits the board.</p></section>';
+  if(vis('obs.link')) h+='<section><div class="lbl">Link line</div><div class="code">Konklav-Link: {"v":1,"room":"'+r.id+'","board":"'+esc(r.board)+'"}</div><p class="mut" style="margin:8px 0 0">Put this line in a Kanban card’s body to link the card to this room. When it finishes or blocks, it can trigger a continuation. The app never edits the board.</p></section>';
   if(vis('obs.cards')) h+='<section><div class="lbl">Linked cards · '+r.cards.length+'</div><div class="kv">'+r.cards.map(x=>'<div><span class="k">'+x.id+'</span><span>'+esc(x.title)+' <span class="chip dash">'+x.status+'</span></span></div>').join('')+'</div></section>';
   if(vis('obs.adopt')) h+='<section><div class="lbl">Adopt a card</div><div class="field" style="grid-template-columns:1fr auto"><input type="text" id="adopt" placeholder="t_5ecd3019"><button class="btn" data-act="adopt">Track this card</button></div>'+(r.mentioned.length?'<p class="mut" style="margin:0">Named in the room: '+r.mentioned.map(x=>'<span class="mono">'+x+'</span> <button class="linkbtn sm" data-act="adopt" data-id="'+x+'">Track</button>').join(' · ')+'</p>':'')+'</section>';
   if(vis('obs.remove')) h+='<section class="zone"><div class="lbl" style="color:var(--dangertx)">Danger zone</div><button class="linkbtn danger" data-act="removeopen">Remove this room…</button><p class="mut" style="margin:8px 0 0">Disbands the room in Hermes and forgets it here.</p></section>';
