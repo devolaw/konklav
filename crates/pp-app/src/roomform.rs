@@ -5,10 +5,10 @@ use pp_hermes::groups::{ProfileInfo, RoomMemberSpec};
 
 pub const MAX_NAME: usize = 200;
 pub const MAX_MEMBERS: usize = 128;
-pub const BOARD_PREFIX: &str = "parliament-";
+pub const BOARD_PREFIX: &str = "konklav-";
 pub const MAX_BOARD_SLUG: usize = 64;
 
-/// The default board for a room: `parliament-<room-name>` (kebab-case, within Hermes' 64-character limit).
+/// The default board for a room: `konklav-<room-name>` (kebab-case, within Hermes' 64-character limit).
 pub fn default_board_slug(room_name: &str) -> String {
     format!("{BOARD_PREFIX}{}", room_slug(room_name))
 }
@@ -397,15 +397,15 @@ mod tests {
     }
 
     #[test]
-    fn the_board_defaults_to_parliament_dash_room_name_and_follows_the_name_until_edited() {
-        assert_eq!(default_board_slug("Absolute Development"), "parliament-absolute-development");
-        assert_eq!(default_board_slug("  Ünï — Test!! 2 "), "parliament-n-test-2");
-        assert_eq!(default_board_slug(""), "parliament-room");
+    fn the_board_defaults_to_konklav_dash_room_name_and_follows_the_name_until_edited() {
+        assert_eq!(default_board_slug("Absolute Development"), "konklav-absolute-development");
+        assert_eq!(default_board_slug("  Ünï — Test!! 2 "), "konklav-n-test-2");
+        assert_eq!(default_board_slug(""), "konklav-room");
         assert!(default_board_slug(&"x".repeat(300)).len() <= MAX_BOARD_SLUG && valid_board_slug(&default_board_slug(&"x".repeat(300))));
         let mut f = filled();
         assert!(f.make_board, "on by default");
         f.apply(&FormEvent::Name("Airport Sim".into()));
-        assert_eq!(f.board_slug, "parliament-airport-sim");
+        assert_eq!(f.board_slug, "konklav-airport-sim");
         f.apply(&FormEvent::BoardSlug("My_Board".into()));
         assert_eq!(f.board_slug, "my_board", "lowercased");
         f.apply(&FormEvent::Name("Something else".into()));
@@ -414,14 +414,14 @@ mod tests {
 
     #[test]
     fn board_rules_match_hermes_and_a_clash_is_refused_before_anything_is_created() {
-        for ok in ["a", "0x", "parliament-x", "a_b-c", &"a".repeat(64)] {
+        for ok in ["a", "0x", "konklav-x", "a_b-c", &"a".repeat(64)] {
             assert!(valid_board_slug(ok), "{ok}");
         }
         for bad in ["", "-a", "_a", "A", "a b", "a/b", "é", &"a".repeat(65)] {
             assert!(!valid_board_slug(bad), "{bad}");
         }
-        let mut f = filled().with_existing_boards(vec!["default".into(), "parliament-old".into()]);
-        f.apply(&FormEvent::BoardSlug("parliament-old".into()));
+        let mut f = filled().with_existing_boards(vec!["default".into(), "konklav-old".into()]);
+        f.apply(&FormEvent::BoardSlug("konklav-old".into()));
         let e = plan(&f, "x").unwrap_err().join(" ");
         assert!(e.contains("already exists") && e.contains("Kanban"), "{e}");
         f.apply(&FormEvent::BoardSlug("Bad Name".into()));
@@ -436,19 +436,19 @@ mod tests {
         let mut f = filled().with_existing_boards(vec!["default".into()]);
         f.apply(&FormEvent::Name("Absolute Development".into()));
         let p = plan(&f, "x").unwrap();
-        assert_eq!(p.board, Some(("parliament-absolute-development".into(), "Absolute Development".into())));
-        assert_eq!(p.default_board.as_deref(), Some("parliament-absolute-development"));
+        assert_eq!(p.board, Some(("konklav-absolute-development".into(), "Absolute Development".into())));
+        assert_eq!(p.default_board.as_deref(), Some("konklav-absolute-development"));
         // the board was made but the room failed: the retry must not try to create it again
-        f.created_board = Some("parliament-absolute-development".into());
-        f.existing_boards.push("parliament-absolute-development".into());
+        f.created_board = Some("konklav-absolute-development".into());
+        f.existing_boards.push("konklav-absolute-development".into());
         let p = plan(&f, "y").unwrap();
-        assert_eq!((p.board, p.default_board.as_deref()), (None, Some("parliament-absolute-development")));
+        assert_eq!((p.board, p.default_board.as_deref()), (None, Some("konklav-absolute-development")));
     }
 
     #[test]
     fn an_import_also_offers_a_board_named_after_the_group() {
         let room = MirrorRoom { name: Some("Real".into()), room_id: None, members: vec![], log: vec![], omitted: None };
         let f = RoomForm::from_mirror("Old Council", &room, profiles());
-        assert!(f.make_board && f.board_slug == "parliament-old-council");
+        assert!(f.make_board && f.board_slug == "konklav-old-council");
     }
 }

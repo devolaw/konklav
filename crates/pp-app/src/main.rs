@@ -1493,7 +1493,7 @@ try {{
   report('choosing a profile fills the @name', hs[0] === 'forge' && hs[1] === 'scout', hs.join(','));
   typeInput(document.querySelectorAll('.rf-handle')[0], 'chair');
   typeInput(document.querySelectorAll('.rf-display')[0], 'Chair (forge)');
-  report('a Kanban is offered, ticked by default, named parliament-<room name>', aria($('#rf-makeboard')) === 'true' && $('#rf-boardslug')?.value === 'parliament-ui-selftest-room-auto-removed', $('#rf-boardslug')?.value ?? 'none');
+  report('a Kanban is offered, ticked by default, named konklav-<room name>', aria($('#rf-makeboard')) === 'true' && $('#rf-boardslug')?.value === 'konklav-ui-selftest-room-auto-removed', $('#rf-boardslug')?.value ?? 'none');
   $('#rf-makeboard').click();
   report('unticking hides the Kanban name', await until(() => aria($('#rf-makeboard')) === 'false' && !$('#rf-boardslug')), '');
   report('writing is unticked by default', aria($('#rf-allow')) === 'false', '');
@@ -1525,9 +1525,9 @@ try {{
     const rows = document.querySelectorAll('.rf-member').length;
     report('the copy carries the members over', rows >= 1, rows + ' members');
     typeInput($('#rf-name'), RN + ' import');
-    report('the copy form offers a Kanban too, following the new name', await until(() => $('#rf-boardslug')?.value === 'parliament-ui-selftest-room-auto-removed-import'), $('#rf-boardslug')?.value ?? 'none');
+    report('the copy form offers a Kanban too, following the new name', await until(() => $('#rf-boardslug')?.value === 'konklav-ui-selftest-room-auto-removed-import'), $('#rf-boardslug')?.value ?? 'none');
     // an archived board keeps its slug forever, so earlier runs' boards clash with the default: use a fresh slug each run
-    const SLUG = 'parliament-ui-selftest-room-auto-removed-import-' + Date.now().toString(36);
+    const SLUG = 'konklav-ui-selftest-room-auto-removed-import-' + Date.now().toString(36);
     typeInput($('#rf-boardslug'), SLUG);
     report('a name that clashes with an existing Kanban is refused before anything is created', await (async () => {{ typeInput($('#rf-boardslug'), 'default'); return !!(await until(() => /already exists/.test($('#rf-board-problem')?.textContent ?? '') && !$('#rf-create'))); }})(), $('#rf-board-problem')?.textContent ?? 'no message');
     typeInput($('#rf-boardslug'), SLUG);
@@ -1741,7 +1741,7 @@ async fn selftest_cleanup() {
     // boards the self-test created through the form (archived, never deleted)
     let kb = pp_hermes::kanban::KanbanBoardPort::new(&b.http_base, &b.token, None);
     let mut nb = 0;
-    for slug in kb.list_boards().await.unwrap_or_default().into_iter().filter(|s| s.starts_with("parliament-ui-selftest-room-auto-removed")) {
+    for slug in kb.list_boards().await.unwrap_or_default().into_iter().filter(|s| s.starts_with("konklav-ui-selftest-room-auto-removed")) {
         if kb.archive_board(&slug).await.is_ok() {
             nb += 1;
         }

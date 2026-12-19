@@ -1871,7 +1871,7 @@ pub mod tests {
         assert!(!h.contains("<b>x</b>") && !h.contains("<i>one</i>"), "user/room text is escaped");
         let switch = |h: &str, id: &str| { let at = h.find(&format!("id=\"{id}\"")).unwrap(); h[at..at + h[at..].find('>').unwrap()].to_string() };
         assert!(h.contains("id=\"rf-allow\"") && switch(&h, "rf-allow").contains("aria-checked=\"false\""), "writing is off by default");
-        assert!(switch(&h, "rf-makeboard").contains("aria-checked=\"true\"") && h.contains("id=\"rf-boardslug\"") && h.contains("value=\"parliament-room\""), "a Kanban is offered by default");
+        assert!(switch(&h, "rf-makeboard").contains("aria-checked=\"true\"") && h.contains("id=\"rf-boardslug\"") && h.contains("value=\"konklav-room\""), "a Kanban is offered by default");
         assert!(h.contains("Own Kanban") && h.contains("Let the app write here") && h.contains("Pick a profile"));
         f.allow_sends = true;
         let on = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f.clone()));
