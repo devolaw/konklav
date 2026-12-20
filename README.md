@@ -5,7 +5,7 @@
 Konklav is a macOS app for [Hermes Agent](https://github.com/NousResearch/hermes-agent) group rooms.
 It is an independent project, not affiliated with or endorsed by Nous Research.
 
-![76-second demo: a Konklav room builds, tests and fixes a small browser game](docs/demo/konklav-demo.gif)
+![30-second demo: a Konklav room builds, tests and fixes a small browser game](docs/demo/konklav-demo.gif)
 
 *A room builds a browser game, finds a bug in it, fixes it and finishes, with one
 decision from me. The real run took 79 minutes.*
