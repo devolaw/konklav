@@ -63,9 +63,14 @@ Konklav closes both: the room keeps going until the goal is done, and linked tas
 - macOS (tested on Apple silicon)
 - [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed locally, with the `hermes` command available.
   Tested against hermes-agent `main` as of 18 December 2026 (commit `7beccd5`).
-- Rust (stable), to build from source
+- Rust (stable), only to build from source
 
 ## Install
+
+**Download (Apple silicon):** get `Konklav-0.1.0-macos-arm64.zip` from
+[Releases](https://github.com/devolaw/konklav/releases/latest), unzip it and move `Konklav.app` to Applications.
+
+**Or build from source** (needs Rust):
 
 ```bash
 git clone https://github.com/devolaw/konklav.git
