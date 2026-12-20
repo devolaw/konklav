@@ -203,6 +203,13 @@ fn phase_tone(p: Phase) -> &'static str {
     }
 }
 
+/// The state word for the open room. Autopilot calls it Quiet when no task card runs, but while messages are
+/// still arriving the room is busy, so say Working rather than Quiet.
+fn state_word(d: &D, p: &ViewProps) -> String {
+    let talking = p.observer.is_some() && p.read.as_ref().and_then(|r| r.quiet_secs).is_some_and(|s| s < 180);
+    if d.ph == Phase::Quiet && talking { "Working".into() } else { phase::blurb(d.ph, d.asks) }
+}
+
 /// The one short sentence under the state word, only where it tells the owner what is wrong or what to do.
 fn sentence_text(ph: Phase, o: Option<&ObserverView>, asks: usize, omitted: Option<u64>, quiet_secs: Option<i64>) -> Option<String> {
     let o_default = ObserverView::default();
@@ -783,7 +790,7 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
     let start = window_from(lines.len(), shown, jumped);
     let draft = p.draft.clone();
     let hosted_ready = d.is_hosted && d.ready;
-    let word = phase::blurb(d.ph, d.asks);
+    let word = state_word(&d, &p);
     let stat_tone = if hosted_ready && d.blocking {
         if !p.stalled.is_empty() || d.trouble_shown || o.as_ref().is_some_and(|o| !o.stuck_work.is_empty()) { " red" } else { " hot" }
     } else { "" };
@@ -934,7 +941,7 @@ fn HomeScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, arm
     let b = read.briefing.clone();
     let held = !p.stalled.is_empty() || o.as_ref().is_some_and(|o| !o.native_pending.is_empty());
     let rules = if b.is_none() { rule_briefing(&read, o.as_ref()) } else { vec![] };
-    let word = phase::blurb(d.ph, d.asks);
+    let word = state_word(&d, &p);
     let sentence = sentence_text(d.ph, o.as_ref(), d.asks, d.omitted, read.quiet_secs);
     let icon = phase_icon(d.ph);
     let tone = phase_tone(d.ph);
@@ -1468,7 +1475,7 @@ pub fn View(props: ViewProps) -> Element {
                                             let hot = !offline && matches!(d.ph, Phase::Needs | Phase::RoundsFull);
                                             let red = !offline && matches!(d.ph, Phase::Holding | Phase::Trouble | Phase::Stuck);
                                             let n = if hot || red { d.items.max(1) } else { 0 };
-                                            (hot, red, n, phase::blurb(d.ph, d.asks))
+                                            (hot, red, n, state_word(&d, &props))
                                         } else if badge > 0 && !offline && hosted_row {
                                             (true, false, badge, phase::blurb(Phase::Needs, badge))
                                         } else if hosted_row {

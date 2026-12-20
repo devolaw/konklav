@@ -490,6 +490,11 @@ fn App() -> Element {
                             draft.set(String::new());
                             pending_send.set(None);
                             notice.set(Some("Sent.".into()));
+                            // a success needs no action, so it clears itself; anything newer is left alone
+                            tokio::time::sleep(Duration::from_secs(4)).await;
+                            if notice.peek().as_deref() == Some("Sent.") {
+                                notice.set(None);
+                            }
                         }
                         Ok(ComposeOutcome::Uncertain(m)) => {
                             pending_send.set(Some((text, id)));
