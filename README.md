@@ -62,7 +62,7 @@ Konklav closes both: the room keeps going until the goal is done, and linked tas
 
 - macOS (tested on Apple silicon)
 - [Hermes Agent](https://github.com/NousResearch/hermes-agent) installed locally, with the `hermes` command available.
-  Tested against hermes-agent `main` as of 18 December 2026 (commit `7beccd5`).
+  Tested against Hermes Agent v1.0.8 (commit `a6a7059`).
 - Rust (stable), only to build from source
 
 ## Install
