@@ -1,0 +1,24 @@
+name: macOS
+
+# Run by hand (Actions > macOS > Run workflow), e.g. before a release. GitHub is sometimes short of macOS
+# machines, so this is kept out of the push workflow: a wait here never turns the README badge red.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: clippy, tests (macOS, whole workspace)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install  # the version in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # The live tests and the --smoke check need a real Hermes install, so they run locally before each release.
+      - run: cargo test --workspace --locked

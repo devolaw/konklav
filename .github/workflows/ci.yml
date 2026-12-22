@@ -30,15 +30,3 @@ jobs:
       - run: cargo clippy -p pp-contracts -p pp-core -p pp-hermes -p pp-daemon --all-targets --locked -- -D warnings
       - run: cargo test -p pp-contracts -p pp-core -p pp-hermes -p pp-daemon --locked
 
-  # The whole workspace, app included. macOS machines are sometimes short on GitHub, so this job can wait or be
-  # cancelled by GitHub; the Linux job above still reports.
-  check:
-    name: clippy, tests (macOS, whole workspace)
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v5
-      - run: rustup toolchain install  # the version in rust-toolchain.toml
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      # The live tests and the --smoke check need a real Hermes install, so they run locally before each release.
-      - run: cargo test --workspace --locked

@@ -116,8 +116,9 @@ PP_LIVE=1 cargo test -p pp-hermes --test live           # read-only checks again
 cargo run -p pp-app -- --smoke                          # headless check
 ```
 
-CI runs `cargo fmt --check`, `cargo clippy -D warnings` and the tests for every push and pull request: the
-core crates on Linux, and the whole workspace, app included, on macOS. The live tests and the `--smoke` check need a real Hermes install, so they run locally against the
+CI runs `cargo fmt --check`, `cargo clippy -D warnings` and the tests on Linux for the core crates on every push
+and pull request. The whole workspace, app included, is checked on macOS by a separate workflow that is run by hand
+before each release. The live tests and the `--smoke` check need a real Hermes install, so they run locally against the
 tested Hermes version before each release.
 
 | Crate | Role |
