@@ -1,5 +1,7 @@
 # Konklav
 
+[![CI](https://github.com/devolaw/konklav/actions/workflows/ci.yml/badge.svg)](https://github.com/devolaw/konklav/actions/workflows/ci.yml)
+
 **An autopilot that keeps long-running agent teams working towards a goal, and pulls you in only when they need you.**
 
 Konklav is a macOS app for [Hermes Agent](https://github.com/NousResearch/hermes-agent) group rooms.
@@ -113,6 +115,10 @@ cargo test --workspace                                  # unit and scenario test
 PP_LIVE=1 cargo test -p pp-hermes --test live           # read-only checks against your local Hermes
 cargo run -p pp-app -- --smoke                          # headless check
 ```
+
+CI runs `cargo fmt --check`, `cargo clippy -D warnings` and the full test suite on macOS for every push and
+pull request. The live tests and the `--smoke` check need a real Hermes install, so they run locally against the
+tested Hermes version before each release.
 
 | Crate | Role |
 |---|---|

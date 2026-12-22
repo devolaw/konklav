@@ -1,0 +1,3 @@
+# Formatting-only commits, skipped by git blame (GitHub reads this file too).
+# Format the code with rustfmt
+7edfb3e44c4bf18d7dd8a257a8a4a725fb905e0f
