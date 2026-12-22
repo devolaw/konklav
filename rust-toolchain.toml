@@ -1,0 +1,5 @@
+# The Rust version CI uses, so a new Rust release cannot turn CI red on its own. Upgrade it in one deliberate commit.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+profile = "minimal"

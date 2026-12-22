@@ -77,7 +77,7 @@ pub fn evaluate_chair_done(
                 && e.actor.id == record.chair_member_id
         })
         .collect();
-    candidates.sort_by(|a, b| b.seq.cmp(&a.seq));
+    candidates.sort_by_key(|a| std::cmp::Reverse(a.seq));
 
     for ev in candidates {
         let text = ev.text().unwrap_or("");
