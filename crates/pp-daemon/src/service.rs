@@ -167,55 +167,90 @@ impl Handle {
     }
     pub async fn stop(&self, cancel_id: &str) -> Result<StopNative, Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::Stop(cancel_id.into(), t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::Stop(cancel_id.into(), t))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Send the human's own message (compose door). `client_event_id` is the idempotent retry key.
     pub async fn compose(&self, client_event_id: &str, text: &str) -> Result<ComposeOutcome, Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::Compose(client_event_id.into(), text.into(), t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::Compose(client_event_id.into(), text.into(), t))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Ask the Chair (by room handle) for a plain-language briefing now. The app's own side request, not owner input for the goal.
-    pub async fn request_briefing(&self, client_event_id: &str, chair_handle: &str) -> Result<ComposeOutcome, Gone> {
+    pub async fn request_briefing(
+        &self,
+        client_event_id: &str,
+        chair_handle: &str,
+    ) -> Result<ComposeOutcome, Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::RequestBriefing(client_event_id.into(), chair_handle.into(), t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::RequestBriefing(
+                client_event_id.into(),
+                chair_handle.into(),
+                t,
+            ))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner decision: carry on without stalled turn `task_id` (`on`), or hold for it again. Local state only.
     pub async fn ignore_native(&self, task_id: &str, on: bool) -> Result<bool, Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::IgnoreNative(task_id.into(), on, t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::IgnoreNative(task_id.into(), on, t))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner decision: carry on without the stuck linked card `task_id` (`on`), or wait for it again. Local state only; the card is not touched.
     pub async fn release_card(&self, task_id: &str, on: bool) -> Result<bool, Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::ReleaseCard(task_id.into(), on, t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::ReleaseCard(task_id.into(), on, t))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner confirms: ask Hermes to re-run the stalled member turn `task_id`.
     pub async fn retry_native(&self, task_id: &str) -> Result<RetryNative, Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::RetryNative(task_id.into(), t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::RetryNative(task_id.into(), t))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner allows `n` more continuation rounds past the soft limit.
     pub async fn grant_rounds(&self, n: u32) -> Result<(), Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::GrantRounds(n, t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::GrantRounds(n, t))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner fixed a failing member: earlier failures stop holding the automatic rounds.
     pub async fn resume_members(&self) -> Result<(), Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::ResumeMembers(t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::ResumeMembers(t))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     /// Owner adopts a card that has no link line (read-only on the board).
     pub async fn adopt_card(&self, id: &str) -> Result<pp_core::runner::AdoptResult, Gone> {
         let (t, r) = oneshot::channel();
-        self.tx.send(Cmd::Adopt(id.into(), t)).await.map_err(|_| Gone)?;
+        self.tx
+            .send(Cmd::Adopt(id.into(), t))
+            .await
+            .map_err(|_| Gone)?;
         r.await.map_err(|_| Gone)
     }
     pub async fn refresh(&self) -> Result<(), Gone> {
@@ -279,7 +314,11 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         };
         self.st.tasks = linked
             .into_iter()
-            .map(|(id, t)| TaskView { id, title: t.as_ref().map(|t| t.title.clone()), status: t.as_ref().map(|t| t.status.clone()) })
+            .map(|(id, t)| TaskView {
+                id,
+                title: t.as_ref().map(|t| t.title.clone()),
+                status: t.as_ref().map(|t| t.status.clone()),
+            })
             .collect();
     }
 
@@ -300,11 +339,18 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
                 self.st.last_error = r.last_error.clone();
                 self.st.room_cursor = r.room_cursor;
                 self.st.pending = r.pending_terminals.len() + r.pending_board_events.len();
-                self.st.outstanding = r.outstanding_root.as_ref().map(|o| (o.client_event_id.clone(), o.outcome));
+                self.st.outstanding = r
+                    .outstanding_root
+                    .as_ref()
+                    .map(|o| (o.client_event_id.clone(), o.outcome));
                 self.st.goal_id = Some(r.goal_id.clone());
                 self.st.chair = Some(r.chair_member_id.clone()).filter(|c| !c.is_empty());
                 self.st.board = Some(r.board.clone()).filter(|b| !b.is_empty());
-                self.st.target = r.target.as_ref().map(|t| TargetView { event_id: t.original_event_id.clone(), text: t.original_text.clone(), followups: t.followup_event_ids.len() });
+                self.st.target = r.target.as_ref().map(|t| TargetView {
+                    event_id: t.original_event_id.clone(),
+                    text: t.original_text.clone(),
+                    followups: t.followup_event_ids.len(),
+                });
             }
             None => {
                 self.st.has_record = false;
@@ -321,8 +367,17 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         let (used, cap) = self.runner.rounds();
         self.st.rounds_used = used;
         self.st.rounds_cap = cap;
-        self.st.limit_hit = self.st.armed && self.st.last_error.as_deref().is_some_and(|e| e.starts_with("round_limit:"));
-        self.st.mentioned_cards = if self.st.armed { self.runner.mentioned_cards() } else { vec![] };
+        self.st.limit_hit = self.st.armed
+            && self
+                .st
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("round_limit:"));
+        self.st.mentioned_cards = if self.st.armed {
+            self.runner.mentioned_cards()
+        } else {
+            vec![]
+        };
         self.st.native_pending = self.runner.native_pending();
         self.st.native_ignored = self.runner.native_ignored();
         self.st.member_trouble = if self.st.armed {
@@ -345,7 +400,12 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         if !self.st.armed {
             self.st.stuck_work.clear();
         }
-        self.st.trouble_held = self.st.armed && self.st.last_error.as_deref().is_some_and(|e| e.starts_with("member_trouble:"));
+        self.st.trouble_held = self.st.armed
+            && self
+                .st
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("member_trouble:"));
         self.st.save_uncertain = self.runner.save_uncertain();
         self.st.ownership = self.ownership;
         self.st.sends_enabled = self.sends_enabled;
@@ -357,7 +417,10 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Svc<C, R, B, P> {
         self.st.phase = Phase::Observing;
         self.publish();
         self.sends_enabled = self.runner.room().sends_enabled();
-        let out = self.runner.observe(self.ownership, self.sends_enabled).await;
+        let out = self
+            .runner
+            .observe(self.ownership, self.sends_enabled)
+            .await;
         self.st.last_outcome = label(&out).into();
         self.st.observed_at_ms = (self.now)();
         // Only a failed/incomplete read backs off; a held or waiting state is a healthy read.
@@ -383,7 +446,10 @@ where
     P: Persist + Sync + 'static,
 {
     spawn_with_clock(runner, ownership, || {
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0)
     })
 }
 
@@ -435,7 +501,14 @@ where
     let (stx, srx) = watch::channel(st.clone());
     let (tx, mut rx) = mpsc::channel::<Cmd>(16);
     let sends_enabled = st.sends_enabled;
-    let mut svc = Svc { runner, ownership, sends_enabled, st, tx: stx, now };
+    let mut svc = Svc {
+        runner,
+        ownership,
+        sends_enabled,
+        st,
+        tx: stx,
+        now,
+    };
     tokio::spawn(async move {
         let mut delay = Duration::ZERO; // observe once right away
         loop {
@@ -552,7 +625,13 @@ mod tests {
     }
 
     fn start(room: &FakeRoom, own: Ownership, persist: MemPersist) -> Handle {
-        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), binding(), room.clone(), Some(FakeBoard::default()), persist);
+        let r = Runner::new(
+            Engine::new(Store::empty(), TestClock::new()),
+            binding(),
+            room.clone(),
+            Some(FakeBoard::default()),
+            persist,
+        );
         spawn_with_clock(r, own, || 42)
     }
 
@@ -569,19 +648,34 @@ mod tests {
                 rx.changed().await.expect("service alive");
             }
         };
-        tokio::time::timeout(Duration::from_secs(600), fut).await.unwrap_or_else(|_| panic!("timed out waiting for: {what}; last={:?}", h.snapshot()))
+        tokio::time::timeout(Duration::from_secs(600), fut)
+            .await
+            .unwrap_or_else(|_| panic!("timed out waiting for: {what}; last={:?}", h.snapshot()))
     }
 
     fn arm_req(target: Option<RoomEvent>) -> ArmRequest {
-        ArmRequest { chair: CHAIR.into(), board: "fixture-board".into(), target: match target { Some(e) => ArmTarget::Event(e), None => ArmTarget::None } }
+        ArmRequest {
+            chair: CHAIR.into(),
+            board: "fixture-board".into(),
+            target: match target {
+                Some(e) => ArmTarget::Event(e),
+                None => ArmTarget::None,
+            },
+        }
     }
 
     #[tokio::test(start_paused = true)]
     async fn observes_immediately_then_goes_idle_quiet() {
         let room = FakeRoom::new("room-1");
         let h = start(&room, Ownership::ProcessLock, MemPersist::default());
-        let s = wait_for(&h, "first observation", |s| s.phase == Phase::Idle && s.observed_at_ms == 42).await;
-        assert_eq!((s.last_outcome.as_str(), s.has_record, s.armed), ("quiet", false, false));
+        let s = wait_for(&h, "first observation", |s| {
+            s.phase == Phase::Idle && s.observed_at_ms == 42
+        })
+        .await;
+        assert_eq!(
+            (s.last_outcome.as_str(), s.has_record, s.armed),
+            ("quiet", false, false)
+        );
         assert_eq!(s.next_delay_ms, 5_000);
         h.shutdown().await;
     }
@@ -608,12 +702,21 @@ mod tests {
     async fn closed_gate_service_reports_sends_off_and_never_sends() {
         let room = FakeRoom::new("room-1");
         room.with(|s| s.allow_live_sends = false);
-        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), binding(), room.clone(), None::<FakeBoard>, MemPersist::default());
+        let r = Runner::new(
+            Engine::new(Store::empty(), TestClock::new()),
+            binding(),
+            room.clone(),
+            None::<FakeBoard>,
+            MemPersist::default(),
+        );
         let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
         let m = room.human("target");
         h.arm(arm_req(Some(m))).await.unwrap();
         room.settle("settled", &[(EM, "nothing")]);
-        let s = wait_for(&h, "refused", |s| matches!(&s.outstanding, Some((_, RootOutcome::Refused)))).await;
+        let s = wait_for(&h, "refused", |s| {
+            matches!(&s.outstanding, Some((_, RootOutcome::Refused)))
+        })
+        .await;
         assert!(!s.sends_enabled);
         assert_eq!(room.send_count(), 0);
         assert!(s.attention.iter().any(|a| a.kind == "automation_disabled"));
@@ -630,7 +733,11 @@ mod tests {
         wait_for(&h, "held", |s| s.last_outcome == "held_ownership").await;
         tokio::time::sleep(Duration::from_secs(60)).await;
         assert_eq!(room.send_count(), 0);
-        assert!(h.snapshot().attention.iter().any(|a| a.kind == "ownership_unverified"));
+        assert!(h
+            .snapshot()
+            .attention
+            .iter()
+            .any(|a| a.kind == "ownership_unverified"));
         h.shutdown().await;
     }
 
@@ -643,12 +750,18 @@ mod tests {
         room.with(|s| s.fail_reads = true);
         let mut seen = vec![];
         for want in 1..=6u32 {
-            let s = wait_for(&h, "failure", |s| s.consecutive_failures >= want && s.phase == Phase::Idle).await;
+            let s = wait_for(&h, "failure", |s| {
+                s.consecutive_failures >= want && s.phase == Phase::Idle
+            })
+            .await;
             seen.push(s.next_delay_ms);
         }
         assert_eq!(seen, vec![5_000, 10_000, 20_000, 40_000, 60_000, 60_000]);
         room.with(|s| s.fail_reads = false);
-        let s = wait_for(&h, "recovery", |s| s.consecutive_failures == 0 && s.phase == Phase::Idle && s.last_outcome != "incomplete").await;
+        let s = wait_for(&h, "recovery", |s| {
+            s.consecutive_failures == 0 && s.phase == Phase::Idle && s.last_outcome != "incomplete"
+        })
+        .await;
         assert_eq!(s.next_delay_ms, 5_000);
         h.shutdown().await;
     }
@@ -661,7 +774,12 @@ mod tests {
         let before = h.snapshot().revision;
         h.refresh().await.unwrap();
         // far less than the 5 s cadence
-        tokio::time::timeout(Duration::from_millis(100), wait_for(&h, "refresh", |s| s.revision > before + 1)).await.expect("refresh must not wait for the timer");
+        tokio::time::timeout(
+            Duration::from_millis(100),
+            wait_for(&h, "refresh", |s| s.revision > before + 1),
+        )
+        .await
+        .expect("refresh must not wait for the timer");
         h.shutdown().await;
     }
 
@@ -700,22 +818,38 @@ mod tests {
         room.with(|s| s.allow_live_sends = false);
 
         let mk = |room: &FakeRoom| {
-            let r = Runner::new(Engine::new(filestore::load(&path), TestClock::new()), binding(), room.clone(), None::<FakeBoard>, FilePersist::new(&path));
+            let r = Runner::new(
+                Engine::new(filestore::load(&path), TestClock::new()),
+                binding(),
+                room.clone(),
+                None::<FakeBoard>,
+                FilePersist::new(&path),
+            );
             spawn_with_clock(r, Ownership::ProcessLock, || 1)
         };
         let h1 = mk(&room);
         let m = room.human("target");
         h1.arm(arm_req(Some(m))).await.unwrap();
         room.settle("settled", &[(EM, "nothing")]);
-        let s1 = wait_for(&h1, "refused", |s| matches!(&s.outstanding, Some((_, RootOutcome::Refused)))).await;
+        let s1 = wait_for(&h1, "refused", |s| {
+            matches!(&s.outstanding, Some((_, RootOutcome::Refused)))
+        })
+        .await;
         let first_id = s1.outstanding.unwrap().0;
         h1.shutdown().await;
 
         // "process restart": new service, same file; gate opens (owner activation).
         room.with(|s| s.allow_live_sends = true);
         let h2 = mk(&room);
-        let s2 = wait_for(&h2, "resumed + sent once", |s| matches!(&s.outstanding, Some((_, RootOutcome::Accepted)))).await;
-        assert_eq!(s2.outstanding.unwrap().0, first_id, "same intent after restart");
+        let s2 = wait_for(&h2, "resumed + sent once", |s| {
+            matches!(&s.outstanding, Some((_, RootOutcome::Accepted)))
+        })
+        .await;
+        assert_eq!(
+            s2.outstanding.unwrap().0,
+            first_id,
+            "same intent after restart"
+        );
         assert_eq!(room.send_count(), 1);
         h2.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
@@ -732,16 +866,32 @@ mod arm_target_tests {
     #[tokio::test(start_paused = true)]
     async fn latest_human_target_binds_the_newest_human_message_and_skips_bridge_roots() {
         let room = FakeRoom::new("room-1");
-        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), None::<FakeBoard>, MemPersist::default());
+        let r = Runner::new(
+            Engine::new(Store::empty(), TestClock::new()),
+            Binding::hosted("conn", "default", "default", "room-1"),
+            room.clone(),
+            None::<FakeBoard>,
+            MemPersist::default(),
+        );
         let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
         room.human("first request");
         let newest = room.human("newest request");
-        let out = h.arm(ArmRequest { chair: "c".into(), board: "".into(), target: ArmTarget::LatestHuman }).await.unwrap();
+        let out = h
+            .arm(ArmRequest {
+                chair: "c".into(),
+                board: "".into(),
+                target: ArmTarget::LatestHuman,
+            })
+            .await
+            .unwrap();
         assert!(out.ok);
         let s = h.snapshot();
         assert!(s.armed && s.room_cursor >= newest.seq);
         let t = s.target.expect("bound target");
-        assert_eq!((t.event_id.as_str(), t.text.as_deref(), t.followups), (newest.event_id.as_str(), Some("newest request"), 0));
+        assert_eq!(
+            (t.event_id.as_str(), t.text.as_deref(), t.followups),
+            (newest.event_id.as_str(), Some("newest request"), 0)
+        );
         h.shutdown().await;
     }
 }
@@ -754,7 +904,13 @@ mod compose_tests {
     use pp_core::store::Store;
 
     fn start(room: &FakeRoom) -> Handle {
-        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), None::<FakeBoard>, MemPersist::default());
+        let r = Runner::new(
+            Engine::new(Store::empty(), TestClock::new()),
+            Binding::hosted("conn", "default", "default", "room-1"),
+            room.clone(),
+            None::<FakeBoard>,
+            MemPersist::default(),
+        );
         spawn_with_clock(r, Ownership::ProcessLock, || 1)
     }
 
@@ -762,10 +918,16 @@ mod compose_tests {
     async fn compose_goes_through_the_service_and_respects_the_gate() {
         let room = FakeRoom::new("room-1");
         let h = start(&room);
-        assert!(matches!(h.compose("c1", "hello room").await.unwrap(), ComposeOutcome::Sent(_)));
+        assert!(matches!(
+            h.compose("c1", "hello room").await.unwrap(),
+            ComposeOutcome::Sent(_)
+        ));
         assert_eq!(room.send_count(), 1);
         room.with(|s| s.allow_live_sends = false);
-        assert_eq!(h.compose("c2", "blocked").await.unwrap(), ComposeOutcome::Disabled);
+        assert_eq!(
+            h.compose("c2", "blocked").await.unwrap(),
+            ComposeOutcome::Disabled
+        );
         assert_eq!(room.send_count(), 1);
         h.shutdown().await;
     }
@@ -782,14 +944,34 @@ mod board_tests {
     async fn linked_cards_are_discovered_enrolled_and_shown_read_only() {
         let room = FakeRoom::new("room-1");
         let board = FakeBoard::default();
-        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), Some(board.clone()), MemPersist::default());
+        let r = Runner::new(
+            Engine::new(Store::empty(), TestClock::new()),
+            Binding::hosted("conn", "default", "default", "room-1"),
+            room.clone(),
+            Some(board.clone()),
+            MemPersist::default(),
+        );
         let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
         let m = room.human("build X");
-        h.arm(ArmRequest { chair: "c".into(), board: "fixture-board".into(), target: ArmTarget::Event(m) }).await.unwrap();
+        h.arm(ArmRequest {
+            chair: "c".into(),
+            board: "fixture-board".into(),
+            target: ArmTarget::Event(m),
+        })
+        .await
+        .unwrap();
         let s = h.snapshot();
         assert_eq!(s.board.as_deref(), Some("fixture-board"));
-        let goal = s.goal_id.clone().expect("goal id shown so cards can be linked");
-        board.add_task("t_linked", "fixture-board", &link_body(&goal, "room-1", "fixture-board"), "running");
+        let goal = s
+            .goal_id
+            .clone()
+            .expect("goal id shown so cards can be linked");
+        board.add_task(
+            "t_linked",
+            "fixture-board",
+            &link_body(&goal, "room-1", "fixture-board"),
+            "running",
+        );
         board.add_task("t_other", "fixture-board", "no marker", "running");
         board.add_event("t_other", "completed", None);
         board.add_event("t_linked", "review_requested", Some(1));
@@ -808,8 +990,15 @@ mod board_tests {
         })
         .await
         .expect("linked task shown");
-        assert_eq!(s.tasks.len(), 1, "unrelated card is never enrolled or shown");
-        assert_eq!((s.tasks[0].id.as_str(), s.tasks[0].status.as_deref()), ("t_linked", Some("running")));
+        assert_eq!(
+            s.tasks.len(),
+            1,
+            "unrelated card is never enrolled or shown"
+        );
+        assert_eq!(
+            (s.tasks[0].id.as_str(), s.tasks[0].status.as_deref()),
+            ("t_linked", Some("running"))
+        );
         h.shutdown().await;
     }
 }
@@ -823,14 +1012,33 @@ mod adopt_tests {
     use pp_core::store::Store;
 
     #[tokio::test(start_paused = true)]
-    async fn adopting_through_the_service_shows_the_card_and_suggests_mentioned_ids_until_adopted() {
+    async fn adopting_through_the_service_shows_the_card_and_suggests_mentioned_ids_until_adopted()
+    {
         let room = FakeRoom::new("room-1");
         let board = FakeBoard::default();
-        let r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), Some(board.clone()), MemPersist::default());
+        let r = Runner::new(
+            Engine::new(Store::empty(), TestClock::new()),
+            Binding::hosted("conn", "default", "default", "room-1"),
+            room.clone(),
+            Some(board.clone()),
+            MemPersist::default(),
+        );
         let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
         let m = room.human("build X");
-        h.arm(ArmRequest { chair: "c".into(), board: "fixture-board".into(), target: ArmTarget::Event(m) }).await.unwrap();
-        room.settle("settled", &[("mbpeer0000000000000001", "Waiting for t_5ecd3019 to finish grading.")]);
+        h.arm(ArmRequest {
+            chair: "c".into(),
+            board: "fixture-board".into(),
+            target: ArmTarget::Event(m),
+        })
+        .await
+        .unwrap();
+        room.settle(
+            "settled",
+            &[(
+                "mbpeer0000000000000001",
+                "Waiting for t_5ecd3019 to finish grading.",
+            )],
+        );
         board.add_task("t_5ecd3019", "fixture-board", "no link line", "running");
         h.refresh().await.unwrap();
         let mut rx = h.status.clone();
@@ -850,11 +1058,20 @@ mod adopt_tests {
         assert_eq!(s.mentioned_cards, vec!["t_5ecd3019".to_string()]);
         assert!(s.tasks.is_empty());
         let r = h.adopt_card("t_5ecd3019").await.unwrap();
-        assert!(matches!(r, AdoptResult::Adopted { ref status, delivers_result: false, .. } if status == "running"), "{r:?}");
+        assert!(
+            matches!(r, AdoptResult::Adopted { ref status, delivers_result: false, .. } if status == "running"),
+            "{r:?}"
+        );
         let s = h.snapshot();
         assert_eq!(s.tasks.len(), 1);
-        assert!(s.mentioned_cards.is_empty(), "no longer suggested once tracked");
-        assert_eq!(h.adopt_card("t_5ecd3019").await.unwrap(), AdoptResult::AlreadyTracked);
+        assert!(
+            s.mentioned_cards.is_empty(),
+            "no longer suggested once tracked"
+        );
+        assert_eq!(
+            h.adopt_card("t_5ecd3019").await.unwrap(),
+            AdoptResult::AlreadyTracked
+        );
         h.shutdown().await;
     }
 }
@@ -869,11 +1086,23 @@ mod limit_tests {
     #[tokio::test(start_paused = true)]
     async fn service_reports_the_limit_hit_and_grant_resumes() {
         let room = FakeRoom::new("room-1");
-        let mut r = Runner::new(Engine::new(Store::empty(), TestClock::new()), Binding::hosted("conn", "default", "default", "room-1"), room.clone(), None::<FakeBoard>, MemPersist::default());
+        let mut r = Runner::new(
+            Engine::new(Store::empty(), TestClock::new()),
+            Binding::hosted("conn", "default", "default", "room-1"),
+            room.clone(),
+            None::<FakeBoard>,
+            MemPersist::default(),
+        );
         r.set_round_limit(Some(1));
         let h = spawn_with_clock(r, Ownership::ProcessLock, || 1);
         let m = room.human("go");
-        h.arm(ArmRequest { chair: "c".into(), board: String::new(), target: ArmTarget::Event(m) }).await.unwrap();
+        h.arm(ArmRequest {
+            chair: "c".into(),
+            board: String::new(),
+            target: ArmTarget::Event(m),
+        })
+        .await
+        .unwrap();
         let wait = |mut rx: watch::Receiver<Status>, f: fn(&Status) -> bool| async move {
             tokio::time::timeout(Duration::from_secs(900), async {
                 loop {

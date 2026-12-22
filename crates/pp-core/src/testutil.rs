@@ -66,13 +66,23 @@ pub fn intent(goal: &str, native_id: &str, through: i64) -> RootIntent {
     }
 }
 
-pub fn ev(seq: i64, id: &str, kind: &str, actor_kind: &str, actor_id: &str, payload: Value) -> RoomEvent {
+pub fn ev(
+    seq: i64,
+    id: &str,
+    kind: &str,
+    actor_kind: &str,
+    actor_id: &str,
+    payload: Value,
+) -> RoomEvent {
     RoomEvent {
         room_id: "room-1".into(),
         seq,
         event_id: id.into(),
         kind: kind.into(),
-        actor: RoomActor { kind: actor_kind.into(), id: actor_id.into() },
+        actor: RoomActor {
+            kind: actor_kind.into(),
+            id: actor_id.into(),
+        },
         authority_epoch: Some(1),
         payload: payload.as_object().cloned().unwrap_or_else(Map::new),
         created_at: seq as f64,
@@ -80,22 +90,57 @@ pub fn ev(seq: i64, id: &str, kind: &str, actor_kind: &str, actor_id: &str, payl
 }
 
 pub fn user_msg(seq: i64, id: &str, text: &str) -> RoomEvent {
-    ev(seq, id, "message.user", "user", "desktop", json!({ "text": text }))
+    ev(
+        seq,
+        id,
+        "message.user",
+        "user",
+        "desktop",
+        json!({ "text": text }),
+    )
 }
 
 pub fn member_msg(seq: i64, id: &str, member: &str, discussion: &str, text: &str) -> RoomEvent {
-    ev(seq, id, "message.member", "member", member, json!({ "text": text, "discussion_event_id": discussion, "member_id": member }))
+    ev(
+        seq,
+        id,
+        "message.member",
+        "member",
+        member,
+        json!({ "text": text, "discussion_event_id": discussion, "member_id": member }),
+    )
 }
 
 pub fn settled(seq: i64, message_event_id: &str) -> RoomEvent {
-    ev(seq, &format!("ts{seq}"), "turn.settled", "system", "driver", json!({ "message_event_id": message_event_id }))
+    ev(
+        seq,
+        &format!("ts{seq}"),
+        "turn.settled",
+        "system",
+        "driver",
+        json!({ "message_event_id": message_event_id }),
+    )
 }
 
 pub fn stop(seq: i64) -> RoomEvent {
-    ev(seq, &format!("stop{seq}"), "room.stop_requested", "user", "desktop", json!({}))
+    ev(
+        seq,
+        &format!("stop{seq}"),
+        "room.stop_requested",
+        "user",
+        "desktop",
+        json!({}),
+    )
 }
 
 #[allow(dead_code)]
 pub fn activity(seq: i64, status: &str, discussion: &str) -> RoomEvent {
-    ev(seq, &format!("act{seq}"), "room.activity", "system", "driver", json!({ "status": status, "discussion_event_id": discussion }))
+    ev(
+        seq,
+        &format!("act{seq}"),
+        "room.activity",
+        "system",
+        "driver",
+        json!({ "status": status, "discussion_event_id": discussion }),
+    )
 }

@@ -70,14 +70,35 @@ impl CatchUpAcc {
 
     /// Walk the authority records in the page from the owner we know: each `authority.lost` / `authority.claimed` must name the current owner as
     /// `previous_gateway_id` and carry exactly epoch + 1. Returns the epochs passed through when the walk ends at the page's authority.
-    fn proven_chain(known: &RoomAuthorityRef, now: &pp_contracts::RoomAuthority, room_id: &str, events: &[RoomEvent]) -> Option<Vec<i64>> {
-        let mut evs: Vec<&RoomEvent> = events.iter().filter(|e| e.room_id == room_id && (e.kind == "authority.lost" || e.kind == "authority.claimed")).collect();
+    fn proven_chain(
+        known: &RoomAuthorityRef,
+        now: &pp_contracts::RoomAuthority,
+        room_id: &str,
+        events: &[RoomEvent],
+    ) -> Option<Vec<i64>> {
+        let mut evs: Vec<&RoomEvent> = events
+            .iter()
+            .filter(|e| {
+                e.room_id == room_id
+                    && (e.kind == "authority.lost" || e.kind == "authority.claimed")
+            })
+            .collect();
         evs.sort_by_key(|e| e.seq);
         let (mut gw, mut epoch) = (known.gateway_id.clone(), known.epoch);
         let mut passed = vec![epoch];
         for e in evs {
-            let s = |k: &str| e.payload.get(k).and_then(|v| v.as_str()).map(str::to_string);
-            let (Some(new_gw), Some(new_epoch)) = (s("authority_gateway_id"), e.payload.get("authority_epoch").and_then(|v| v.as_i64())) else { continue };
+            let s = |k: &str| {
+                e.payload
+                    .get(k)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string)
+            };
+            let (Some(new_gw), Some(new_epoch)) = (
+                s("authority_gateway_id"),
+                e.payload.get("authority_epoch").and_then(|v| v.as_i64()),
+            ) else {
+                continue;
+            };
             if new_epoch <= epoch {
                 continue; // a record from before the owner we know
             }
@@ -108,11 +129,20 @@ impl CatchUpAcc {
                 }
             }
         }
-        let authority = RoomAuthorityRef { gateway_id: auth.gateway_id.clone(), epoch: auth.epoch };
+        let authority = RoomAuthorityRef {
+            gateway_id: auth.gateway_id.clone(),
+            epoch: auth.epoch,
+        };
         let mut consumed = self.cursor;
         for ev in &page.events {
-            let epoch_ok = ev.authority_epoch.is_none_or(|e| e == authority.epoch || passed.contains(&e));
-            if ev.room_id != self.room_id || ev.seq <= consumed || ev.event_id.is_empty() || !epoch_ok {
+            let epoch_ok = ev
+                .authority_epoch
+                .is_none_or(|e| e == authority.epoch || passed.contains(&e));
+            if ev.room_id != self.room_id
+                || ev.seq <= consumed
+                || ev.event_id.is_empty()
+                || !epoch_ok
+            {
                 return Err(PageError::ForeignFact);
             }
             consumed = ev.seq;
@@ -156,13 +186,28 @@ mod tests {
     use pp_contracts::RoomAuthority;
 
     fn page(events: Vec<RoomEvent>, cursor: i64, latest: i64, has_more: bool) -> LogPage {
-        LogPage { events, cursor, latest_seq: latest, has_more, authority: Some(RoomAuthority { gateway_id: "g".into(), epoch: 1 }) }
+        LogPage {
+            events,
+            cursor,
+            latest_seq: latest,
+            has_more,
+            authority: Some(RoomAuthority {
+                gateway_id: "g".into(),
+                epoch: 1,
+            }),
+        }
     }
 
     #[test]
     fn single_complete_page() {
         let mut a = CatchUpAcc::new("room-1", 0, None);
-        a.push(&page(vec![user_msg(1, "a", "x"), user_msg(2, "b", "y")], 2, 2, false)).unwrap();
+        a.push(&page(
+            vec![user_msg(1, "a", "x"), user_msg(2, "b", "y")],
+            2,
+            2,
+            false,
+        ))
+        .unwrap();
         assert!(!a.wants_more());
         let r = a.finish();
         assert!(r.complete && r.cursor == 2 && r.events.len() == 2);
@@ -171,21 +216,27 @@ mod tests {
     #[test]
     fn multi_page_advances_cursor_only_to_consumed() {
         let mut a = CatchUpAcc::new("room-1", 0, None);
-        a.push(&page(vec![user_msg(1, "a", "x")], 1, 5, true)).unwrap();
+        a.push(&page(vec![user_msg(1, "a", "x")], 1, 5, true))
+            .unwrap();
         assert!(a.wants_more() && a.cursor() == 1);
-        a.push(&page(vec![user_msg(5, "e", "z")], 5, 5, false)).unwrap();
+        a.push(&page(vec![user_msg(5, "e", "z")], 5, 5, false))
+            .unwrap();
         assert!(a.finish().complete);
     }
 
     #[test]
     fn has_more_with_no_events_is_a_partial_stall_never_complete() {
         let mut a = CatchUpAcc::new("room-1", 0, None);
-        a.push(&page(vec![user_msg(1, "a", "x")], 1, 9, true)).unwrap();
+        a.push(&page(vec![user_msg(1, "a", "x")], 1, 9, true))
+            .unwrap();
         a.push(&page(vec![], 1, 9, true)).unwrap();
         assert!(!a.wants_more());
         let r = a.finish();
         assert!(!r.complete);
-        assert_eq!(r.cursor, 1, "cursor stays at the last consumed event, not the absolute tail");
+        assert_eq!(
+            r.cursor, 1,
+            "cursor stays at the last consumed event, not the absolute tail"
+        );
         assert_eq!(r.latest_seq, 9);
     }
 
@@ -194,7 +245,13 @@ mod tests {
         let mut a = CatchUpAcc::new("room-1", 0, None);
         for i in 1..=(MAX_PAGES as i64) {
             assert!(a.wants_more());
-            a.push(&page(vec![user_msg(i, &format!("e{i}"), "x")], i, 10_000, true)).unwrap();
+            a.push(&page(
+                vec![user_msg(i, &format!("e{i}"), "x")],
+                i,
+                10_000,
+                true,
+            ))
+            .unwrap();
         }
         assert!(!a.wants_more());
         assert!(!a.finish().complete);
@@ -203,17 +260,44 @@ mod tests {
     #[test]
     fn rejects_foreign_room_regression_authority_change_and_bad_cursor() {
         let mut a = CatchUpAcc::new("room-1", 5, None);
-        assert_eq!(a.push(&page(vec![user_msg(3, "a", "x")], 3, 3, false)), Err(PageError::Malformed)); // latest < cursor
+        assert_eq!(
+            a.push(&page(vec![user_msg(3, "a", "x")], 3, 3, false)),
+            Err(PageError::Malformed)
+        ); // latest < cursor
         let mut a = CatchUpAcc::new("room-1", 0, None);
         let mut foreign = user_msg(1, "a", "x");
         foreign.room_id = "other".into();
-        assert_eq!(a.push(&page(vec![foreign], 1, 1, false)), Err(PageError::ForeignFact));
-        let mut a = CatchUpAcc::new("room-1", 0, Some(RoomAuthorityRef { gateway_id: "g".into(), epoch: 0 }));
-        assert_eq!(a.push(&page(vec![], 0, 0, false)), Err(PageError::AuthorityChanged));
+        assert_eq!(
+            a.push(&page(vec![foreign], 1, 1, false)),
+            Err(PageError::ForeignFact)
+        );
+        let mut a = CatchUpAcc::new(
+            "room-1",
+            0,
+            Some(RoomAuthorityRef {
+                gateway_id: "g".into(),
+                epoch: 0,
+            }),
+        );
+        assert_eq!(
+            a.push(&page(vec![], 0, 0, false)),
+            Err(PageError::AuthorityChanged)
+        );
         let mut a = CatchUpAcc::new("room-1", 0, None);
-        assert_eq!(a.push(&page(vec![user_msg(1, "a", "x")], 7, 7, false)), Err(PageError::CursorMismatch));
+        assert_eq!(
+            a.push(&page(vec![user_msg(1, "a", "x")], 7, 7, false)),
+            Err(PageError::CursorMismatch)
+        );
         let mut a = CatchUpAcc::new("room-1", 0, None);
-        assert_eq!(a.push(&page(vec![user_msg(2, "a", "x"), user_msg(2, "b", "x")], 2, 2, false)), Err(PageError::ForeignFact)); // non-increasing seq
+        assert_eq!(
+            a.push(&page(
+                vec![user_msg(2, "a", "x"), user_msg(2, "b", "x")],
+                2,
+                2,
+                false
+            )),
+            Err(PageError::ForeignFact)
+        ); // non-increasing seq
         let mut a = CatchUpAcc::new("room-1", 0, None);
         let mut p = page(vec![], 0, 0, false);
         p.authority = None;
@@ -225,7 +309,10 @@ mod tests {
         let mut a = CatchUpAcc::new("room-1", 0, None);
         let mut e = user_msg(1, "a", "x");
         e.authority_epoch = Some(9);
-        assert_eq!(a.push(&page(vec![e], 1, 1, false)), Err(PageError::ForeignFact));
+        assert_eq!(
+            a.push(&page(vec![e], 1, 1, false)),
+            Err(PageError::ForeignFact)
+        );
     }
 
     #[allow(dead_code)] // unused test helper; kept until its removal is decided
@@ -247,26 +334,99 @@ mod tests {
 
     #[test]
     fn a_hand_off_chain_proven_by_the_log_is_followed_and_anything_else_still_needs_recovery() {
-        let known = || CatchUpAcc::new("room-1", 5, Some(RoomAuthorityRef { gateway_id: "g".into(), epoch: 1 }));
-        let pg = |ev: Vec<RoomEvent>, gw: &str, epoch: i64| { let n = 5 + ev.len() as i64; LogPage { events: ev, cursor: n, latest_seq: n, has_more: false, authority: Some(RoomAuthority { gateway_id: gw.into(), epoch }) } };
+        let known = || {
+            CatchUpAcc::new(
+                "room-1",
+                5,
+                Some(RoomAuthorityRef {
+                    gateway_id: "g".into(),
+                    epoch: 1,
+                }),
+            )
+        };
+        let pg = |ev: Vec<RoomEvent>, gw: &str, epoch: i64| {
+            let n = 5 + ev.len() as i64;
+            LogPage {
+                events: ev,
+                cursor: n,
+                latest_seq: n,
+                has_more: false,
+                authority: Some(RoomAuthority {
+                    gateway_id: gw.into(),
+                    epoch,
+                }),
+            }
+        };
         // one step
         let mut a = known();
-        a.push(&pg(vec![auth_event(6, "authority.lost", "g", "g:store", 2)], "g:store", 2)).unwrap();
+        a.push(&pg(
+            vec![auth_event(6, "authority.lost", "g", "g:store", 2)],
+            "g:store",
+            2,
+        ))
+        .unwrap();
         assert_eq!(a.finish().authority.unwrap().epoch, 2);
         // two steps, back to the original gateway (what really happened: lost -> store -> claimed)
         let mut a = known();
-        a.push(&pg(vec![auth_event(6, "authority.lost", "g", "g:store", 2), auth_event(7, "authority.claimed", "g:store", "g", 3)], "g", 3)).unwrap();
+        a.push(&pg(
+            vec![
+                auth_event(6, "authority.lost", "g", "g:store", 2),
+                auth_event(7, "authority.claimed", "g:store", "g", 3),
+            ],
+            "g",
+            3,
+        ))
+        .unwrap();
         let r = a.finish();
-        assert!(r.complete && r.cursor == 7 && r.authority.as_ref().unwrap().epoch == 3 && r.authority.unwrap().gateway_id == "g");
+        assert!(
+            r.complete
+                && r.cursor == 7
+                && r.authority.as_ref().unwrap().epoch == 3
+                && r.authority.unwrap().gateway_id == "g"
+        );
         // no record of it in the log
-        assert_eq!(known().push(&pg(vec![user_msg(6, "a", "x")], "g:store", 2)), Err(PageError::AuthorityChanged));
+        assert_eq!(
+            known().push(&pg(vec![user_msg(6, "a", "x")], "g:store", 2)),
+            Err(PageError::AuthorityChanged)
+        );
         // record names a different previous owner
-        assert_eq!(known().push(&pg(vec![auth_event(6, "authority.lost", "other", "g:store", 2)], "g:store", 2)), Err(PageError::AuthorityChanged));
+        assert_eq!(
+            known().push(&pg(
+                vec![auth_event(6, "authority.lost", "other", "g:store", 2)],
+                "g:store",
+                2
+            )),
+            Err(PageError::AuthorityChanged)
+        );
         // skipped epoch
-        assert_eq!(known().push(&pg(vec![auth_event(6, "authority.lost", "g", "g:store", 3)], "g:store", 3)), Err(PageError::AuthorityChanged));
+        assert_eq!(
+            known().push(&pg(
+                vec![auth_event(6, "authority.lost", "g", "g:store", 3)],
+                "g:store",
+                3
+            )),
+            Err(PageError::AuthorityChanged)
+        );
         // chain does not end where the page says
-        assert_eq!(known().push(&pg(vec![auth_event(6, "authority.lost", "g", "evil", 2)], "g:store", 2)), Err(PageError::AuthorityChanged));
+        assert_eq!(
+            known().push(&pg(
+                vec![auth_event(6, "authority.lost", "g", "evil", 2)],
+                "g:store",
+                2
+            )),
+            Err(PageError::AuthorityChanged)
+        );
         // broken chain (second link names a stranger)
-        assert_eq!(known().push(&pg(vec![auth_event(6, "authority.lost", "g", "g:store", 2), auth_event(7, "authority.claimed", "x", "g", 3)], "g", 3)), Err(PageError::AuthorityChanged));
+        assert_eq!(
+            known().push(&pg(
+                vec![
+                    auth_event(6, "authority.lost", "g", "g:store", 2),
+                    auth_event(7, "authority.claimed", "x", "g", 3)
+                ],
+                "g",
+                3
+            )),
+            Err(PageError::AuthorityChanged)
+        );
     }
 }

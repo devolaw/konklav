@@ -13,7 +13,10 @@ pub enum State {
     /// Websocket closed but the process is alive: trying to reconnect.
     Reconnecting,
     /// Process gone: restarting (attempt counts consecutive failures since the last healthy moment).
-    Restarting { attempt: u32, reason: String },
+    Restarting {
+        attempt: u32,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -27,7 +30,11 @@ pub struct Health {
 
 impl Health {
     pub fn up() -> Self {
-        Self { state: State::Up, restarts: 0, last_restart_at: None }
+        Self {
+            state: State::Up,
+            restarts: 0,
+            last_restart_at: None,
+        }
     }
 }
 
@@ -41,7 +48,10 @@ const TICK: Duration = Duration::from_secs(2);
 const RECONNECTS_BEFORE_RESTART: u32 = 3;
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Start the supervisor task; the receiver always holds the current [`Health`].
@@ -113,8 +123,10 @@ pub fn banner(h: &Health) -> Option<String> {
         State::Reconnecting => Some("Lost the connection to Hermes. Reconnecting…".into()),
         State::Restarting { attempt, reason } => {
             let _ = reason;
-            Some(format!("Hermes is restarting (try {attempt}). Nothing is lost."))
-        },
+            Some(format!(
+                "Hermes is restarting (try {attempt}). Nothing is lost."
+            ))
+        }
     }
 }
 
@@ -134,7 +146,10 @@ mod tests {
     fn banner_only_when_something_is_wrong() {
         assert_eq!(banner(&Health::up()), None);
         let mut h = Health::up();
-        h.state = State::Restarting { attempt: 2, reason: "exited (signal: 9)".into() };
+        h.state = State::Restarting {
+            attempt: 2,
+            reason: "exited (signal: 9)".into(),
+        };
         assert!(banner(&h).unwrap().contains("try 2"));
         h.state = State::Reconnecting;
         assert!(banner(&h).unwrap().contains("Reconnecting"));
@@ -148,7 +163,11 @@ mod tests {
     /// Like `fake_hermes`, but the first `n` websockets are accepted and then closed before any reply,
     /// the way Hermes behaves while its gateway runtime is still starting.
     pub(crate) fn fake_hermes_closing_first(n: u32) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("pp-fake-hermes-{}-{}-{n}", std::process::id(), now_secs()));
+        let dir = std::env::temp_dir().join(format!(
+            "pp-fake-hermes-{}-{}-{n}",
+            std::process::id(),
+            now_secs()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let py = dir.join("srv.py");
         std::fs::write(
@@ -191,7 +210,11 @@ asyncio.run(main())
         )
         .unwrap();
         let sh = dir.join("hermes");
-        std::fs::write(&sh, format!("#!/bin/sh\nexec python3 {} \"$@\"\n", py.display())).unwrap();
+        std::fs::write(
+            &sh,
+            format!("#!/bin/sh\nexec python3 {} \"$@\"\n", py.display()),
+        )
+        .unwrap();
         std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
         sh
     }
@@ -215,23 +238,47 @@ asyncio.run(main())
     async fn start_waits_until_room_calls_answer_so_the_first_call_works() {
         // a cold Hermes: the first websockets are closed while its gateway runtime starts
         let bin = fake_hermes_closing_first(3);
-        let server = HermesServer::spawn(&bin.to_string_lossy(), None, None).await.expect("ready once calls answer");
-        let client = RpcClient::connect(&server.ws_url()).await.expect("connect right after spawn");
-        assert_eq!(client.call("groups.list", serde_json::json!({}), Duration::from_secs(3)).await.unwrap(), "pong", "first call after start must not see a closed socket");
+        let server = HermesServer::spawn(&bin.to_string_lossy(), None, None)
+            .await
+            .expect("ready once calls answer");
+        let client = RpcClient::connect(&server.ws_url())
+            .await
+            .expect("connect right after spawn");
+        assert_eq!(
+            client
+                .call("groups.list", serde_json::json!({}), Duration::from_secs(3))
+                .await
+                .unwrap(),
+            "pong",
+            "first call after start must not see a closed socket"
+        );
         server.kill_now();
     }
 
     #[tokio::test]
-    async fn a_killed_server_is_detected_restarted_on_the_same_port_and_the_same_client_works_again() {
+    async fn a_killed_server_is_detected_restarted_on_the_same_port_and_the_same_client_works_again(
+    ) {
         let bin = fake_hermes();
-        let server = Arc::new(HermesServer::spawn(&bin.to_string_lossy(), None, None).await.expect("fake server up"));
+        let server = Arc::new(
+            HermesServer::spawn(&bin.to_string_lossy(), None, None)
+                .await
+                .expect("fake server up"),
+        );
         let client = connect_patiently(&server.ws_url()).await;
-        assert_eq!(client.call("ping", serde_json::json!({}), Duration::from_secs(3)).await.unwrap(), "pong");
+        assert_eq!(
+            client
+                .call("ping", serde_json::json!({}), Duration::from_secs(3))
+                .await
+                .unwrap(),
+            "pong"
+        );
         let (port, first_pid) = (server.port, pid_of(&server));
         let mut health = supervise(server.clone(), client.clone());
 
         // crash it the hard way
-        let _ = std::process::Command::new("kill").args(["-9", &first_pid.to_string()]).status();
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &first_pid.to_string()])
+            .status();
         // until the supervisor reports the restart, calls fail (they never hang forever)
         let mut saw_trouble = false;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(40);
@@ -248,9 +295,19 @@ asyncio.run(main())
             let _ = tokio::time::timeout(Duration::from_millis(500), health.changed()).await;
         }
         assert!(saw_trouble || health.borrow().restarts == 1);
-        assert_eq!(server.port, port, "same port, so captured http bases stay valid");
+        assert_eq!(
+            server.port, port,
+            "same port, so captured http bases stay valid"
+        );
         assert_ne!(pid_of(&server), first_pid, "a new process");
-        assert_eq!(client.call("ping", serde_json::json!({}), Duration::from_secs(3)).await.unwrap(), "pong", "the SAME client handle works after the restart");
+        assert_eq!(
+            client
+                .call("ping", serde_json::json!({}), Duration::from_secs(3))
+                .await
+                .unwrap(),
+            "pong",
+            "the SAME client handle works after the restart"
+        );
         assert!(health.borrow().last_restart_at.is_some());
         server.kill_now();
     }
@@ -258,7 +315,11 @@ asyncio.run(main())
     #[tokio::test]
     async fn closed_connection_with_a_live_process_is_just_reconnected_without_a_restart() {
         let bin = fake_hermes();
-        let server = Arc::new(HermesServer::spawn(&bin.to_string_lossy(), None, None).await.unwrap());
+        let server = Arc::new(
+            HermesServer::spawn(&bin.to_string_lossy(), None, None)
+                .await
+                .unwrap(),
+        );
         let client = connect_patiently(&server.ws_url()).await;
         let pid = pid_of(&server);
         // drop only the websocket side
@@ -275,16 +336,30 @@ asyncio.run(main())
     #[tokio::test]
     async fn once_shutdown_begins_the_supervisor_never_starts_a_replacement() {
         let bin = fake_hermes();
-        let server = Arc::new(HermesServer::spawn(&bin.to_string_lossy(), None, None).await.unwrap());
+        let server = Arc::new(
+            HermesServer::spawn(&bin.to_string_lossy(), None, None)
+                .await
+                .unwrap(),
+        );
         let client = connect_patiently(&server.ws_url()).await;
         let first = pid_of(&server);
         let health = supervise(server.clone(), client);
         // the app starts quitting: the server is stopped and must stay stopped, even though a supervisor tick is due
         server.kill_now();
         tokio::time::sleep(Duration::from_secs(6)).await;
-        assert_eq!(health.borrow().restarts, 0, "no restart while shutting down");
+        assert_eq!(
+            health.borrow().restarts,
+            0,
+            "no restart while shutting down"
+        );
         assert!(!crate::server::process_alive(first));
-        assert!(server.restart().await.is_err(), "restart refuses after shutdown began");
-        assert!(server.child_pid().is_none() || server.child_pid() == Some(first), "no new process was started");
+        assert!(
+            server.restart().await.is_err(),
+            "restart refuses after shutdown began"
+        );
+        assert!(
+            server.child_pid().is_none() || server.child_pid() == Some(first),
+            "no new process was started"
+        );
     }
 }

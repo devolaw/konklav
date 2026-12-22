@@ -64,12 +64,24 @@ mod tests {
         let d = dir("rt");
         let p = d.join("state.v1.json");
         let mut s = Store::empty();
-        s.create_record(&Binding::hosted("c", "p", "t", "r"), "goal", "", "chair", 0, 1);
+        s.create_record(
+            &Binding::hosted("c", "p", "t", "r"),
+            "goal",
+            "",
+            "chair",
+            0,
+            1,
+        );
         FilePersist::new(&p).save(&s.to_json()).unwrap();
         assert!(!p.with_extension("json.tmp").exists());
         let back = load(&p);
         assert!(!back.load_failed);
-        assert_eq!(back.record(&Binding::hosted("c", "p", "t", "r")).unwrap().goal_id, "goal");
+        assert_eq!(
+            back.record(&Binding::hosted("c", "p", "t", "r"))
+                .unwrap()
+                .goal_id,
+            "goal"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -14,7 +14,12 @@ pub struct PersistedState {
 
 impl Default for PersistedState {
     fn default() -> Self {
-        Self { schema_version: 1, records: BTreeMap::new(), ordinals: BTreeMap::new(), intents: BTreeMap::new() }
+        Self {
+            schema_version: 1,
+            records: BTreeMap::new(),
+            ordinals: BTreeMap::new(),
+            intents: BTreeMap::new(),
+        }
     }
 }
 
@@ -37,10 +42,16 @@ impl Store {
     /// Never panics. Invalid / wrong-schema / unparsable input => empty state + `load_failed`.
     pub fn from_json(raw: &str) -> Self {
         let Ok(mut st) = serde_json::from_str::<PersistedState>(raw) else {
-            return Self { state: PersistedState::default(), load_failed: true };
+            return Self {
+                state: PersistedState::default(),
+                load_failed: true,
+            };
         };
         if st.schema_version != 1 {
-            return Self { state: PersistedState::default(), load_failed: true };
+            return Self {
+                state: PersistedState::default(),
+                load_failed: true,
+            };
         }
         // A save that never confirmed leaves pending intents unresolved: mark unknown so callers HOLD.
         for it in st.intents.values_mut() {
@@ -55,7 +66,10 @@ impl Store {
                 }
             }
         }
-        Self { state: st, load_failed: false }
+        Self {
+            state: st,
+            load_failed: false,
+        }
     }
 
     pub fn to_json(&self) -> String {
@@ -75,7 +89,15 @@ impl Store {
     }
 
     /// New binding => fresh record. Never carries cursors/goals/targets/roots from another binding.
-    pub fn create_record(&mut self, b: &Binding, goal_id: &str, board: &str, chair: &str, boundary: i64, now: i64) {
+    pub fn create_record(
+        &mut self,
+        b: &Binding,
+        goal_id: &str,
+        board: &str,
+        chair: &str,
+        boundary: i64,
+        now: i64,
+    ) {
         self.state.records.insert(
             b.lineage(),
             BridgeRecord {
@@ -116,7 +138,11 @@ impl Store {
     }
 
     pub fn accepted_roots_for_goal(&self, goal_id: &str) -> usize {
-        self.state.intents.values().filter(|i| i.trigger_key.goal_id == goal_id && i.outcome == RootOutcome::Accepted).count()
+        self.state
+            .intents
+            .values()
+            .filter(|i| i.trigger_key.goal_id == goal_id && i.outcome == RootOutcome::Accepted)
+            .count()
     }
 
     /// Deterministic dedupe: the same trigger key always yields the same intent / ordinal /
@@ -147,7 +173,12 @@ impl Store {
     }
 
     /// Apply `f` to the stored intent AND to the record's outstanding copy (kept in lock-step).
-    pub fn update_intent(&mut self, b: &Binding, client_event_id: &str, f: impl Fn(&mut RootIntent)) {
+    pub fn update_intent(
+        &mut self,
+        b: &Binding,
+        client_event_id: &str,
+        f: impl Fn(&mut RootIntent),
+    ) {
         for it in self.state.intents.values_mut() {
             if it.client_event_id == client_event_id {
                 f(it);
@@ -164,7 +195,11 @@ impl Store {
 
     pub fn record_issued(&mut self, b: &Binding, native_event_id: &str) {
         if let Some(rec) = self.record_mut(b) {
-            if !rec.issued_native_event_ids.iter().any(|i| i == native_event_id) {
+            if !rec
+                .issued_native_event_ids
+                .iter()
+                .any(|i| i == native_event_id)
+            {
                 rec.issued_native_event_ids.push(native_event_id.into());
                 if rec.issued_native_event_ids.len() > ISSUED_HISTORY_CAP {
                     rec.issued_native_event_ids.remove(0);
@@ -216,7 +251,11 @@ mod tests {
     fn same_trigger_key_returns_the_same_intent() {
         let mut s = Store::empty();
         let (a, new_a) = s.intent_for(&key(RootReason::BoardResult, &["x"]), "t", 1);
-        let (b, new_b) = s.intent_for(&key(RootReason::BoardResult, &["x"]), "other text ignored", 2);
+        let (b, new_b) = s.intent_for(
+            &key(RootReason::BoardResult, &["x"]),
+            "other text ignored",
+            2,
+        );
         assert!(new_a && !new_b);
         assert_eq!(a, b);
         assert_eq!(a.client_event_id, "pp-g-1");
@@ -228,7 +267,8 @@ mod tests {
         let mut s = Store::empty();
         let mut ids = std::collections::HashSet::new();
         for i in 0..500 {
-            let (it, new) = s.intent_for(&key(RootReason::BoardResult, &[&format!("e{i}")]), "t", i);
+            let (it, new) =
+                s.intent_for(&key(RootReason::BoardResult, &[&format!("e{i}")]), "t", i);
             assert!(new);
             ids.insert(it.client_event_id);
         }
@@ -238,7 +278,10 @@ mod tests {
     #[test]
     fn invalid_or_wrong_schema_loads_as_recovery_needed() {
         assert!(Store::from_json("{not json").load_failed);
-        assert!(Store::from_json(r#"{"schema_version":2,"records":{},"ordinals":{},"intents":{}}"#).load_failed);
+        assert!(
+            Store::from_json(r#"{"schema_version":2,"records":{},"ordinals":{},"intents":{}}"#)
+                .load_failed
+        );
         let ok = Store::from_json(&Store::empty().to_json());
         assert!(!ok.load_failed);
     }
@@ -251,8 +294,20 @@ mod tests {
         let (it, _) = s.intent_for(&key(RootReason::BoardResult, &["x"]), "t", 1);
         s.record_mut(&b).unwrap().outstanding_root = Some(it);
         let r = Store::from_json(&s.to_json());
-        assert_eq!(r.record(&b).unwrap().outstanding_root.as_ref().unwrap().outcome, RootOutcome::Unknown);
-        assert!(r.state.intents.values().all(|i| i.outcome == RootOutcome::Unknown));
+        assert_eq!(
+            r.record(&b)
+                .unwrap()
+                .outstanding_root
+                .as_ref()
+                .unwrap()
+                .outcome,
+            RootOutcome::Unknown
+        );
+        assert!(r
+            .state
+            .intents
+            .values()
+            .all(|i| i.outcome == RootOutcome::Unknown));
     }
 
     #[test]
@@ -264,8 +319,20 @@ mod tests {
         let cid = it.client_event_id.clone();
         s.record_mut(&b).unwrap().outstanding_root = Some(it);
         s.update_intent(&b, &cid, |i| i.outcome = RootOutcome::Accepted);
-        assert_eq!(s.record(&b).unwrap().outstanding_root.as_ref().unwrap().outcome, RootOutcome::Accepted);
-        assert!(s.state.intents.values().all(|i| i.outcome == RootOutcome::Accepted));
+        assert_eq!(
+            s.record(&b)
+                .unwrap()
+                .outstanding_root
+                .as_ref()
+                .unwrap()
+                .outcome,
+            RootOutcome::Accepted
+        );
+        assert!(s
+            .state
+            .intents
+            .values()
+            .all(|i| i.outcome == RootOutcome::Accepted));
     }
 
     #[test]

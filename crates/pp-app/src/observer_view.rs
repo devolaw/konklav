@@ -73,15 +73,29 @@ pub struct ObserverView {
 pub fn adopt_message(id: &str, r: &pp_core::runner::AdoptResult) -> String {
     use pp_core::runner::AdoptResult::*;
     match r {
-        Adopted { title, status, delivers_result } => format!(
+        Adopted {
+            title,
+            status,
+            delivers_result,
+        } => format!(
             "Added {id} “{}” ({status}).{}",
             clip(title, 80),
-            if *delivers_result { " Its result goes to the council in the next round." } else { " Its result arrives when it finishes." }
+            if *delivers_result {
+                " Its result goes to the council in the next round."
+            } else {
+                " Its result arrives when it finishes."
+            }
         ),
         AlreadyTracked => format!("{id} is already added."),
-        BadId => format!("“{}” is not a task id. They look like t_5ecd3019.", clip(id, 40)),
+        BadId => format!(
+            "“{}” is not a task id. They look like t_5ecd3019.",
+            clip(id, 40)
+        ),
         NotFound => format!("{id} was not found on this Kanban."),
-        Unreadable(e) => format!("Could not read {id} right now. Nothing changed. Try again. Technical: {}", clip(e, 120)),
+        Unreadable(e) => format!(
+            "Could not read {id} right now. Nothing changed. Try again. Technical: {}",
+            clip(e, 120)
+        ),
         Refused(m) => m.clone(),
     }
 }
@@ -100,17 +114,32 @@ fn clip(s: &str, n: usize) -> String {
 pub fn from_status(s: &Status) -> ObserverView {
     let headline = if s.armed && s.trouble_held {
         match s.member_trouble.iter().find(|m| m.persistent) {
-            Some(m) => format!("{} can't work: {}. Fix it, then continue.", m.member, m.cause),
+            Some(m) => format!(
+                "{} can't work: {}. Fix it, then continue.",
+                m.member, m.cause
+            ),
             None => "A member can't work. Fix it, then continue.".to_string(),
         }
     } else if s.armed && s.limit_hit {
-        format!("Limit reached: {} of {} rounds used.", s.rounds_used, s.rounds_cap.unwrap_or(0))
+        format!(
+            "Limit reached: {} of {} rounds used.",
+            s.rounds_used,
+            s.rounds_cap.unwrap_or(0)
+        )
     } else {
         String::new()
     };
     let ownership_unverified = matches!(s.ownership, Ownership::Unverified);
-    let owner_note = if ownership_unverified { "Another copy of this app may be in charge. Nothing is sent from here.".to_string() } else { String::new() };
-    let sends_note = if s.sends_enabled { String::new() } else { "Writing is off for this room.".to_string() };
+    let owner_note = if ownership_unverified {
+        "Another copy of this app may be in charge. Nothing is sent from here.".to_string()
+    } else {
+        String::new()
+    };
+    let sends_note = if s.sends_enabled {
+        String::new()
+    } else {
+        "Writing is off for this room.".to_string()
+    };
     let activity = match s.phase {
         Phase::Starting => "Starting".to_string(),
         Phase::Observing => "Looking…".into(),
@@ -125,11 +154,23 @@ pub fn from_status(s: &Status) -> ObserverView {
             other => other.to_string(),
         },
     };
-    let hold = s.last_error.as_ref().filter(|_| s.has_record).map(|e| clip(e, 220));
+    let hold = s
+        .last_error
+        .as_ref()
+        .filter(|_| s.has_record)
+        .map(|e| clip(e, 220));
     let target = s.target.as_ref().map(|t| {
-        let text = t.text.as_deref().map(|x| format!("“{}”", clip(x, 140))).unwrap_or_else(|| "(text not available)".into());
+        let text = t
+            .text
+            .as_deref()
+            .map(|x| format!("“{}”", clip(x, 140)))
+            .unwrap_or_else(|| "(text not available)".into());
         if t.followups > 0 {
-            format!("{text} + {} more message{}", t.followups, if t.followups == 1 { "" } else { "s" })
+            format!(
+                "{text} + {} more message{}",
+                t.followups,
+                if t.followups == 1 { "" } else { "s" }
+            )
         } else {
             text
         }
@@ -152,19 +193,38 @@ pub fn from_status(s: &Status) -> ObserverView {
         ));
     }
     if s.consecutive_failures > 0 {
-        facts.push(("Can't read the room".into(), format!("{} tries · next try in {} s", s.consecutive_failures, s.next_delay_ms / 1000)));
+        facts.push((
+            "Can't read the room".into(),
+            format!(
+                "{} tries · next try in {} s",
+                s.consecutive_failures,
+                s.next_delay_ms / 1000
+            ),
+        ));
     }
     if s.save_uncertain {
-        facts.push(("Saving problem".into(), "The last save failed. Nothing is sent until it works.".into()));
+        facts.push((
+            "Saving problem".into(),
+            "The last save failed. Nothing is sent until it works.".into(),
+        ));
     }
     let mut technical = vec![
-        ("Read up to message".to_string(), format!("{}", s.room_cursor)),
+        (
+            "Read up to message".to_string(),
+            format!("{}", s.room_cursor),
+        ),
         ("Waiting to act".to_string(), s.pending.to_string()),
     ];
     if let Some((id, _)) = s.outstanding.as_ref() {
         technical.push(("Round id".into(), id.clone()));
     }
-    let attention = s.attention.iter().rev().take(4).map(|a| clip(&a.reason, 200)).collect();
+    let attention = s
+        .attention
+        .iter()
+        .rev()
+        .take(4)
+        .map(|a| clip(&a.reason, 200))
+        .collect();
     ObserverView {
         has_record: s.has_record,
         disarm: match s.disarm_reason {
@@ -198,12 +258,24 @@ pub fn from_status(s: &Status) -> ObserverView {
         continue_by: CONTINUE_BY,
         adopt_ok: s.armed && s.board.is_some(),
         armed: s.armed,
-        native_pending: s.native_pending.iter().map(|p| (p.kind.clone(), p.task_id.clone())).collect(),
+        native_pending: s
+            .native_pending
+            .iter()
+            .map(|p| (p.kind.clone(), p.task_id.clone()))
+            .collect(),
         native_ignored: s.native_ignored.clone(),
         member_trouble: s.member_trouble.clone(),
         trouble_held: s.trouble_held,
         stuck_work: s.stuck_work.clone(),
-        cards_running: s.tasks.iter().filter(|t| t.status.as_deref().is_some_and(|st| !matches!(st, "done" | "blocked" | "archived"))).count(),
+        cards_running: s
+            .tasks
+            .iter()
+            .filter(|t| {
+                t.status
+                    .as_deref()
+                    .is_some_and(|st| !matches!(st, "done" | "blocked" | "archived"))
+            })
+            .count(),
         cards_total: s.tasks.len(),
         chair: s.chair.clone(),
         mentioned: s.mentioned_cards.clone(),
@@ -264,14 +336,40 @@ pub(crate) mod tests {
     #[test]
     fn adopt_messages_say_what_happens_and_never_claim_more() {
         use pp_core::runner::AdoptResult::*;
-        let m = adopt_message("t_5ecd3019", &Adopted { title: "Verify <b>x</b>".into(), status: "done".into(), delivers_result: true });
-        assert!(m.contains("Added t_5ecd3019") && m.contains("in the next round"), "{m}");
-        let m = adopt_message("t_5ecd3019", &Adopted { title: "T".into(), status: "running".into(), delivers_result: false });
+        let m = adopt_message(
+            "t_5ecd3019",
+            &Adopted {
+                title: "Verify <b>x</b>".into(),
+                status: "done".into(),
+                delivers_result: true,
+            },
+        );
+        assert!(
+            m.contains("Added t_5ecd3019") && m.contains("in the next round"),
+            "{m}"
+        );
+        let m = adopt_message(
+            "t_5ecd3019",
+            &Adopted {
+                title: "T".into(),
+                status: "running".into(),
+                delivers_result: false,
+            },
+        );
         assert!(m.contains("when it finishes"));
         assert!(adopt_message("zz", &BadId).contains("t_5ecd3019"));
         assert!(adopt_message("t_1", &NotFound).contains("not found on this Kanban"));
-        assert!(adopt_message("t_1", &Unreadable("boom".into())).contains("Nothing changed") && adopt_message("t_1", &Unreadable("boom".into())).contains("Technical: boom"));
-        assert_eq!(adopt_message("t_1", &Refused("Start autopilot on this room first.".into())), "Start autopilot on this room first.");
+        assert!(
+            adopt_message("t_1", &Unreadable("boom".into())).contains("Nothing changed")
+                && adopt_message("t_1", &Unreadable("boom".into())).contains("Technical: boom")
+        );
+        assert_eq!(
+            adopt_message(
+                "t_1",
+                &Refused("Start autopilot on this room first.".into())
+            ),
+            "Start autopilot on this room first."
+        );
     }
 
     #[test]
@@ -293,12 +391,30 @@ pub(crate) mod tests {
         let mut s = base();
         s.has_record = true;
         s.armed = true;
-        s.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "wizengamot-mcgonagall".into(), cause: "out of credits or quota".into(), advice: "a".into(), persistent: true, failures: 3, since_at: 1.0, last_error: "HTTP 402".into() }];
+        s.member_trouble = vec![pp_daemon::service::MemberTroubleStatus {
+            member: "wizengamot-mcgonagall".into(),
+            cause: "out of credits or quota".into(),
+            advice: "a".into(),
+            persistent: true,
+            failures: 3,
+            since_at: 1.0,
+            last_error: "HTTP 402".into(),
+        }];
         let v = from_status(&s);
-        assert!(!v.trouble_held && v.headline.is_empty(), "a failing member alone does not pause anything, so there is nothing to say");
+        assert!(
+            !v.trouble_held && v.headline.is_empty(),
+            "a failing member alone does not pause anything, so there is nothing to say"
+        );
         s.trouble_held = true;
         let v = from_status(&s);
-        assert!(v.trouble_held && v.headline.contains("wizengamot-mcgonagall") && v.headline.contains("out of credits") && v.headline.contains("continue"), "{}", v.headline);
+        assert!(
+            v.trouble_held
+                && v.headline.contains("wizengamot-mcgonagall")
+                && v.headline.contains("out of credits")
+                && v.headline.contains("continue"),
+            "{}",
+            v.headline
+        );
         assert_eq!(v.member_trouble.len(), 1);
     }
 
@@ -309,16 +425,24 @@ pub(crate) mod tests {
         s.rounds_used = 7;
         s.rounds_cap = Some(20);
         let v = from_status(&s);
-        assert!(v.facts.iter().any(|(k, val)| k == "Rounds" && val == "7 of 20"));
+        assert!(v
+            .facts
+            .iter()
+            .any(|(k, val)| k == "Rounds" && val == "7 of 20"));
         assert!(!v.limit_hit);
         s.rounds_used = 20;
         s.armed = true;
         s.limit_hit = true;
         let v = from_status(&s);
-        assert!(v.headline.contains("Limit reached") && v.headline.contains("20 of 20") && v.limit_hit);
+        assert!(
+            v.headline.contains("Limit reached") && v.headline.contains("20 of 20") && v.limit_hit
+        );
         s.rounds_cap = None;
         s.limit_hit = false;
-        assert!(from_status(&s).facts.iter().any(|(_, val)| val.contains("no limit")));
+        assert!(from_status(&s)
+            .facts
+            .iter()
+            .any(|(_, val)| val.contains("no limit")));
     }
 
     #[test]
@@ -329,21 +453,41 @@ pub(crate) mod tests {
         s.goal_id = Some("g-1".into());
         s.board = Some("default".into());
         s.tasks = vec![
-            TaskView { id: "t1".into(), title: Some("Build it".into()), status: Some("running".into()) },
-            TaskView { id: "t2".into(), title: None, status: None },
+            TaskView {
+                id: "t1".into(),
+                title: Some("Build it".into()),
+                status: Some("running".into()),
+            },
+            TaskView {
+                id: "t2".into(),
+                title: None,
+                status: None,
+            },
         ];
         let v = from_status(&s);
-        assert_eq!(v.link_marker.unwrap(), "Konklav-Link: {\"v\":1,\"goal_id\":\"g-1\",\"room_id\":\"r\",\"board\":\"default\"}");
-        assert_eq!(v.tasks, vec!["t1 — Build it · running", "t2 — can't be read now"]);
+        assert_eq!(
+            v.link_marker.unwrap(),
+            "Konklav-Link: {\"v\":1,\"goal_id\":\"g-1\",\"room_id\":\"r\",\"board\":\"default\"}"
+        );
+        assert_eq!(
+            v.tasks,
+            vec!["t1 — Build it · running", "t2 — can't be read now"]
+        );
         let mut no_board = s.clone();
         no_board.board = None;
-        assert!(from_status(&no_board).link_marker.is_none(), "no marker without a board");
+        assert!(
+            from_status(&no_board).link_marker.is_none(),
+            "no marker without a board"
+        );
     }
 
     #[test]
     fn unarmed_room_offers_arm_and_says_sends_are_off() {
         let v = from_status(&base());
-        assert_eq!(v.headline, "", "nothing is wrong, so there is nothing to say");
+        assert_eq!(
+            v.headline, "",
+            "nothing is wrong, so there is nothing to say"
+        );
         assert!(v.can_arm && !v.can_pause);
         assert_eq!(v.sends_note, "Writing is off for this room.");
     }
@@ -353,7 +497,10 @@ pub(crate) mod tests {
         let mut s = base();
         s.sends_enabled = true;
         let v = from_status(&s);
-        assert!(v.sends_on && v.sends_note.is_empty(), "nothing to say when writing is on");
+        assert!(
+            v.sends_on && v.sends_note.is_empty(),
+            "nothing to say when writing is on"
+        );
         assert!(!from_status(&base()).sends_on);
     }
 
@@ -363,11 +510,21 @@ pub(crate) mod tests {
         s.has_record = true;
         s.armed = true;
         s.outstanding = Some(("pp-g-1".into(), RootOutcome::Refused));
-        s.target = Some(TargetView { event_id: "h1".into(), text: Some("ship it".into()), followups: 2 });
+        s.target = Some(TargetView {
+            event_id: "h1".into(),
+            text: Some("ship it".into()),
+            followups: 2,
+        });
         let v = from_status(&s);
         assert!(v.can_pause && !v.can_arm);
-        assert_eq!(v.outstanding.unwrap(), "A round is ready but not sent. Writing is off.");
-        assert!(v.technical.iter().any(|(k, val)| k == "Round id" && val == "pp-g-1"));
+        assert_eq!(
+            v.outstanding.unwrap(),
+            "A round is ready but not sent. Writing is off."
+        );
+        assert!(v
+            .technical
+            .iter()
+            .any(|(k, val)| k == "Round id" && val == "pp-g-1"));
         assert_eq!(v.target.unwrap(), "“ship it” + 2 more messages");
     }
 
@@ -380,8 +537,15 @@ pub(crate) mod tests {
         s.save_uncertain = true;
         s.last_outcome = "incomplete".into();
         let v = from_status(&s);
-        assert!(v.owner_note.contains("Another copy of this app may be in charge") && v.ownership_unverified);
-        assert!(v.facts.iter().any(|(k, val)| k == "Can't read the room" && val.contains("20 s")));
+        assert!(
+            v.owner_note
+                .contains("Another copy of this app may be in charge")
+                && v.ownership_unverified
+        );
+        assert!(v
+            .facts
+            .iter()
+            .any(|(k, val)| k == "Can't read the room" && val.contains("20 s")));
         assert!(v.facts.iter().any(|(k, _)| k == "Saving problem"));
         assert_eq!(v.activity, "Could not read the room. Trying again.");
     }
@@ -396,16 +560,30 @@ pub(crate) mod tests {
             (DisarmReason::ChairDone, Disarm::ChairDone),
         ] {
             s.disarm_reason = Some(r);
-            assert_eq!(from_status(&s).disarm, want, "the page names the state with one word from this");
+            assert_eq!(
+                from_status(&s).disarm,
+                want,
+                "the page names the state with one word from this"
+            );
         }
-        s.target = Some(TargetView { event_id: "h".into(), text: None, followups: 0 });
+        s.target = Some(TargetView {
+            event_id: "h".into(),
+            text: None,
+            followups: 0,
+        });
         assert_eq!(from_status(&s).target.unwrap(), "(text not available)");
     }
 
     #[test]
     fn attention_is_newest_first_and_capped() {
         let mut s = base();
-        s.attention = (0..10).map(|i| Attention { kind: "k".into(), reason: format!("r{i}"), at: i }).collect();
+        s.attention = (0..10)
+            .map(|i| Attention {
+                kind: "k".into(),
+                reason: format!("r{i}"),
+                at: i,
+            })
+            .collect();
         let v = from_status(&s);
         assert_eq!(v.attention, vec!["r9", "r8", "r7", "r6"]);
     }

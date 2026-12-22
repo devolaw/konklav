@@ -65,7 +65,8 @@ impl PhaseIn {
             trouble_held: o.trouble_held,
             asks,
             stuck: !o.stuck_work.is_empty(),
-            cap_hit: o.armed && (o.limit_hit || o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c)),
+            cap_hit: o.armed
+                && (o.limit_hit || o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c)),
             has_record: o.has_record,
             disarm: o.disarm,
             cards_running: o.cards_running,
@@ -73,7 +74,20 @@ impl PhaseIn {
     }
 
     pub fn mirror() -> Self {
-        PhaseIn { mirror: true, pane: PaneKind::Ready, offline: false, pending_turns: false, armed: false, trouble_held: false, asks: 0, stuck: false, cap_hit: false, has_record: false, disarm: Disarm::None, cards_running: 0 }
+        PhaseIn {
+            mirror: true,
+            pane: PaneKind::Ready,
+            offline: false,
+            pending_turns: false,
+            armed: false,
+            trouble_held: false,
+            asks: 0,
+            stuck: false,
+            cap_hit: false,
+            has_record: false,
+            disarm: Disarm::None,
+            cards_running: 0,
+        }
     }
 }
 
@@ -112,7 +126,11 @@ pub fn phase(i: &PhaseIn) -> Phase {
             _ => Phase::Off,
         };
     }
-    if i.cards_running > 0 { Phase::Working } else { Phase::Quiet }
+    if i.cards_running > 0 {
+        Phase::Working
+    } else {
+        Phase::Quiet
+    }
 }
 
 /// The one line under a room's name in the room list.
@@ -144,7 +162,9 @@ pub fn primary(p: Phase, has_record: bool) -> Option<(&'static str, &'static str
     match p {
         Phase::Mirror => Some(("import-room", "Make a copy")),
         Phase::Paused => Some(("arm", "Continue")),
-        Phase::Fulfilled | Phase::Stopped | Phase::Off => Some(("arm", if has_record { "Start again" } else { "Start" })),
+        Phase::Fulfilled | Phase::Stopped | Phase::Off => {
+            Some(("arm", if has_record { "Start again" } else { "Start" }))
+        }
         Phase::Working | Phase::Quiet => Some(("pause", "Pause")),
         _ => None,
     }
@@ -155,45 +175,167 @@ mod tests {
     use super::*;
 
     fn base() -> PhaseIn {
-        PhaseIn { mirror: false, pane: PaneKind::Ready, offline: false, pending_turns: false, armed: true, trouble_held: false, asks: 0, stuck: false, cap_hit: false, has_record: true, disarm: Disarm::None, cards_running: 0 }
+        PhaseIn {
+            mirror: false,
+            pane: PaneKind::Ready,
+            offline: false,
+            pending_turns: false,
+            armed: true,
+            trouble_held: false,
+            asks: 0,
+            stuck: false,
+            cap_hit: false,
+            has_record: true,
+            disarm: Disarm::None,
+            cards_running: 0,
+        }
     }
 
     #[test]
     fn calm_phases_follow_armed_and_running_cards() {
         assert_eq!(phase(&base()), Phase::Quiet);
-        assert_eq!(phase(&PhaseIn { cards_running: 2, ..base() }), Phase::Working);
-        assert_eq!(phase(&PhaseIn { armed: false, has_record: false, ..base() }), Phase::Off);
-        assert_eq!(phase(&PhaseIn { armed: false, disarm: Disarm::User, ..base() }), Phase::Paused);
-        assert_eq!(phase(&PhaseIn { armed: false, disarm: Disarm::Stop, ..base() }), Phase::Stopped);
-        assert_eq!(phase(&PhaseIn { armed: false, disarm: Disarm::ChairDone, ..base() }), Phase::Fulfilled);
+        assert_eq!(
+            phase(&PhaseIn {
+                cards_running: 2,
+                ..base()
+            }),
+            Phase::Working
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                armed: false,
+                has_record: false,
+                ..base()
+            }),
+            Phase::Off
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                armed: false,
+                disarm: Disarm::User,
+                ..base()
+            }),
+            Phase::Paused
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                armed: false,
+                disarm: Disarm::Stop,
+                ..base()
+            }),
+            Phase::Stopped
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                armed: false,
+                disarm: Disarm::ChairDone,
+                ..base()
+            }),
+            Phase::Fulfilled
+        );
     }
 
     #[test]
     fn the_order_is_the_apps_status_line_order() {
-        let all = PhaseIn { pending_turns: true, trouble_held: true, asks: 2, stuck: true, cap_hit: true, ..base() };
-        assert_eq!(phase(&all), Phase::Holding, "Hermes waiting on you outranks everything");
-        assert_eq!(phase(&PhaseIn { pending_turns: false, ..all.clone() }), Phase::Trouble);
-        assert_eq!(phase(&PhaseIn { pending_turns: false, trouble_held: false, ..all.clone() }), Phase::Needs);
-        assert_eq!(phase(&PhaseIn { pending_turns: false, trouble_held: false, asks: 0, ..all.clone() }), Phase::Stuck);
-        assert_eq!(phase(&PhaseIn { pending_turns: false, trouble_held: false, asks: 0, stuck: false, ..all }), Phase::RoundsFull);
+        let all = PhaseIn {
+            pending_turns: true,
+            trouble_held: true,
+            asks: 2,
+            stuck: true,
+            cap_hit: true,
+            ..base()
+        };
+        assert_eq!(
+            phase(&all),
+            Phase::Holding,
+            "Hermes waiting on you outranks everything"
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                pending_turns: false,
+                ..all.clone()
+            }),
+            Phase::Trouble
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                pending_turns: false,
+                trouble_held: false,
+                ..all.clone()
+            }),
+            Phase::Needs
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                pending_turns: false,
+                trouble_held: false,
+                asks: 0,
+                ..all.clone()
+            }),
+            Phase::Stuck
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                pending_turns: false,
+                trouble_held: false,
+                asks: 0,
+                stuck: false,
+                ..all
+            }),
+            Phase::RoundsFull
+        );
     }
 
     #[test]
     fn failing_members_only_hold_an_armed_room() {
-        assert_eq!(phase(&PhaseIn { armed: false, disarm: Disarm::User, trouble_held: true, ..base() }), Phase::Paused);
+        assert_eq!(
+            phase(&PhaseIn {
+                armed: false,
+                disarm: Disarm::User,
+                trouble_held: true,
+                ..base()
+            }),
+            Phase::Paused
+        );
     }
 
     #[test]
     fn mirror_pane_and_engine_come_first() {
         assert_eq!(phase(&PhaseIn::mirror()), Phase::Mirror);
-        assert_eq!(phase(&PhaseIn { pane: PaneKind::Loading, asks: 3, ..base() }), Phase::Loading);
-        assert_eq!(phase(&PhaseIn { pane: PaneKind::Failed, ..base() }), Phase::Failed);
-        assert_eq!(phase(&PhaseIn { offline: true, asks: 3, ..base() }), Phase::Offline);
+        assert_eq!(
+            phase(&PhaseIn {
+                pane: PaneKind::Loading,
+                asks: 3,
+                ..base()
+            }),
+            Phase::Loading
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                pane: PaneKind::Failed,
+                ..base()
+            }),
+            Phase::Failed
+        );
+        assert_eq!(
+            phase(&PhaseIn {
+                offline: true,
+                asks: 3,
+                ..base()
+            }),
+            Phase::Offline
+        );
     }
 
     #[test]
     fn the_header_button_exists_only_in_calm_phases() {
-        for p in [Phase::Holding, Phase::Trouble, Phase::Needs, Phase::Stuck, Phase::RoundsFull] {
+        for p in [
+            Phase::Holding,
+            Phase::Trouble,
+            Phase::Needs,
+            Phase::Stuck,
+            Phase::RoundsFull,
+        ] {
             assert!(primary(p, true).is_none(), "{p:?}");
         }
         for p in [Phase::Loading, Phase::Failed, Phase::Offline] {
@@ -204,7 +346,10 @@ mod tests {
         assert_eq!(primary(Phase::Stopped, true), Some(("arm", "Start again")));
         assert_eq!(primary(Phase::Paused, true), Some(("arm", "Continue")));
         assert_eq!(primary(Phase::Working, true), Some(("pause", "Pause")));
-        assert_eq!(primary(Phase::Mirror, false), Some(("import-room", "Make a copy")));
+        assert_eq!(
+            primary(Phase::Mirror, false),
+            Some(("import-room", "Make a copy"))
+        );
     }
 
     #[test]

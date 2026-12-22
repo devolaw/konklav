@@ -30,7 +30,10 @@ pub fn transitions(room_name: &str, prev: &Status, next: &Status) -> Vec<Note> {
     let title = format!("Konklav — {}", clip(room_name, 60));
 
     // Chair declared the goal fulfilled
-    if next.disarm_reason == Some(DisarmReason::ChairDone) && !next.armed && prev.disarm_reason != Some(DisarmReason::ChairDone) {
+    if next.disarm_reason == Some(DisarmReason::ChairDone)
+        && !next.armed
+        && prev.disarm_reason != Some(DisarmReason::ChairDone)
+    {
         out.push(Note {
             key: format!("chair_done:{}", next.goal_id.clone().unwrap_or_default()),
             kind: None,
@@ -41,10 +44,20 @@ pub fn transitions(room_name: &str, prev: &Status, next: &Status) -> Vec<Note> {
 
     // Linked cards that reached done / blocked / review
     for t in &next.tasks {
-        let Some(st) = t.status.as_deref().filter(|s| CARD_STATES.contains(s)) else { continue };
-        let before = prev.tasks.iter().find(|p| p.id == t.id).and_then(|p| p.status.as_deref());
+        let Some(st) = t.status.as_deref().filter(|s| CARD_STATES.contains(s)) else {
+            continue;
+        };
+        let before = prev
+            .tasks
+            .iter()
+            .find(|p| p.id == t.id)
+            .and_then(|p| p.status.as_deref());
         if before != Some(st) {
-            let name = t.title.as_deref().map(|s| clip(s, 80)).unwrap_or_else(|| t.id.clone());
+            let name = t
+                .title
+                .as_deref()
+                .map(|s| clip(s, 80))
+                .unwrap_or_else(|| t.id.clone());
             out.push(Note {
                 key: format!("card:{}:{}", t.id, st),
                 kind: None,
@@ -99,8 +112,15 @@ pub enum TrayState {
 const BENIGN_HOLDS: [&str; 3] = ["no_change_wait:", "waiting_native:", "catching_up:"];
 
 pub fn needs_attention(s: &Status) -> bool {
-    let real_error = s.armed && s.last_error.as_deref().is_some_and(|e| !BENIGN_HOLDS.iter().any(|b| e.starts_with(b)));
-    s.limit_hit || !s.native_pending.is_empty() || s.save_uncertain || s.consecutive_failures >= 3 || real_error
+    let real_error = s.armed
+        && s.last_error
+            .as_deref()
+            .is_some_and(|e| !BENIGN_HOLDS.iter().any(|b| e.starts_with(b)));
+    s.limit_hit
+        || !s.native_pending.is_empty()
+        || s.save_uncertain
+        || s.consecutive_failures >= 3
+        || real_error
 }
 
 /// Like [`tray_state`], but a room with an unanswered question for the owner outranks everything else.
@@ -127,9 +147,18 @@ pub fn tray_state(statuses: &[Status]) -> TrayState {
 pub fn tray_tooltip(s: TrayState) -> String {
     match s {
         TrayState::Idle => "Konklav — idle".into(),
-        TrayState::Armed(n) => format!("Konklav — watching {n} room{}", if n == 1 { "" } else { "s" }),
-        TrayState::NeedsYou(n) => format!("Konklav — {n} room{} waiting for your answer", if n == 1 { "" } else { "s" }),
-        TrayState::Attention(n) => format!("Konklav — {n} room{} need attention", if n == 1 { "" } else { "s" }),
+        TrayState::Armed(n) => format!(
+            "Konklav — watching {n} room{}",
+            if n == 1 { "" } else { "s" }
+        ),
+        TrayState::NeedsYou(n) => format!(
+            "Konklav — {n} room{} waiting for your answer",
+            if n == 1 { "" } else { "s" }
+        ),
+        TrayState::Attention(n) => format!(
+            "Konklav — {n} room{} need attention",
+            if n == 1 { "" } else { "s" }
+        ),
     }
 }
 
@@ -198,8 +227,16 @@ mod tests {
         let prev = st();
         let mut next = st();
         next.tasks = vec![
-            TaskView { id: "t1".into(), title: Some("Build".into()), status: Some("done".into()) },
-            TaskView { id: "t2".into(), title: Some("Other".into()), status: Some("running".into()) },
+            TaskView {
+                id: "t1".into(),
+                title: Some("Build".into()),
+                status: Some("done".into()),
+            },
+            TaskView {
+                id: "t2".into(),
+                title: Some("Other".into()),
+                status: Some("running".into()),
+            },
         ];
         let n = transitions("R", &prev, &next);
         assert_eq!(n.len(), 1);
@@ -208,17 +245,32 @@ mod tests {
         let mut later = next.clone();
         later.tasks[1].status = Some("blocked".into());
         let n = transitions("R", &next, &later);
-        assert_eq!(n.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(), vec!["card:t2:blocked"]);
+        assert_eq!(
+            n.iter().map(|x| x.key.as_str()).collect::<Vec<_>>(),
+            vec!["card:t2:blocked"]
+        );
     }
 
     #[test]
     fn new_attention_rows_notify_but_the_chair_row_is_not_doubled_and_old_rows_are_ignored() {
-        let old = Attention { kind: "source_error".into(), reason: "old".into(), at: 1 };
+        let old = Attention {
+            kind: "source_error".into(),
+            reason: "old".into(),
+            at: 1,
+        };
         let mut prev = st();
         prev.attention = vec![old.clone()];
         let mut next = prev.clone();
-        next.attention.push(Attention { kind: "round_limit".into(), reason: "x".repeat(500), at: 2 });
-        next.attention.push(Attention { kind: "chair_fulfilled".into(), reason: "done".into(), at: 3 });
+        next.attention.push(Attention {
+            kind: "round_limit".into(),
+            reason: "x".repeat(500),
+            at: 2,
+        });
+        next.attention.push(Attention {
+            kind: "chair_fulfilled".into(),
+            reason: "done".into(),
+            at: 3,
+        });
         let n = transitions("R", &prev, &next);
         assert_eq!(n.len(), 1);
         assert_eq!(n[0].kind.as_deref(), Some("round_limit"));
@@ -229,7 +281,11 @@ mod tests {
     fn hostile_room_and_card_names_are_just_text_and_clipped() {
         let prev = st();
         let mut next = st();
-        next.tasks = vec![TaskView { id: "t1".into(), title: Some("\"; do shell script \"rm -rf ~\" --".repeat(10)), status: Some("done".into()) }];
+        next.tasks = vec![TaskView {
+            id: "t1".into(),
+            title: Some("\"; do shell script \"rm -rf ~\" --".repeat(10)),
+            status: Some("done".into()),
+        }];
         let n = transitions(&"A".repeat(500), &prev, &next);
         assert!(n[0].title.chars().count() < 100 && n[0].body.chars().count() < 160);
     }
@@ -242,13 +298,20 @@ mod tests {
         assert_eq!(tray_state(&[idle.clone(), st()]), TrayState::Armed(1));
         let mut hit = st();
         hit.limit_hit = true;
-        assert_eq!(tray_state(&[idle.clone(), st(), hit.clone()]), TrayState::Attention(1));
+        assert_eq!(
+            tray_state(&[idle.clone(), st(), hit.clone()]),
+            TrayState::Attention(1)
+        );
         let mut flaky = st();
         flaky.consecutive_failures = 3;
         assert_eq!(tray_state(&[flaky]), TrayState::Attention(1));
         let mut err_but_disarmed = idle;
         err_but_disarmed.last_error = Some("x".into());
-        assert_eq!(tray_state(&[err_but_disarmed]), TrayState::Idle, "a disarmed room's old error is not an alarm");
+        assert_eq!(
+            tray_state(&[err_but_disarmed]),
+            TrayState::Idle,
+            "a disarmed room's old error is not an alarm"
+        );
         assert_eq!(tray_state(&[]), TrayState::Idle);
         assert!(tray_tooltip(TrayState::Attention(2)).contains("2 rooms need attention"));
     }
@@ -264,12 +327,20 @@ mod tray_tests {
         use pp_core::runner::NativePending;
         let prev = st();
         let mut next = st();
-        next.native_pending = vec![NativePending { kind: "retry".into(), task_id: "dtask:abc".into() }];
+        next.native_pending = vec![NativePending {
+            kind: "retry".into(),
+            task_id: "dtask:abc".into(),
+        }];
         let notes = transitions("Absolute Development", &prev, &next);
         assert_eq!(notes.len(), 1);
         assert_eq!(notes[0].key, "native:retry:dtask:abc");
-        assert!(notes[0].body.contains("stalled") && notes[0].title.contains("Absolute Development"));
-        assert!(transitions("r", &next, &next).is_empty(), "still pending: no repeat");
+        assert!(
+            notes[0].body.contains("stalled") && notes[0].title.contains("Absolute Development")
+        );
+        assert!(
+            transitions("r", &next, &next).is_empty(),
+            "still pending: no repeat"
+        );
         assert!(needs_attention(&next) && !needs_attention(&prev));
         assert_eq!(tray_state(&[next]), TrayState::Attention(1));
     }
@@ -278,15 +349,24 @@ mod tray_tests {
     fn an_unanswered_question_outranks_every_other_tray_state_and_resting_holds_are_not_problems() {
         let mut quiet = st();
         quiet.armed = true;
-        quiet.last_error = Some("no_change_wait: Council idle — no new decision; waiting for input or a linked result.".into());
-        assert!(!needs_attention(&quiet), "an idle council is not an attention state");
+        quiet.last_error = Some(
+            "no_change_wait: Council idle — no new decision; waiting for input or a linked result."
+                .into(),
+        );
+        assert!(
+            !needs_attention(&quiet),
+            "an idle council is not an attention state"
+        );
         quiet.last_error = Some("waiting_native: the room is still working".into());
         assert!(!needs_attention(&quiet));
         quiet.last_error = Some("source_error: Room catch-up failed".into());
         assert!(needs_attention(&quiet));
         let mut limit = st();
         limit.limit_hit = true;
-        assert_eq!(tray_state_with_asks(&[limit.clone()], 0), TrayState::Attention(1));
+        assert_eq!(
+            tray_state_with_asks(&[limit.clone()], 0),
+            TrayState::Attention(1)
+        );
         assert_eq!(tray_state_with_asks(&[limit], 2), TrayState::NeedsYou(2));
         assert_eq!(tray_state_with_asks(&[], 0), TrayState::Idle);
         assert!(tray_tooltip(TrayState::NeedsYou(1)).contains("1 room waiting for your answer"));

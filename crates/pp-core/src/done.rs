@@ -18,8 +18,14 @@ pub enum DoneRejection {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum DoneVerdict {
-    Accepted { event: RoomEvent },
-    Rejected { event: Option<RoomEvent>, reason: DoneRejection, detail: Option<String> },
+    Accepted {
+        event: RoomEvent,
+    },
+    Rejected {
+        event: Option<RoomEvent>,
+        reason: DoneRejection,
+        detail: Option<String>,
+    },
 }
 
 impl DoneVerdict {
@@ -38,22 +44,38 @@ impl DoneVerdict {
 pub type IssuedRoots = HashMap<String, RootIntent>;
 
 fn rej(event: Option<&RoomEvent>, reason: DoneRejection, detail: Option<String>) -> DoneVerdict {
-    DoneVerdict::Rejected { event: event.cloned(), reason, detail }
+    DoneVerdict::Rejected {
+        event: event.cloned(),
+        reason,
+        detail,
+    }
 }
 
 fn str_field<'a>(e: &'a RoomEvent, k: &str) -> Option<&'a str> {
     e.payload.get(k).and_then(Value::as_str)
 }
 
-pub fn evaluate_chair_done(record: &BridgeRecord, events: &[RoomEvent], issued: &IssuedRoots) -> DoneVerdict {
+pub fn evaluate_chair_done(
+    record: &BridgeRecord,
+    events: &[RoomEvent],
+    issued: &IssuedRoots,
+) -> DoneVerdict {
     if record.chair_member_id.is_empty() || record.goal_id.is_empty() {
-        return rej(None, DoneRejection::LineageUnknown, Some("no bound Chair or goal".into()));
+        return rej(
+            None,
+            DoneRejection::LineageUnknown,
+            Some("no bound Chair or goal".into()),
+        );
     }
     let latest_human = latest_genuine_human(events, |id| issued.contains_key(id)).0;
 
     let mut candidates: Vec<&RoomEvent> = events
         .iter()
-        .filter(|e| e.kind == "message.member" && e.actor.kind == "member" && e.actor.id == record.chair_member_id)
+        .filter(|e| {
+            e.kind == "message.member"
+                && e.actor.kind == "member"
+                && e.actor.id == record.chair_member_id
+        })
         .collect();
     candidates.sort_by(|a, b| b.seq.cmp(&a.seq));
 
@@ -63,9 +85,10 @@ pub fn evaluate_chair_done(record: &BridgeRecord, events: &[RoomEvent], issued: 
             continue;
         }
         // (1) Committed: a turn.settled referencing this exact member event.
-        let committed = events
-            .iter()
-            .any(|e| e.kind == "turn.settled" && str_field(e, "message_event_id") == Some(ev.event_id.as_str()));
+        let committed = events.iter().any(|e| {
+            e.kind == "turn.settled"
+                && str_field(e, "message_event_id") == Some(ev.event_id.as_str())
+        });
         if !committed {
             return rej(Some(ev), DoneRejection::NotCommitted, None);
         }
@@ -73,8 +96,15 @@ pub fn evaluate_chair_done(record: &BridgeRecord, events: &[RoomEvent], issued: 
         let Some(disc) = str_field(ev, "discussion_event_id").filter(|s| !s.is_empty()) else {
             return rej(Some(ev), DoneRejection::LineageUnknown, None);
         };
-        let Some(root) = events.iter().find(|e| e.kind == "message.user" && e.event_id == disc) else {
-            return rej(Some(ev), DoneRejection::LineageUnknown, Some(format!("root {disc} not in window")));
+        let Some(root) = events
+            .iter()
+            .find(|e| e.kind == "message.user" && e.event_id == disc)
+        else {
+            return rej(
+                Some(ev),
+                DoneRejection::LineageUnknown,
+                Some(format!("root {disc} not in window")),
+            );
         };
         match issued.get(&root.event_id) {
             Some(intent) => {
@@ -101,15 +131,26 @@ pub fn evaluate_chair_done(record: &BridgeRecord, events: &[RoomEvent], issued: 
                         Some(format!("root seq {} is not strictly later than latest human seq {latest_human}", root.seq)),
                     );
                 }
-                return rej(Some(ev), DoneRejection::LineageUnknown, Some("root not recognized as bridge-issued".into()));
+                return rej(
+                    Some(ev),
+                    DoneRejection::LineageUnknown,
+                    Some("root not recognized as bridge-issued".into()),
+                );
             }
         }
         // (4) No newer native Stop supersedes it.
         if record.latest_stop_seq >= ev.seq {
             return rej(Some(ev), DoneRejection::SupersededByStop, None);
         }
-        if let Some(s) = events.iter().find(|e| e.kind == "room.stop_requested" && e.seq > ev.seq) {
-            return rej(Some(ev), DoneRejection::SupersededByStop, Some(format!("stop at seq {}", s.seq)));
+        if let Some(s) = events
+            .iter()
+            .find(|e| e.kind == "room.stop_requested" && e.seq > ev.seq)
+        {
+            return rej(
+                Some(ev),
+                DoneRejection::SupersededByStop,
+                Some(format!("stop at seq {}", s.seq)),
+            );
         }
         return DoneVerdict::Accepted { event: ev.clone() };
     }
@@ -140,11 +181,18 @@ pub fn token_exactly_on_own_line(text: &str, goal_id: &str) -> bool {
 /// The app's own side request to the Chair (e.g. a briefing request). It is posted as a `message.user` because that is the only
 /// seam Hermes offers, but it is not the owner's input for the goal: it must never become a target, a follow-up or a trigger.
 pub fn is_app_request(e: &RoomEvent) -> bool {
-    e.kind == "message.user" && e.payload.get("text").and_then(|t| t.as_str()).is_some_and(crate::root::is_briefing_request_text)
+    e.kind == "message.user"
+        && e.payload
+            .get("text")
+            .and_then(|t| t.as_str())
+            .is_some_and(crate::root::is_briefing_request_text)
 }
 
 /// (latest seq, event id) of genuine human `message.user` events — bridge roots excluded by RECORDED id.
-pub fn latest_genuine_human(events: &[RoomEvent], is_issued: impl Fn(&str) -> bool) -> (i64, Option<String>) {
+pub fn latest_genuine_human(
+    events: &[RoomEvent],
+    is_issued: impl Fn(&str) -> bool,
+) -> (i64, Option<String>) {
     let mut seq = 0;
     let mut id = None;
     for e in events {
@@ -176,7 +224,13 @@ mod tests {
         let ev = vec![
             user_msg(1, "h1", "do the thing"),
             user_msg(3, "user:root1", "automation root"),
-            member_msg(4, "m4", CHAIR, "user:root1", &format!("done\n[KONKLAV_DONE:{G}]")),
+            member_msg(
+                4,
+                "m4",
+                CHAIR,
+                "user:root1",
+                &format!("done\n[KONKLAV_DONE:{G}]"),
+            ),
             settled(5, "m4"),
         ];
         (rec, ev, issued)
@@ -192,21 +246,30 @@ mod tests {
     fn rejects_wrong_member() {
         let (rec, mut ev, issued) = base();
         ev[2].actor.id = "m-other".into();
-        assert_eq!(evaluate_chair_done(&rec, &ev, &issued).reason(), Some(DoneRejection::NoFreshToken));
+        assert_eq!(
+            evaluate_chair_done(&rec, &ev, &issued).reason(),
+            Some(DoneRejection::NoFreshToken)
+        );
     }
 
     #[test]
     fn rejects_partial_publication_without_turn_settled() {
         let (rec, mut ev, issued) = base();
         ev.pop();
-        assert_eq!(evaluate_chair_done(&rec, &ev, &issued).reason(), Some(DoneRejection::NotCommitted));
+        assert_eq!(
+            evaluate_chair_done(&rec, &ev, &issued).reason(),
+            Some(DoneRejection::NotCommitted)
+        );
     }
 
     #[test]
     fn rejects_token_on_other_goal_root() {
         let (rec, ev, mut issued) = base();
         issued.get_mut("user:root1").unwrap().trigger_key.goal_id = "old-goal".into();
-        assert_eq!(evaluate_chair_done(&rec, &ev, &issued).reason(), Some(DoneRejection::LineageOtherGoal));
+        assert_eq!(
+            evaluate_chair_done(&rec, &ev, &issued).reason(),
+            Some(DoneRejection::LineageOtherGoal)
+        );
     }
 
     #[test]
@@ -237,10 +300,16 @@ mod tests {
     fn later_stop_supersedes_a_fresh_token() {
         let (mut rec, mut ev, issued) = base();
         ev.push(stop(6));
-        assert_eq!(evaluate_chair_done(&rec, &ev, &issued).reason(), Some(DoneRejection::SupersededByStop));
+        assert_eq!(
+            evaluate_chair_done(&rec, &ev, &issued).reason(),
+            Some(DoneRejection::SupersededByStop)
+        );
         ev.pop();
         rec.latest_stop_seq = 9;
-        assert_eq!(evaluate_chair_done(&rec, &ev, &issued).reason(), Some(DoneRejection::SupersededByStop));
+        assert_eq!(
+            evaluate_chair_done(&rec, &ev, &issued).reason(),
+            Some(DoneRejection::SupersededByStop)
+        );
     }
 
     #[test]
@@ -257,11 +326,23 @@ mod tests {
         assert!(token_exactly_on_own_line("a\n  [KONKLAV_DONE:g]  \nb", "g"));
         assert!(!token_exactly_on_own_line("say [KONKLAV_DONE:g] now", "g"));
         assert!(!token_exactly_on_own_line("> [KONKLAV_DONE:g]", "g"));
-        assert!(!token_exactly_on_own_line("```\n[KONKLAV_DONE:g]\n```", "g"));
+        assert!(!token_exactly_on_own_line(
+            "```\n[KONKLAV_DONE:g]\n```",
+            "g"
+        ));
         assert!(!token_exactly_on_own_line("[KONKLAV_DONE:other]", "g"));
-        assert!(token_exactly_on_own_line("[PATCH_PARLIAMENT_DONE:g]", "g"), "pre-rename token still accepted");
-        assert!(!token_exactly_on_own_line("[PATCH_PARLIAMENT_DONE:other]", "g"));
+        assert!(
+            token_exactly_on_own_line("[PATCH_PARLIAMENT_DONE:g]", "g"),
+            "pre-rename token still accepted"
+        );
+        assert!(!token_exactly_on_own_line(
+            "[PATCH_PARLIAMENT_DONE:other]",
+            "g"
+        ));
         // fence closes: a token after the fence counts
-        assert!(token_exactly_on_own_line("~~~\nx\n~~~\n[KONKLAV_DONE:g]", "g"));
+        assert!(token_exactly_on_own_line(
+            "~~~\nx\n~~~\n[KONKLAV_DONE:g]",
+            "g"
+        ));
     }
 }

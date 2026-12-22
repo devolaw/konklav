@@ -16,7 +16,10 @@ impl Default for TestClock {
 }
 impl TestClock {
     pub fn new() -> Self {
-        Self(Arc::new(AtomicI64::new(1_700_000_000_000)), Arc::new(AtomicI64::new(0)))
+        Self(
+            Arc::new(AtomicI64::new(1_700_000_000_000)),
+            Arc::new(AtomicI64::new(0)),
+        )
     }
     pub fn advance_secs(&self, s: i64) {
         self.0.fetch_add(s * 1000, Ordering::SeqCst);
@@ -30,7 +33,10 @@ impl Clock for TestClock {
         self.0.fetch_add(1, Ordering::SeqCst)
     }
     fn uuid(&self) -> String {
-        format!("11111111-1111-4111-8111-{:012}", self.1.fetch_add(1, Ordering::SeqCst) + 1)
+        format!(
+            "11111111-1111-4111-8111-{:012}",
+            self.1.fetch_add(1, Ordering::SeqCst) + 1
+        )
     }
 }
 
@@ -96,18 +102,30 @@ impl FakeRoom {
             stop_calls: 0,
             retry_calls: vec![],
             fail_retry: false,
-            authority: RoomAuthority { gateway_id: "gw-1".into(), epoch: 1 },
+            authority: RoomAuthority {
+                gateway_id: "gw-1".into(),
+                epoch: 1,
+            },
         })))
     }
 
-    fn push(s: &mut RoomState, kind: &str, id: &str, actor: (&str, &str), payload: Value) -> RoomEvent {
+    fn push(
+        s: &mut RoomState,
+        kind: &str,
+        id: &str,
+        actor: (&str, &str),
+        payload: Value,
+    ) -> RoomEvent {
         let seq = s.events.last().map_or(0, |e| e.seq) + 1;
         let e = RoomEvent {
             room_id: s.room_id.clone(),
             seq,
             event_id: id.into(),
             kind: kind.into(),
-            actor: RoomActor { kind: actor.0.into(), id: actor.1.into() },
+            actor: RoomActor {
+                kind: actor.0.into(),
+                id: actor.1.into(),
+            },
             authority_epoch: Some(s.authority.epoch),
             payload: payload.as_object().cloned().unwrap_or_default(),
             created_at: seq as f64,
@@ -121,7 +139,13 @@ impl FakeRoom {
         let mut s = self.0.lock().unwrap();
         let id = format!("h{}", s.events.len() + 1);
         s.driver.working = true;
-        Self::push(&mut s, "message.user", &id, ("user", "desktop"), json!({ "text": text }))
+        Self::push(
+            &mut s,
+            "message.user",
+            &id,
+            ("user", "desktop"),
+            json!({ "text": text }),
+        )
     }
 
     /// A human message whose payload has NO text field.
@@ -129,30 +153,72 @@ impl FakeRoom {
         let mut s = self.0.lock().unwrap();
         let id = format!("h{}", s.events.len() + 1);
         s.driver.working = true;
-        Self::push(&mut s, "message.user", &id, ("user", "desktop"), json!({ "thread_id": "t" }))
+        Self::push(
+            &mut s,
+            "message.user",
+            &id,
+            ("user", "desktop"),
+            json!({ "thread_id": "t" }),
+        )
     }
 
     /// Finish the episode rooted at the latest message.user: contributions, settles, then terminal.
     pub fn settle(&self, status: &str, contributions: &[(&str, &str)]) {
         let mut s = self.0.lock().unwrap();
-        let root = s.events.iter().rev().find(|e| e.kind == "message.user").map(|e| e.event_id.clone()).unwrap_or_default();
+        let root = s
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "message.user")
+            .map(|e| e.event_id.clone())
+            .unwrap_or_default();
         for (member, text) in contributions {
             let id = format!("m{}", s.events.len() + 1);
-            Self::push(&mut s, "message.member", &id, ("member", member), json!({ "text": text, "discussion_event_id": root, "member_id": member }));
+            Self::push(
+                &mut s,
+                "message.member",
+                &id,
+                ("member", member),
+                json!({ "text": text, "discussion_event_id": root, "member_id": member }),
+            );
             let tid = format!("ts{}", s.events.len() + 1);
-            Self::push(&mut s, "turn.settled", &tid, ("system", "driver"), json!({ "message_event_id": id }));
+            Self::push(
+                &mut s,
+                "turn.settled",
+                &tid,
+                ("system", "driver"),
+                json!({ "message_event_id": id }),
+            );
         }
         let aid = format!("act{}", s.events.len() + 1);
-        Self::push(&mut s, "room.activity", &aid, ("system", "driver"), json!({ "status": status, "discussion_event_id": root }));
+        Self::push(
+            &mut s,
+            "room.activity",
+            &aid,
+            ("system", "driver"),
+            json!({ "status": status, "discussion_event_id": root }),
+        );
         s.driver.working = false;
     }
 
     /// A member's turn failed in the round rooted at the latest message.user, at `at_secs` (as Hermes writes it: with the discussion id).
     pub fn fail_turn_in_round(&self, member: &str, error: &str, at_secs: f64) {
         let mut s = self.0.lock().unwrap();
-        let root = s.events.iter().rev().find(|e| e.kind == "message.user").map(|e| e.event_id.clone()).unwrap_or_default();
+        let root = s
+            .events
+            .iter()
+            .rev()
+            .find(|e| e.kind == "message.user")
+            .map(|e| e.event_id.clone())
+            .unwrap_or_default();
         let id = format!("tf{}", s.events.len() + 1);
-        Self::push(&mut s, "turn.failed", &id, ("system", "driver"), json!({ "member_id": member, "error": error, "discussion_event_id": root }));
+        Self::push(
+            &mut s,
+            "turn.failed",
+            &id,
+            ("system", "driver"),
+            json!({ "member_id": member, "error": error, "discussion_event_id": root }),
+        );
         if let Some(e) = s.events.last_mut() {
             e.created_at = at_secs;
         }
@@ -162,7 +228,13 @@ impl FakeRoom {
     pub fn fail_turn(&self, member: &str, error: &str) {
         let mut s = self.0.lock().unwrap();
         let id = format!("tf{}", s.events.len() + 1);
-        Self::push(&mut s, "turn.failed", &id, ("system", "driver"), json!({ "member_id": member, "error": error }));
+        Self::push(
+            &mut s,
+            "turn.failed",
+            &id,
+            ("system", "driver"),
+            json!({ "member_id": member, "error": error }),
+        );
     }
 
     /// A member's turn worked (`turn.settled` that names the member).
@@ -170,25 +242,48 @@ impl FakeRoom {
     pub fn defer_turn(&self, member: &str, task_id: &str) {
         let mut s = self.0.lock().unwrap();
         let id = format!("td{}", s.events.len() + 1);
-        Self::push(&mut s, "turn.deferred", &id, ("system", "driver"), json!({ "member_id": member, "task_id": task_id, "reason": "member_unavailable", "round_index": 0 }));
-        s.driver.pending_actions.push(json!({ "kind": "retry", "member_id": member, "task_id": task_id }));
+        Self::push(
+            &mut s,
+            "turn.deferred",
+            &id,
+            ("system", "driver"),
+            json!({ "member_id": member, "task_id": task_id, "reason": "member_unavailable", "round_index": 0 }),
+        );
+        s.driver
+            .pending_actions
+            .push(json!({ "kind": "retry", "member_id": member, "task_id": task_id }));
     }
 
     pub fn settle_turn(&self, member: &str) {
         let mut s = self.0.lock().unwrap();
         let id = format!("tm{}", s.events.len() + 1);
-        Self::push(&mut s, "turn.settled", &id, ("system", "driver"), json!({ "member_id": member }));
+        Self::push(
+            &mut s,
+            "turn.settled",
+            &id,
+            ("system", "driver"),
+            json!({ "member_id": member }),
+        );
     }
 
     /// Chair posts a done token (committed) in the episode rooted at the latest message.user.
     pub fn chair_declares(&self, chair: &str, goal_id: &str) {
-        self.settle("settled", &[(chair, &format!("All good.\n{}", format_done_token(goal_id)))]);
+        self.settle(
+            "settled",
+            &[(chair, &format!("All good.\n{}", format_done_token(goal_id)))],
+        );
     }
 
     pub fn external_stop(&self) {
         let mut s = self.0.lock().unwrap();
         let id = format!("stop{}", s.events.len() + 1);
-        Self::push(&mut s, "room.stop_requested", &id, ("user", "desktop"), json!({}));
+        Self::push(
+            &mut s,
+            "room.stop_requested",
+            &id,
+            ("user", "desktop"),
+            json!({}),
+        );
     }
 
     pub fn with<R>(&self, f: impl FnOnce(&mut RoomState) -> R) -> R {
@@ -214,7 +309,12 @@ impl RoomPort for FakeRoom {
             return Err(PortError("room read failed (fixture)".into()));
         }
         let take = s.page_size.min(limit as usize).max(1);
-        let after: Vec<RoomEvent> = s.events.iter().filter(|e| e.seq > cursor).cloned().collect();
+        let after: Vec<RoomEvent> = s
+            .events
+            .iter()
+            .filter(|e| e.seq > cursor)
+            .cloned()
+            .collect();
         let page: Vec<RoomEvent> = after.iter().take(take).cloned().collect();
         let latest = s.events.last().map_or(0, |e| e.seq);
         let new_cursor = page.last().map_or(cursor, |e| e.seq);
@@ -262,13 +362,22 @@ impl RoomPort for FakeRoom {
             Some(e) => e.clone(),
             None => {
                 s.driver.working = true;
-                Self::push(&mut s, "message.user", &id, ("user", "desktop"), json!({ "text": intent.text, "thread_id": intent.thread_id }))
+                Self::push(
+                    &mut s,
+                    "message.user",
+                    &id,
+                    ("user", "desktop"),
+                    json!({ "text": intent.text, "thread_id": intent.thread_id }),
+                )
             }
         };
         if std::mem::take(&mut s.lose_reply_next) {
             return Err(SendError::Uncertain("reply lost (fixture)".into()));
         }
-        Ok(SendAck { event_id: ev.event_id, seq: ev.seq })
+        Ok(SendAck {
+            event_id: ev.event_id,
+            seq: ev.seq,
+        })
     }
 
     async fn append_user(&self, client_event_id: &str, text: &str) -> Result<SendAck, SendError> {
@@ -282,13 +391,22 @@ impl RoomPort for FakeRoom {
             Some(e) => e.clone(),
             None => {
                 s.driver.working = true;
-                Self::push(&mut s, "message.user", &id, ("user", "desktop"), json!({ "text": text, "thread_id": client_event_id }))
+                Self::push(
+                    &mut s,
+                    "message.user",
+                    &id,
+                    ("user", "desktop"),
+                    json!({ "text": text, "thread_id": client_event_id }),
+                )
             }
         };
         if std::mem::take(&mut s.lose_reply_next) {
             return Err(SendError::Uncertain("reply lost (fixture)".into()));
         }
-        Ok(SendAck { event_id: ev.event_id, seq: ev.seq })
+        Ok(SendAck {
+            event_id: ev.event_id,
+            seq: ev.seq,
+        })
     }
 
     async fn retry_task(&self, task_id: &str) -> Result<(), PortError> {
@@ -300,7 +418,9 @@ impl RoomPort for FakeRoom {
             return Err(PortError("retry refused (fixture)".into()));
         }
         s.retry_calls.push(task_id.into());
-        s.driver.pending_actions.retain(|a| a.get("task_id").and_then(|v| v.as_str()) != Some(task_id));
+        s.driver
+            .pending_actions
+            .retain(|a| a.get("task_id").and_then(|v| v.as_str()) != Some(task_id));
         Ok(())
     }
 
@@ -308,7 +428,13 @@ impl RoomPort for FakeRoom {
         let mut s = self.0.lock().unwrap();
         s.stop_calls += 1;
         let id = format!("stop{}", s.events.len() + 1);
-        Self::push(&mut s, "room.stop_requested", &id, ("user", "desktop"), json!({}));
+        Self::push(
+            &mut s,
+            "room.stop_requested",
+            &id,
+            ("user", "desktop"),
+            json!({}),
+        );
         s.driver.working = false;
         Ok(0)
     }
@@ -330,14 +456,32 @@ impl FakeBoard {
     pub fn add_task(&self, id: &str, board: &str, body: &str, status: &str) {
         self.0.lock().unwrap().tasks.insert(
             id.into(),
-            BoardTaskRow { id: id.into(), board: board.into(), title: format!("task {id}"), body: body.into(), status: status.into(), assignee: None, result: None, created_at: 1.0, diagnostics: vec![], last_activity_at: 0.0 },
+            BoardTaskRow {
+                id: id.into(),
+                board: board.into(),
+                title: format!("task {id}"),
+                body: body.into(),
+                status: status.into(),
+                assignee: None,
+                result: None,
+                created_at: 1.0,
+                diagnostics: vec![],
+                last_activity_at: 0.0,
+            },
         );
     }
     pub fn add_event(&self, task: &str, kind: &str, run: Option<i64>) -> i64 {
         let mut s = self.0.lock().unwrap();
         s.next_id += 1;
         let id = s.next_id;
-        s.events.push(BoardEventRow { id, task_id: task.into(), run_id: run, kind: kind.into(), payload: None, created_at: 1.0 });
+        s.events.push(BoardEventRow {
+            id,
+            task_id: task.into(),
+            run_id: run,
+            kind: kind.into(),
+            payload: None,
+            created_at: 1.0,
+        });
         id
     }
     pub fn task_body(&self, id: &str) -> Option<String> {
@@ -347,10 +491,22 @@ impl FakeBoard {
         self.0.lock().unwrap().fail = f;
     }
     /// Give a card one Hermes diagnostic (what `task.diagnostics` carries) and an assignee.
-    pub fn set_diagnostic(&self, id: &str, kind: &str, severity: &str, title: &str, age_seconds: i64) {
+    pub fn set_diagnostic(
+        &self,
+        id: &str,
+        kind: &str,
+        severity: &str,
+        title: &str,
+        age_seconds: i64,
+    ) {
         if let Some(t) = self.0.lock().unwrap().tasks.get_mut(id) {
             t.assignee = Some("atelier".into());
-            t.diagnostics = vec![pp_contracts::TaskDiagnostic { kind: kind.into(), severity: severity.into(), title: title.into(), age_seconds }];
+            t.diagnostics = vec![pp_contracts::TaskDiagnostic {
+                kind: kind.into(),
+                severity: severity.into(),
+                title: title.into(),
+                age_seconds,
+            }];
         }
     }
     pub fn clear_diagnostics(&self, id: &str) {
@@ -376,7 +532,12 @@ impl BoardPort for FakeBoard {
         if s.fail {
             return Err(PortError("board reader unavailable (fixture)".into()));
         }
-        Ok(s.events.iter().filter(|e| e.id > cursor).take(limit as usize).cloned().collect())
+        Ok(s.events
+            .iter()
+            .filter(|e| e.id > cursor)
+            .take(limit as usize)
+            .cloned()
+            .collect())
     }
     async fn read_task(&self, id: &str) -> Result<Option<BoardTaskRow>, PortError> {
         let s = self.0.lock().unwrap();
@@ -390,6 +551,9 @@ impl BoardPort for FakeBoard {
         if s.fail {
             return Err(PortError("board reader unavailable (fixture)".into()));
         }
-        Ok(s.events.iter().rfind(|e| e.task_id == id && crate::model::is_wake_kind(&e.kind)).cloned())
+        Ok(s.events
+            .iter()
+            .rfind(|e| e.task_id == id && crate::model::is_wake_kind(&e.kind))
+            .cloned())
     }
 }

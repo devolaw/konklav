@@ -1,7 +1,9 @@
 use crate::markdown;
 use crate::observer_view::{Disarm, ObserverView};
 use crate::phase::{self, PaneKind, Phase, PhaseIn};
-use crate::readview::{ask_state, option_reply_text, rule_briefing, AskState, AskView, ReadView, StalledView};
+use crate::readview::{
+    ask_state, option_reply_text, rule_briefing, AskState, AskView, ReadView, StalledView,
+};
 use crate::roomform::{self, FormEvent, RoomForm, Source};
 use crate::roomremove::RemoveForm;
 use dioxus::prelude::*;
@@ -10,7 +12,10 @@ use std::collections::HashMap;
 
 /// Courier Prime subset (OFL, base64) + the Nous Alt stylesheet (generated from design/nous-alt/src.html by
 /// design/nous-alt/tools/gen-app-css.py). See design/nous-alt/DESIGN.md.
-pub const CSS: &str = concat!(include_str!("../assets/fonts.css"), include_str!("../assets/app.css"));
+pub const CSS: &str = concat!(
+    include_str!("../assets/fonts.css"),
+    include_str!("../assets/app.css")
+);
 
 /// The icon sprite (24 px grid, 2 px stroke, currentColor); every icon is `<use href="#i-name">`.
 pub const ICONS: &str = include_str!("../assets/icons.svg");
@@ -27,16 +32,27 @@ pub fn fmt_time(secs: f64) -> String {
 /// Same instant with the UTC offset, for a hover tooltip.
 pub fn fmt_time_full(secs: f64) -> String {
     use chrono::TimeZone;
-    chrono::Local.timestamp_opt(secs as i64, 0).single().map(|t| t.format("%d-%m-%Y %H:%M:%S %:z").to_string()).unwrap_or_default()
+    chrono::Local
+        .timestamp_opt(secs as i64, 0)
+        .single()
+        .map(|t| t.format("%d-%m-%Y %H:%M:%S %:z").to_string())
+        .unwrap_or_default()
 }
 
 /// What people read: today "15:22", any other day "3 Nov 15:22" (device time zone).
 pub fn fmt_when_at(secs: f64, now: f64) -> String {
     use chrono::TimeZone;
-    let (Some(t), Some(n)) = (chrono::Local.timestamp_opt(secs as i64, 0).single(), chrono::Local.timestamp_opt(now as i64, 0).single()) else {
+    let (Some(t), Some(n)) = (
+        chrono::Local.timestamp_opt(secs as i64, 0).single(),
+        chrono::Local.timestamp_opt(now as i64, 0).single(),
+    ) else {
         return "—".into();
     };
-    if t.date_naive() == n.date_naive() { t.format("%H:%M").to_string() } else { t.format("%-d %b %H:%M").to_string() }
+    if t.date_naive() == n.date_naive() {
+        t.format("%H:%M").to_string()
+    } else {
+        t.format("%-d %b %H:%M").to_string()
+    }
 }
 
 pub fn fmt_when(secs: f64) -> String {
@@ -49,7 +65,10 @@ pub enum Pane {
     Idle,
     Loading,
     Failed(String),
-    Ready { lines: Vec<Line>, omitted: Option<u64> },
+    Ready {
+        lines: Vec<Line>,
+        omitted: Option<u64>,
+    },
 }
 
 #[derive(Clone, PartialEq)]
@@ -154,23 +173,38 @@ fn plural(n: usize, w: &str) -> String {
 
 /// Seconds since the epoch, for ages shown next to the summary.
 fn now_secs() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
 fn mins(secs: i64) -> String {
-    if secs < 90 { format!("{secs} s") } else { format!("{} min", secs / 60) }
+    if secs < 90 {
+        format!("{secs} s")
+    } else {
+        format!("{} min", secs / 60)
+    }
 }
 
 /// First member whose label says "chair" (explicit pick always wins; empty = no Chair).
 pub fn default_chair(members: &[(String, String)]) -> String {
-    members.iter().find(|(_, l)| l.to_lowercase().contains("chair")).map(|(id, _)| id.clone()).unwrap_or_default()
+    members
+        .iter()
+        .find(|(_, l)| l.to_lowercase().contains("chair"))
+        .map(|(id, _)| id.clone())
+        .unwrap_or_default()
 }
 
 // ───────────────────────────── small pieces ─────────────────────────────
 
 /// An icon from the sprite. Decorative: hidden from screen readers (the button carries the name).
 fn ic(name: &str, size: &str) -> Element {
-    let cls = if size.is_empty() { "ic".to_string() } else { format!("ic {size}") };
+    let cls = if size.is_empty() {
+        "ic".to_string()
+    } else {
+        format!("ic {size}")
+    };
     let inner = format!("<use href=\"#i-{name}\"/>");
     rsx! { svg { class: "{cls}", "aria-hidden": "true", "focusable": "false", dangerous_inner_html: "{inner}" } }
 }
@@ -206,12 +240,26 @@ fn phase_tone(p: Phase) -> &'static str {
 /// The state word for the open room. Autopilot calls it Quiet when no task card runs, but while messages are
 /// still arriving the room is busy, so say Working rather than Quiet.
 fn state_word(d: &D, p: &ViewProps) -> String {
-    let talking = p.observer.is_some() && p.read.as_ref().and_then(|r| r.quiet_secs).is_some_and(|s| s < 180);
-    if d.ph == Phase::Quiet && talking { "Working".into() } else { phase::blurb(d.ph, d.asks) }
+    let talking = p.observer.is_some()
+        && p.read
+            .as_ref()
+            .and_then(|r| r.quiet_secs)
+            .is_some_and(|s| s < 180);
+    if d.ph == Phase::Quiet && talking {
+        "Working".into()
+    } else {
+        phase::blurb(d.ph, d.asks)
+    }
 }
 
 /// The one short sentence under the state word, only where it tells the owner what is wrong or what to do.
-fn sentence_text(ph: Phase, o: Option<&ObserverView>, asks: usize, omitted: Option<u64>, quiet_secs: Option<i64>) -> Option<String> {
+fn sentence_text(
+    ph: Phase,
+    o: Option<&ObserverView>,
+    asks: usize,
+    omitted: Option<u64>,
+    quiet_secs: Option<i64>,
+) -> Option<String> {
     let o_default = ObserverView::default();
     let has_observer = o.is_some();
     let o = o.unwrap_or(&o_default);
@@ -248,7 +296,14 @@ fn sentence_text(ph: Phase, o: Option<&ObserverView>, asks: usize, omitted: Opti
 
 /// A filled block: an icon cell (its tone says what kind of thing this is) and a filled body.
 #[component]
-fn Blk(icon: String, k: Option<String>, tone: Option<String>, id: Option<String>, class: Option<String>, children: Element) -> Element {
+fn Blk(
+    icon: String,
+    k: Option<String>,
+    tone: Option<String>,
+    id: Option<String>,
+    class: Option<String>,
+    children: Element,
+) -> Element {
     let tone = tone.unwrap_or_default();
     let class = class.unwrap_or_default();
     rsx! {
@@ -367,7 +422,14 @@ fn doing_blk(d: &Doing) -> Element {
 /// The answer column of a question: the options as bars, then Reply / Ignore / See message as three equal tiles.
 /// An option sends that answer at once; the field then shows the progress instead of these buttons.
 #[component]
-fn AskActions(ask: AskView, can_reply: bool, on_reply: EventHandler<String>, on_answer: EventHandler<(i64, String)>, on_dismiss: EventHandler<i64>, on_jump: EventHandler<i64>) -> Element {
+fn AskActions(
+    ask: AskView,
+    can_reply: bool,
+    on_reply: EventHandler<String>,
+    on_answer: EventHandler<(i64, String)>,
+    on_dismiss: EventHandler<i64>,
+    on_jump: EventHandler<i64>,
+) -> Element {
     let a = ask;
     rsx! {
         if can_reply {
@@ -425,13 +487,24 @@ struct D {
 }
 
 fn derive(p: &ViewProps) -> D {
-    let is_mirror = p.selected.as_deref().is_some_and(|k| k.starts_with("mirror:"));
-    let is_hosted = p.selected.as_deref().is_some_and(|k| k.starts_with("hosted:"));
+    let is_mirror = p
+        .selected
+        .as_deref()
+        .is_some_and(|k| k.starts_with("mirror:"));
+    let is_hosted = p
+        .selected
+        .as_deref()
+        .is_some_and(|k| k.starts_with("hosted:"));
     let groups: &[GroupSummary] = match &p.rail {
         Rail::Ready(g) => g,
         _ => &[],
     };
-    let room_name = p.selected.as_ref().and_then(|k| groups.iter().find(|g| &g.key == k)).map(|g| g.name.clone()).unwrap_or_default();
+    let room_name = p
+        .selected
+        .as_ref()
+        .and_then(|k| groups.iter().find(|g| &g.key == k))
+        .map(|g| g.name.clone())
+        .unwrap_or_default();
     let pane_kind = match &p.pane {
         Pane::Loading => PaneKind::Loading,
         Pane::Failed(_) => PaneKind::Failed,
@@ -440,16 +513,39 @@ fn derive(p: &ViewProps) -> D {
     let offline = p.engine.is_some();
     let asks = p.read.as_ref().map_or(0, |r| r.asks.len());
     let ph = if is_mirror {
-        if pane_kind == PaneKind::Ready { Phase::Mirror } else { phase::phase(&PhaseIn { pane: pane_kind, ..PhaseIn::mirror() }) }
+        if pane_kind == PaneKind::Ready {
+            Phase::Mirror
+        } else {
+            phase::phase(&PhaseIn {
+                pane: pane_kind,
+                ..PhaseIn::mirror()
+            })
+        }
     } else {
         match &p.observer {
             Some(o) => phase::phase(&PhaseIn::hosted(o, asks, pane_kind, offline)),
             // the observation service has not answered (yet): the room can still be read, and questions still show
-            None if pane_kind == PaneKind::Ready && p.read.is_some() => if asks > 0 { Phase::Needs } else { Phase::Quiet },
-            None => if pane_kind == PaneKind::Ready { Phase::Loading } else { phase::phase(&PhaseIn { pane: pane_kind, ..PhaseIn::mirror() }) },
+            None if pane_kind == PaneKind::Ready && p.read.is_some() => {
+                if asks > 0 {
+                    Phase::Needs
+                } else {
+                    Phase::Quiet
+                }
+            }
+            None => {
+                if pane_kind == PaneKind::Ready {
+                    Phase::Loading
+                } else {
+                    phase::phase(&PhaseIn {
+                        pane: pane_kind,
+                        ..PhaseIn::mirror()
+                    })
+                }
+            }
         }
     };
-    let ready = pane_kind == PaneKind::Ready && !matches!(p.pane, Pane::Idle) && ph != Phase::Loading;
+    let ready =
+        pane_kind == PaneKind::Ready && !matches!(p.pane, Pane::Idle) && ph != Phase::Loading;
     let o = p.observer.as_ref();
     let sends_on = is_hosted && o.is_some_and(|o| o.sends_on) && !offline && ready;
     let can_reply = o.is_some_and(|o| o.sends_on) && !offline;
@@ -457,13 +553,35 @@ fn derive(p: &ViewProps) -> D {
         Pane::Ready { omitted, .. } => *omitted,
         _ => None,
     };
-    let trouble_shown = o.is_some_and(|o| o.armed && o.trouble_held && !o.member_trouble.is_empty());
-    let cap_hit = o.is_some_and(|o| o.armed && (o.limit_hit || o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c)));
+    let trouble_shown =
+        o.is_some_and(|o| o.armed && o.trouble_held && !o.member_trouble.is_empty());
+    let cap_hit = o.is_some_and(|o| {
+        o.armed && (o.limit_hit || o.rounds_cap.is_some_and(|c| o.rounds_used as u32 >= c))
+    });
     let stuck = o.is_some_and(|o| !o.stuck_work.is_empty());
     let pending = !p.stalled.is_empty();
     let blocking = is_hosted && ready && (pending || trouble_shown || asks > 0 || stuck || cap_hit);
-    let items = p.stalled.len() + usize::from(trouble_shown) + asks + usize::from(stuck) + usize::from(cap_hit);
-    D { is_mirror, is_hosted, ready, offline, ph, room_name, asks, sends_on, can_reply, omitted, blocking, items, trouble_shown, cap_hit }
+    let items = p.stalled.len()
+        + usize::from(trouble_shown)
+        + asks
+        + usize::from(stuck)
+        + usize::from(cap_hit);
+    D {
+        is_mirror,
+        is_hosted,
+        ready,
+        offline,
+        ph,
+        room_name,
+        asks,
+        sends_on,
+        can_reply,
+        omitted,
+        blocking,
+        items,
+        trouble_shown,
+        cap_hit,
+    }
 }
 
 /// The screen a room opens on: the field while something needs the owner, the conversation otherwise.
@@ -483,7 +601,12 @@ fn screen_of(page: Page, d: &D, p: &ViewProps) -> Page {
 
 // ───────────────────────────── strips shared by the field and the chat ─────────────────────────────
 
-fn strips(p: &ViewProps, d: &D, in_field: bool, on_ignore: EventHandler<(String, bool)>) -> Element {
+fn strips(
+    p: &ViewProps,
+    d: &D,
+    in_field: bool,
+    on_ignore: EventHandler<(String, bool)>,
+) -> Element {
     let o = p.observer.as_ref();
     let held_shown_in_field = in_field && d.trouble_shown;
     let ignored: Vec<String> = o.map(|o| o.native_ignored.clone()).unwrap_or_default();
@@ -536,14 +659,28 @@ fn strips(p: &ViewProps, d: &D, in_field: bool, on_ignore: EventHandler<(String,
 
 /// Turns Hermes did not run (or an approval only Hermes can give), as ONE card with the choice spelled out. Both choices act at once.
 #[component]
-fn StalledGroup(items: Vec<StalledView>, can_reply: bool, up: bool, on_retry: EventHandler<String>, on_ignore: EventHandler<(String, bool)>) -> Element {
+fn StalledGroup(
+    items: Vec<StalledView>,
+    can_reply: bool,
+    up: bool,
+    on_retry: EventHandler<String>,
+    on_ignore: EventHandler<(String, bool)>,
+) -> Element {
     let retry: Vec<StalledView> = items.iter().filter(|s| s.can_retry).cloned().collect();
     let other: Vec<StalledView> = items.iter().filter(|s| !s.can_retry).cloned().collect();
     let n = retry.len();
-    let big = if n == 1 { "1 turn did not run".to_string() } else { format!("{n} turns did not run") };
+    let big = if n == 1 {
+        "1 turn did not run".to_string()
+    } else {
+        format!("{n} turns did not run")
+    };
     let skip_ids: Vec<String> = retry.iter().map(|s| s.task_id.clone()).collect();
     let again_ids = skip_ids.clone();
-    let (them, again) = if n == 1 { ("that turn", "it") } else { ("those turns", "them") };
+    let (them, again) = if n == 1 {
+        ("that turn", "it")
+    } else {
+        ("those turns", "them")
+    };
     rsx! {
         if n > 0 && up {
             section { class: "fitem r", id: "stalled",
@@ -589,14 +726,27 @@ fn StalledGroup(items: Vec<StalledView>, can_reply: bool, up: bool, on_retry: Ev
 }
 
 #[component]
-fn FieldScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, reply: EventHandler<String>) -> Element {
+fn FieldScreen(
+    p: ViewProps,
+    go: EventHandler<Page>,
+    jump: EventHandler<i64>,
+    reply: EventHandler<String>,
+) -> Element {
     let d = derive(&p);
     let o = p.observer.clone();
     let asks: Vec<AskView> = p.read.as_ref().map(|r| r.asks.clone()).unwrap_or_default();
     let stuck = o.as_ref().map(|o| o.stuck_work.clone()).unwrap_or_default();
     // red only while a problem is still showing its buttons: once an action takes it over, the screen calms down
-    let first_tone_red = p.stalled.iter().any(|s| doing_is(&p.doing, &Target::Stalled(s.task_id.clone())).is_none()) || (d.trouble_shown && doing_is(&p.doing, &Target::Trouble).is_none());
-    let tone = if first_tone_red || (asks.is_empty() && !d.cap_hit && !stuck.is_empty()) { "r" } else { "c" };
+    let first_tone_red = p
+        .stalled
+        .iter()
+        .any(|s| doing_is(&p.doing, &Target::Stalled(s.task_id.clone())).is_none())
+        || (d.trouble_shown && doing_is(&p.doing, &Target::Trouble).is_none());
+    let tone = if first_tone_red || (asks.is_empty() && !d.cap_hit && !stuck.is_empty()) {
+        "r"
+    } else {
+        "c"
+    };
     let on_ignore = p.on_ignore_task;
     let on_retry = p.on_retry_task;
     let on_release = p.on_release_card;
@@ -754,7 +904,13 @@ fn msg_view(l: &Line, m: Option<&pp_core::digest::RowMeta>, hl: Option<i64>) -> 
             }
         };
     }
-    let cls = format!("msg{}{}{}{}", if l.is_user { " you" } else { "" }, if m.chair { " chair" } else { "" }, if m.asks_you { " asks" } else { "" }, hl_cls);
+    let cls = format!(
+        "msg{}{}{}{}",
+        if l.is_user { " you" } else { "" },
+        if m.chair { " chair" } else { "" },
+        if m.asks_you { " asks" } else { "" },
+        hl_cls
+    );
     rsx! {
         div { class: "{cls}", id: "m-{m.seq}",
             div { class: "who",
@@ -769,7 +925,15 @@ fn msg_view(l: &Line, m: Option<&pp_core::digest::RowMeta>, hl: Option<i64>) -> 
 }
 
 #[component]
-fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, reply: EventHandler<String>, hl: Option<i64>, shown: usize, on_more: EventHandler<()>) -> Element {
+fn ChatScreen(
+    p: ViewProps,
+    go: EventHandler<Page>,
+    jump: EventHandler<i64>,
+    reply: EventHandler<String>,
+    hl: Option<i64>,
+    shown: usize,
+    on_more: EventHandler<()>,
+) -> Element {
     let d = derive(&p);
     let o = p.observer.clone();
     let on_back = p.on_back;
@@ -786,17 +950,34 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
     };
     let r = p.read.clone().filter(|r| r.rows.len() == lines.len());
     // the newest few, widened to the message the owner jumped to
-    let jumped = hl.and_then(|h| r.as_ref().and_then(|r| r.rows.iter().position(|m| m.seq == h)));
+    let jumped = hl.and_then(|h| {
+        r.as_ref()
+            .and_then(|r| r.rows.iter().position(|m| m.seq == h))
+    });
     let start = window_from(lines.len(), shown, jumped);
     let draft = p.draft.clone();
     let hosted_ready = d.is_hosted && d.ready;
     let word = state_word(&d, &p);
     let stat_tone = if hosted_ready && d.blocking {
-        if !p.stalled.is_empty() || d.trouble_shown || o.as_ref().is_some_and(|o| !o.stuck_work.is_empty()) { " red" } else { " hot" }
-    } else { "" };
+        if !p.stalled.is_empty()
+            || d.trouble_shown
+            || o.as_ref().is_some_and(|o| !o.stuck_work.is_empty())
+        {
+            " red"
+        } else {
+            " hot"
+        }
+    } else {
+        ""
+    };
     let posting_off = hosted_ready && o.as_ref().is_some_and(|o| !o.sends_on);
     let autopilot_doing = doing_is(&p.doing, &Target::Autopilot).cloned();
-    let action = if autopilot_doing.is_none() && d.ready && !d.offline && (d.is_mirror || o.is_some()) { phase::primary(d.ph, o.as_ref().is_some_and(|o| o.has_record)) } else { None };
+    let action =
+        if autopilot_doing.is_none() && d.ready && !d.offline && (d.is_mirror || o.is_some()) {
+            phase::primary(d.ph, o.as_ref().is_some_and(|o| o.has_record))
+        } else {
+            None
+        };
     let item_word = if d.items == 1 { "needs" } else { "need" };
     let pin = p.read.as_ref().filter(|_| hosted_ready).map(|r| {
         let text = match (&r.briefing, r.verdicts.first()) {
@@ -807,8 +988,16 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
         let good = r.verdicts.first().is_some_and(|v| v.kind == "GREEN");
         (text, good)
     });
-    let unread = p.read.as_ref().filter(|r| r.hosted && r.unread_messages > 0 && hosted_ready).map(|r| (r.unread_messages, r.marker_seq));
-    let asks: Vec<AskView> = if hosted_ready { p.read.as_ref().map(|r| r.asks.clone()).unwrap_or_default() } else { vec![] };
+    let unread = p
+        .read
+        .as_ref()
+        .filter(|r| r.hosted && r.unread_messages > 0 && hosted_ready)
+        .map(|r| (r.unread_messages, r.marker_seq));
+    let asks: Vec<AskView> = if hosted_ready {
+        p.read.as_ref().map(|r| r.asks.clone()).unwrap_or_default()
+    } else {
+        vec![]
+    };
     rsx! {
         div { class: "bar",
             if hosted_ready {
@@ -901,21 +1090,35 @@ fn ChatScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, rep
 // ───────────────────────────── summary ─────────────────────────────
 
 #[component]
-fn AskChair(read: ReadView, observer: Option<ObserverView>, held: bool, doing: Option<Doing>, on_ask: EventHandler<String>) -> Element {
+fn AskChair(
+    read: ReadView,
+    observer: Option<ObserverView>,
+    held: bool,
+    doing: Option<Doing>,
+    on_ask: EventHandler<String>,
+) -> Element {
     let now = now_secs();
     let state = ask_state(&read, now);
     let sends_on = observer.as_ref().is_some_and(|o| o.sends_on);
     let chair = read.chair.clone();
-    let progress = doing_is(&doing, &Target::Briefing).filter(|_| state == AskState::Idle).cloned();
-    let can_ask = read.hosted && sends_on && chair.is_some() && !held && state == AskState::Idle && progress.is_none();
+    let progress = doing_is(&doing, &Target::Briefing)
+        .filter(|_| state == AskState::Idle)
+        .cloned();
+    let can_ask = read.hosted
+        && sends_on
+        && chair.is_some()
+        && !held
+        && state == AskState::Idle
+        && progress.is_none();
     // only reasons the owner can act on get a line; "can't write" is already said by the tag on the chat
-    let why_not = if state != AskState::Idle || progress.is_some() || !read.hosted || !sends_on || can_ask {
-        None
-    } else if chair.is_none() {
-        Some("No Chair is known for this room yet. Start autopilot with a Chair first.")
-    } else {
-        Some("The council is paused until you choose. The Chair can't answer until then.")
-    };
+    let why_not =
+        if state != AskState::Idle || progress.is_some() || !read.hosted || !sends_on || can_ask {
+            None
+        } else if chair.is_none() {
+            Some("No Chair is known for this room yet. Start autopilot with a Chair first.")
+        } else {
+            Some("The council is paused until you choose. The Chair can't answer until then.")
+        };
     rsx! {
         match state {
             AskState::Waiting { secs, .. } => rsx! { div { class: "sec", Blk { icon: "clock", tone: "acc", id: "briefing-waiting", "Asked the Chair {mins(secs)} ago. Waiting…" } } },
@@ -934,13 +1137,24 @@ fn AskChair(read: ReadView, observer: Option<ObserverView>, held: bool, doing: O
 }
 
 #[component]
-fn HomeScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, arming: Signal<bool>) -> Element {
+fn HomeScreen(
+    p: ViewProps,
+    go: EventHandler<Page>,
+    jump: EventHandler<i64>,
+    arming: Signal<bool>,
+) -> Element {
     let d = derive(&p);
-    let Some(read) = p.read.clone() else { return rsx! {} };
+    let Some(read) = p.read.clone() else {
+        return rsx! {};
+    };
     let o = p.observer.clone();
     let b = read.briefing.clone();
     let held = !p.stalled.is_empty() || o.as_ref().is_some_and(|o| !o.native_pending.is_empty());
-    let rules = if b.is_none() { rule_briefing(&read, o.as_ref()) } else { vec![] };
+    let rules = if b.is_none() {
+        rule_briefing(&read, o.as_ref())
+    } else {
+        vec![]
+    };
     let word = state_word(&d, &p);
     let sentence = sentence_text(d.ph, o.as_ref(), d.asks, d.omitted, read.quiet_secs);
     let icon = phase_icon(d.ph);
@@ -952,11 +1166,33 @@ fn HomeScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, arm
     let armed = o.as_ref().is_some_and(|o| o.armed);
     // the header: autopilot's status (it opens autopilot's page) and its one control
     let ap_word = o.as_ref().map(observer_word).unwrap_or("Off");
-    let ap_tone = match o.as_ref() { Some(o) if o.armed && o.headline.is_empty() => " hot", Some(o) if o.armed => " red", _ => "" };
+    let ap_tone = match o.as_ref() {
+        Some(o) if o.armed && o.headline.is_empty() => " hot",
+        Some(o) if o.armed => " red",
+        _ => "",
+    };
     let working = doing_is(&p.doing, &Target::Autopilot).cloned();
-    let action = if working.is_none() && d.ready && !d.offline && o.is_some() { phase::primary(d.ph, o.as_ref().is_some_and(|o| o.has_record)).filter(|(id, _)| *id != "import-room") } else { None };
-    let arm_label = o.as_ref().map(|o| if o.disarm == Disarm::User { "Continue" } else if o.has_record { "Start again" } else { "Start" }).unwrap_or("Start");
-    let red = !p.stalled.is_empty() || d.trouble_shown || o.as_ref().is_some_and(|o| !o.stuck_work.is_empty());
+    let action = if working.is_none() && d.ready && !d.offline && o.is_some() {
+        phase::primary(d.ph, o.as_ref().is_some_and(|o| o.has_record))
+            .filter(|(id, _)| *id != "import-room")
+    } else {
+        None
+    };
+    let arm_label = o
+        .as_ref()
+        .map(|o| {
+            if o.disarm == Disarm::User {
+                "Continue"
+            } else if o.has_record {
+                "Start again"
+            } else {
+                "Start"
+            }
+        })
+        .unwrap_or("Start");
+    let red = !p.stalled.is_empty()
+        || d.trouble_shown
+        || o.as_ref().is_some_and(|o| !o.stuck_work.is_empty());
     let item_word = if d.items == 1 { "needs" } else { "need" };
     let unread = if read.hosted { read.unread_messages } else { 0 };
     let tasks_total = o.as_ref().map_or(0, |o| o.cards_total);
@@ -1132,13 +1368,25 @@ fn detail_icon(k: &str) -> &'static str {
 }
 
 #[component]
-fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>, arming: Signal<bool>) -> Element {
+fn ObserverScreen(
+    p: ViewProps,
+    go: EventHandler<Page>,
+    jump: EventHandler<i64>,
+    arming: Signal<bool>,
+) -> Element {
     let d = derive(&p);
     let o = p.observer.clone().unwrap_or_default();
     let mut arming = arming;
     let room_key = p.selected.clone().unwrap_or_default();
-    let allow_cmd = format!("pp-app --allow-sends {}", room_key.strip_prefix("hosted:").unwrap_or(&room_key));
-    let (sent, sent_total, verdicts) = p.read.as_ref().map(|r| (r.sent.clone(), r.sent_total, r.verdicts.clone())).unwrap_or_default();
+    let allow_cmd = format!(
+        "pp-app --allow-sends {}",
+        room_key.strip_prefix("hosted:").unwrap_or(&room_key)
+    );
+    let (sent, sent_total, verdicts) = p
+        .read
+        .as_ref()
+        .map(|r| (r.sent.clone(), r.sent_total, r.verdicts.clone()))
+        .unwrap_or_default();
     let show_history = sent_total > 0 || verdicts.len() > 1;
     let engine_down = d.offline;
     let on_pause = p.on_pause;
@@ -1146,9 +1394,30 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
     let on_stop = p.on_stop;
     let on_remove_open = p.on_remove_open;
     let word = observer_word(&o);
-    let arm_label = if o.disarm == Disarm::User { "Continue" } else if o.has_record { "Start again" } else { "Start" };
-    let state_icon = if o.armed && o.headline.is_empty() { "target" } else if o.armed { "hold" } else { match o.disarm { Disarm::ChairDone => "done", Disarm::Stop => "stop", _ if o.has_record => "pause", _ => "power" } };
-    let state_tone = if o.armed && !o.headline.is_empty() { "red" } else { "" };
+    let arm_label = if o.disarm == Disarm::User {
+        "Continue"
+    } else if o.has_record {
+        "Start again"
+    } else {
+        "Start"
+    };
+    let state_icon = if o.armed && o.headline.is_empty() {
+        "target"
+    } else if o.armed {
+        "hold"
+    } else {
+        match o.disarm {
+            Disarm::ChairDone => "done",
+            Disarm::Stop => "stop",
+            _ if o.has_record => "pause",
+            _ => "power",
+        }
+    };
+    let state_tone = if o.armed && !o.headline.is_empty() {
+        "red"
+    } else {
+        ""
+    };
     rsx! {
         div { class: "bar",
             button { class: "ib back", id: "back-briefing", "aria-label": "{d.room_name}", title: "{d.room_name}", onclick: move |_| go.call(Page::Room), {ic("back", "")} }
@@ -1232,7 +1501,13 @@ fn ObserverScreen(p: ViewProps, go: EventHandler<Page>, jump: EventHandler<i64>,
 }
 
 #[component]
-fn TasksScreen(p: ViewProps, go: EventHandler<Page>, adopt_text: Signal<String>, shown: usize, on_more: EventHandler<()>) -> Element {
+fn TasksScreen(
+    p: ViewProps,
+    go: EventHandler<Page>,
+    adopt_text: Signal<String>,
+    shown: usize,
+    on_more: EventHandler<()>,
+) -> Element {
     let d = derive(&p);
     let o = p.observer.clone().unwrap_or_default();
     let mut adopt_text = adopt_text;
@@ -1285,7 +1560,14 @@ fn TasksScreen(p: ViewProps, go: EventHandler<Page>, adopt_text: Signal<String>,
 // ───────────────────────────── forms and sheets ─────────────────────────────
 
 #[component]
-fn RoomFormView(form: RoomForm, notice: Option<String>, on_dismiss_notice: EventHandler<()>, on_form: EventHandler<FormEvent>, on_submit: EventHandler<()>, on_cancel: EventHandler<()>) -> Element {
+fn RoomFormView(
+    form: RoomForm,
+    notice: Option<String>,
+    on_dismiss_notice: EventHandler<()>,
+    on_form: EventHandler<FormEvent>,
+    on_submit: EventHandler<()>,
+    on_cancel: EventHandler<()>,
+) -> Element {
     let imp = matches!(form.source, Source::Import(_));
     let title = match &form.source {
         Source::New => "New room".to_string(),
@@ -1358,7 +1640,12 @@ fn RoomFormView(form: RoomForm, notice: Option<String>, on_dismiss_notice: Event
 }
 
 #[component]
-fn RemoveSheet(remove: RemoveForm, on_typed: EventHandler<String>, on_cancel: EventHandler<()>, on_confirm: EventHandler<()>) -> Element {
+fn RemoveSheet(
+    remove: RemoveForm,
+    on_typed: EventHandler<String>,
+    on_cancel: EventHandler<()>,
+    on_confirm: EventHandler<()>,
+) -> Element {
     rsx! {
         div { class: "scrim",
             div { class: "sheet", id: "remove-box",
@@ -1398,28 +1685,82 @@ pub fn View(props: ViewProps) -> Element {
     let mut hl = use_signal(|| None::<i64>);
     let mut arming = use_signal(|| false);
     // (room the page belongs to, page): a different room always starts on its room page.
-    let mut page_of = use_signal({ let (k, p) = (props.selected.clone(), props.open_page); move || (k, p) });
+    let mut page_of = use_signal({
+        let (k, p) = (props.selected.clone(), props.open_page);
+        move || (k, p)
+    });
     let selected_key = props.selected.clone();
     // how many of the newest messages / tasks are shown, per room (a different room starts over at PAGE)
-    let mut msgs_pick = use_signal({ let k = props.selected.clone(); let n = props.open_shown; move || (k, n) });
-    let mut tasks_pick = use_signal({ let k = props.selected.clone(); let n = props.open_shown; move || (k, n) });
-    let msgs_shown = if msgs_pick.read().0 == props.selected { msgs_pick.read().1 } else { PAGE };
-    let tasks_shown = if tasks_pick.read().0 == props.selected { tasks_pick.read().1 } else { PAGE };
-    let more_msgs = use_callback({ let k = props.selected.clone(); move |_: ()| { let now = if msgs_pick.read().0 == k { msgs_pick.read().1 } else { PAGE }; msgs_pick.set((k.clone(), now.max(PAGE) + PAGE)); } });
-    let more_tasks = use_callback({ let k = props.selected.clone(); move |_: ()| { let now = if tasks_pick.read().0 == k { tasks_pick.read().1 } else { PAGE }; tasks_pick.set((k.clone(), now.max(PAGE) + PAGE)); } });
-    let go = use_callback({ let k = props.selected.clone(); move |p: Page| page_of.set((k.clone(), p)) });
-    let page = if page_of.read().0 == props.selected { page_of.read().1 } else { Page::Room };
+    let mut msgs_pick = use_signal({
+        let k = props.selected.clone();
+        let n = props.open_shown;
+        move || (k, n)
+    });
+    let mut tasks_pick = use_signal({
+        let k = props.selected.clone();
+        let n = props.open_shown;
+        move || (k, n)
+    });
+    let msgs_shown = if msgs_pick.read().0 == props.selected {
+        msgs_pick.read().1
+    } else {
+        PAGE
+    };
+    let tasks_shown = if tasks_pick.read().0 == props.selected {
+        tasks_pick.read().1
+    } else {
+        PAGE
+    };
+    let more_msgs = use_callback({
+        let k = props.selected.clone();
+        move |_: ()| {
+            let now = if msgs_pick.read().0 == k {
+                msgs_pick.read().1
+            } else {
+                PAGE
+            };
+            msgs_pick.set((k.clone(), now.max(PAGE) + PAGE));
+        }
+    });
+    let more_tasks = use_callback({
+        let k = props.selected.clone();
+        move |_: ()| {
+            let now = if tasks_pick.read().0 == k {
+                tasks_pick.read().1
+            } else {
+                PAGE
+            };
+            tasks_pick.set((k.clone(), now.max(PAGE) + PAGE));
+        }
+    });
+    let go = use_callback({
+        let k = props.selected.clone();
+        move |p: Page| page_of.set((k.clone(), p))
+    });
+    let page = if page_of.read().0 == props.selected {
+        page_of.read().1
+    } else {
+        Page::Room
+    };
     let jump = use_callback(move |seq: i64| {
         page_of.set((selected_key.clone(), Page::Chat));
         hl.set(Some(seq));
         spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-            let _ = document::eval(&format!("document.getElementById('m-{seq}')?.scrollIntoView({{block:'center'}});"));
+            let _ = document::eval(&format!(
+                "document.getElementById('m-{seq}')?.scrollIntoView({{block:'center'}});"
+            ));
         });
     });
     // answering from the field needs the compose box, which lives in the conversation
     let on_reply_prop = props.on_reply;
-    let reply = use_callback({ let k = props.selected.clone(); move |text: String| { page_of.set((k.clone(), Page::Chat)); on_reply_prop.call(text); } });
+    let reply = use_callback({
+        let k = props.selected.clone();
+        move |text: String| {
+            page_of.set((k.clone(), Page::Chat));
+            on_reply_prop.call(text);
+        }
+    });
     let chair = chair_pick().unwrap_or_else(|| default_chair(&props.members));
     let board: String = match board_pick() {
         Some((k, b)) if Some(&k) == props.selected.as_ref() => b,
@@ -1434,14 +1775,30 @@ pub fn View(props: ViewProps) -> Element {
     let screen = screen_of(page, &d, &props);
     let offline = d.offline;
     let conn = matches!(props.rail, Rail::Starting | Rail::Failed(_)) || groups.is_empty();
-    let view = if conn && props.form.is_none() { "conn" } else if props.selected.is_some() || props.form.is_some() { "room" } else { "home" };
+    let view = if conn && props.form.is_none() {
+        "conn"
+    } else if props.selected.is_some() || props.form.is_some() {
+        "room"
+    } else {
+        "home"
+    };
     // a new room or a new screen is a new node, so its entrance plays (a restyle alone never would)
-    let page_key = format!("{}-{:?}", props.selected.clone().unwrap_or_default(), screen);
-    let n_lines = match &props.pane { Pane::Ready { lines, .. } => lines.len(), _ => 0 };
+    let page_key = format!(
+        "{}-{:?}",
+        props.selected.clone().unwrap_or_default(),
+        screen
+    );
+    let n_lines = match &props.pane {
+        Pane::Ready { lines, .. } => lines.len(),
+        _ => 0,
+    };
     // keep the conversation at its newest message when the screen opens or a message arrives while you are at the bottom
-    use_effect(use_reactive((&page_key, &n_lines, &d.asks), |(k, _n, _a)| {
-        let _ = document::eval(&format!("setTimeout(()=>{{const m=document.querySelector('.msgs');if(!m)return;const near=m.scrollHeight-m.scrollTop-m.clientHeight<320;if(m.dataset.k!=='{k}'||near){{m.scrollTop=m.scrollHeight}}m.dataset.k='{k}'}},30)"));
-    }));
+    use_effect(use_reactive(
+        (&page_key, &n_lines, &d.asks),
+        |(k, _n, _a)| {
+            let _ = document::eval(&format!("setTimeout(()=>{{const m=document.querySelector('.msgs');if(!m)return;const near=m.scrollHeight-m.scrollTop-m.clientHeight<320;if(m.dataset.k!=='{k}'||near){{m.scrollTop=m.scrollHeight}}m.dataset.k='{k}'}},30)"));
+        },
+    ));
     let on_select = props.on_select;
     let on_new_room = props.on_new_room;
     let on_back = props.on_back;
@@ -1603,11 +1960,22 @@ pub mod tests {
         render_with(rail, selected, pane, None)
     }
 
-    pub fn render_with(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>) -> String {
+    pub fn render_with(
+        rail: Rail,
+        selected: Option<&str>,
+        pane: Pane,
+        observer: Option<ObserverView>,
+    ) -> String {
         render_full(rail, selected, pane, observer, None)
     }
 
-    pub fn render_full(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>) -> String {
+    pub fn render_full(
+        rail: Rail,
+        selected: Option<&str>,
+        pane: Pane,
+        observer: Option<ObserverView>,
+        form: Option<RoomForm>,
+    ) -> String {
         render_read(rail, selected, pane, observer, form, None, HashMap::new())
     }
 
@@ -1616,18 +1984,57 @@ pub mod tests {
         render_read_e(rail, None, pane, None, None, None, HashMap::new(), engine)
     }
 
-    pub fn render_read(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>) -> String {
+    pub fn render_read(
+        rail: Rail,
+        selected: Option<&str>,
+        pane: Pane,
+        observer: Option<ObserverView>,
+        form: Option<RoomForm>,
+        read: Option<ReadView>,
+        badges: HashMap<String, usize>,
+    ) -> String {
         render_read_e(rail, selected, pane, observer, form, read, badges, None)
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render_read_e(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>) -> String {
-        render_all(rail, selected, pane, observer, form, read, badges, engine, vec![])
+    pub fn render_read_e(
+        rail: Rail,
+        selected: Option<&str>,
+        pane: Pane,
+        observer: Option<ObserverView>,
+        form: Option<RoomForm>,
+        read: Option<ReadView>,
+        badges: HashMap<String, usize>,
+        engine: Option<String>,
+    ) -> String {
+        render_all(
+            rail,
+            selected,
+            pane,
+            observer,
+            form,
+            read,
+            badges,
+            engine,
+            vec![],
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render_all(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>, stalled: Vec<StalledView>) -> String {
-        render_all_o(rail, selected, pane, observer, form, read, badges, engine, stalled, false, None)
+    pub fn render_all(
+        rail: Rail,
+        selected: Option<&str>,
+        pane: Pane,
+        observer: Option<ObserverView>,
+        form: Option<RoomForm>,
+        read: Option<ReadView>,
+        badges: HashMap<String, usize>,
+        engine: Option<String>,
+        stalled: Vec<StalledView>,
+    ) -> String {
+        render_all_o(
+            rail, selected, pane, observer, form, read, badges, engine, stalled, false, None,
+        )
     }
 
     thread_local! {
@@ -1642,20 +2049,62 @@ pub mod tests {
     /// Render the selected hosted room on its Observer page.
     pub fn tasks_page(lines: Vec<Line>, read: Option<ReadView>, o: ObserverView) -> String {
         TEST_PAGE.with(|p| p.set(Page::Tasks));
-        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, Some(o), None, read, HashMap::new(), None, vec![], false, None);
+        let h = render_all_o(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Ready {
+                lines,
+                omitted: None,
+            },
+            Some(o),
+            None,
+            read,
+            HashMap::new(),
+            None,
+            vec![],
+            false,
+            None,
+        );
         TEST_PAGE.with(|p| p.set(Page::Chat));
         h
     }
 
     pub fn observer_page(lines: Vec<Line>, read: Option<ReadView>, o: ObserverView) -> String {
         TEST_PAGE.with(|p| p.set(Page::Observer));
-        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, Some(o), None, read, HashMap::new(), None, vec![], false, None);
+        let h = render_all_o(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Ready {
+                lines,
+                omitted: None,
+            },
+            Some(o),
+            None,
+            read,
+            HashMap::new(),
+            None,
+            vec![],
+            false,
+            None,
+        );
         TEST_PAGE.with(|p| p.set(Page::Chat));
         h
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn render_all_o(rail: Rail, selected: Option<&str>, pane: Pane, observer: Option<ObserverView>, form: Option<RoomForm>, read: Option<ReadView>, badges: HashMap<String, usize>, engine: Option<String>, stalled: Vec<StalledView>, open: bool, doing: Option<Doing>) -> String {
+    pub fn render_all_o(
+        rail: Rail,
+        selected: Option<&str>,
+        pane: Pane,
+        observer: Option<ObserverView>,
+        form: Option<RoomForm>,
+        read: Option<ReadView>,
+        badges: HashMap<String, usize>,
+        engine: Option<String>,
+        stalled: Vec<StalledView>,
+        open: bool,
+        doing: Option<Doing>,
+    ) -> String {
         #[derive(Clone, Props, PartialEq)]
         struct W {
             rail: Rail,
@@ -1673,7 +2122,22 @@ pub mod tests {
         fn wrap(p: W) -> Element {
             rsx! { View { rail: p.rail, selected: p.selected, pane: p.pane, observer: if TEST_STAGE.with(|s| s.get()) == 1 { TEST_OBS2.with(|o| o.borrow().clone()) } else { p.observer }, draft: String::new(), notice: TEST_NOTICE.with(|n| n.borrow().clone()), engine: p.engine, boards: vec![], remove: TEST_REMOVE.with(|r| r.borrow().clone()), on_remove_open: |_| {}, on_remove_typed: |_| {}, on_remove_cancel: |_| {}, on_remove_confirm: |_| {}, on_continue: |_| {}, on_resume_members: |_| {}, on_adopt: |_| {}, on_draft: |_| {}, on_send: |_| {}, on_stop: |_| {}, members: vec![("m-chair".into(), "Chair".into()), ("m2".into(), "EM".into())], on_select: |_| {}, on_arm: |_| {}, on_pause: |_| {}, on_refresh: |_| {}, form: p.form, on_new_room: |_| {}, on_import: |_| {}, on_form: |_| {}, on_form_submit: |_| {}, on_form_cancel: |_| {}, read: p.read, badges: p.badges, on_reply: |_| {}, on_dismiss: |_| {}, on_mark_read: |_| {}, stalled: p.stalled, on_retry_task: |_| {}, on_ignore_task: |_| {}, on_release_card: |_| {}, on_request_briefing: |_| {}, doing: p.doing, on_answer: |_| {}, open_shown: TEST_SHOWN.with(|n| n.get()), open_page: if p.open { Page::Chat } else { TEST_PAGE.with(|p| p.get()) }, on_back: |_| {}, on_dismiss_notice: |_| {} } }
         }
-        let mut vd = VirtualDom::new_with_props(wrap, W { rail, selected: selected.map(Into::into), pane, observer, form, read, badges, engine, stalled, open, doing });
+        let mut vd = VirtualDom::new_with_props(
+            wrap,
+            W {
+                rail,
+                selected: selected.map(Into::into),
+                pane,
+                observer,
+                form,
+                read,
+                badges,
+                engine,
+                stalled,
+                open,
+                doing,
+            },
+        );
         vd.rebuild_in_place();
         // a second observer, if a test set one: render it as an UPDATE, so the keyed diff runs (SSR alone never diffs)
         if TEST_OBS2.with(|o| o.borrow().is_some()) {
@@ -1692,20 +2156,42 @@ pub mod tests {
 
     fn groups() -> Vec<GroupSummary> {
         vec![
-            GroupSummary { key: "hosted:a".into(), name: "Alpha".into(), source: GroupSource::Hosted, members: 2, omitted: None },
-            GroupSummary { key: "mirror:id:z".into(), name: "Zed".into(), source: GroupSource::DesktopMirror, members: 3, omitted: Some(5) },
+            GroupSummary {
+                key: "hosted:a".into(),
+                name: "Alpha".into(),
+                source: GroupSource::Hosted,
+                members: 2,
+                omitted: None,
+            },
+            GroupSummary {
+                key: "mirror:id:z".into(),
+                name: "Zed".into(),
+                source: GroupSource::DesktopMirror,
+                members: 3,
+                omitted: Some(5),
+            },
         ]
     }
 
     fn line(a: &str, user: bool, t: &str) -> Line {
-        Line { id: format!("{a}1"), author: a.into(), is_user: user, text: t.into(), at: 3_600.0 * 14.0 + 60.0 * 5.0 }
+        Line {
+            id: format!("{a}1"),
+            author: a.into(),
+            is_user: user,
+            text: t.into(),
+            at: 3_600.0 * 14.0 + 60.0 * 5.0,
+        }
     }
 
     fn obs(can_arm: bool) -> ObserverView {
         ObserverView {
             headline: String::new(),
             owner_note: String::new(),
-            sends_note: if can_arm { "Writing is off for this room.".into() } else { String::new() },
+            sends_note: if can_arm {
+                "Writing is off for this room.".into()
+            } else {
+                String::new()
+            },
             activity: "Nothing new.".into(),
             hold: Some("d11_disabled: refused".into()),
             target: Some("“ship it”".into()),
@@ -1750,9 +2236,31 @@ pub mod tests {
     }
 
     /// The same room on each of its screens (default = the field while something needs you, the conversation otherwise).
-    fn on_page(pg: Page, lines: Vec<Line>, read: Option<ReadView>, o: Option<ObserverView>, stalled: Vec<StalledView>, doing: Option<Doing>) -> String {
+    fn on_page(
+        pg: Page,
+        lines: Vec<Line>,
+        read: Option<ReadView>,
+        o: Option<ObserverView>,
+        stalled: Vec<StalledView>,
+        doing: Option<Doing>,
+    ) -> String {
         TEST_PAGE.with(|p| p.set(pg));
-        let h = render_all_o(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines, omitted: None }, o, None, read, [("hosted:a".to_string(), 2usize)].into(), None, stalled, false, doing);
+        let h = render_all_o(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Ready {
+                lines,
+                omitted: None,
+            },
+            o,
+            None,
+            read,
+            [("hosted:a".to_string(), 2usize)].into(),
+            None,
+            stalled,
+            false,
+            doing,
+        );
         TEST_PAGE.with(|p| p.set(Page::Chat));
         h
     }
@@ -1766,13 +2274,20 @@ pub mod tests {
     fn visible_words(html: &str) -> String {
         let mut s = html.to_string();
         // the icon sprite (no text) and message bodies (somebody else's words)
-        for marker in ["class=\"tx prose\"", "class=\"mono", "class=\"code\"", "class=\"drow small mono\""] {
+        for marker in [
+            "class=\"tx prose\"",
+            "class=\"mono",
+            "class=\"code\"",
+            "class=\"drow small mono\"",
+        ] {
             while let Some(at) = s.find(marker) {
                 let open = s[..at].rfind('<').unwrap();
                 let tag_end = s[open..].find('>').map(|i| open + i + 1).unwrap();
                 let name = s[open + 1..].split([' ', '>']).next().unwrap().to_string();
                 let close = format!("</{name}>");
-                let end = s[tag_end..].find(&close).map_or(tag_end, |i| tag_end + i + close.len());
+                let end = s[tag_end..]
+                    .find(&close)
+                    .map_or(tag_end, |i| tag_end + i + close.len());
                 s.replace_range(open..end, " ");
             }
         }
@@ -1797,13 +2312,59 @@ pub mod tests {
 
     /// App words nobody under ten should have to meet. (Kanban, Chair, Hermes, council, room, member, profile are the product's own names.)
     const JARGON: &[&str] = &[
-        "arm", "armed", "arming", "observer", "native", "continuation", "allowlist", "allowlisted", "hosted", "mirror", "card", "cards", "token", "tokens", "ownership",
-        "owner", "root", "roots", "seq", "trigger", "triggers", "reconcile", "backoff", "disband", "handle", "engine", "gateway", "process", "tagged", "posting", "sends",
-        "stalled", "dismiss", "adopt", "adopting", "bound", "unverified", "queued", "delivered", "pending", "fulfilled", "fulfilment", "settled", "boundary", "untick",
+        "arm",
+        "armed",
+        "arming",
+        "observer",
+        "native",
+        "continuation",
+        "allowlist",
+        "allowlisted",
+        "hosted",
+        "mirror",
+        "card",
+        "cards",
+        "token",
+        "tokens",
+        "ownership",
+        "owner",
+        "root",
+        "roots",
+        "seq",
+        "trigger",
+        "triggers",
+        "reconcile",
+        "backoff",
+        "disband",
+        "handle",
+        "engine",
+        "gateway",
+        "process",
+        "tagged",
+        "posting",
+        "sends",
+        "stalled",
+        "dismiss",
+        "adopt",
+        "adopting",
+        "bound",
+        "unverified",
+        "queued",
+        "delivered",
+        "pending",
+        "fulfilled",
+        "fulfilment",
+        "settled",
+        "boundary",
+        "untick",
     ];
 
     fn jargon_in(text: &str) -> Vec<String> {
-        text.to_lowercase().split(|c: char| !(c.is_alphanumeric() || c == '\'')).filter(|w| JARGON.contains(w)).map(String::from).collect()
+        text.to_lowercase()
+            .split(|c: char| !(c.is_alphanumeric() || c == '\''))
+            .filter(|w| JARGON.contains(w))
+            .map(String::from)
+            .collect()
     }
 
     fn fixture_unmarked(o: &mut ObserverView) {
@@ -1815,16 +2376,51 @@ pub mod tests {
     #[test]
     fn autopilot_page_shows_state_controls_writing_off_and_escapes_text() {
         let h = observer_page(vec![], None, obs(true));
-        assert!(h.contains("id=\"observer\"") && h.contains("Autopilot") && h.contains("id=\"compose-off\"") && h.contains("Writing is off for this room.") && h.contains("pp-app --allow-sends a"), "{h}");
-        assert!(h.contains("id=\"arm\"") && !h.contains("id=\"pause\"") && !h.contains("id=\"stop\""), "can start, never Pause; writing off: never Stop");
-        assert!(h.contains("Check now") && h.contains("Read up to message") && h.contains("Working on") && h.contains("Last check"));
-        assert!(!h.contains("id=\"chair\""), "the Chair/Kanban picker exists only in the Start sheet");
-        assert!(!h.contains("<b>x</b>") && h.contains("&#60;b&#62;x&#60;/b&#62; hostile"), "attention text must be escaped as text");
-        assert!(h.contains("id=\"technical\"") && h.contains("d11_disabled"), "raw system text sits under Technical");
+        assert!(
+            h.contains("id=\"observer\"")
+                && h.contains("Autopilot")
+                && h.contains("id=\"compose-off\"")
+                && h.contains("Writing is off for this room.")
+                && h.contains("pp-app --allow-sends a"),
+            "{h}"
+        );
+        assert!(
+            h.contains("id=\"arm\"") && !h.contains("id=\"pause\"") && !h.contains("id=\"stop\""),
+            "can start, never Pause; writing off: never Stop"
+        );
+        assert!(
+            h.contains("Check now")
+                && h.contains("Read up to message")
+                && h.contains("Working on")
+                && h.contains("Last check")
+        );
+        assert!(
+            !h.contains("id=\"chair\""),
+            "the Chair/Kanban picker exists only in the Start sheet"
+        );
+        assert!(
+            !h.contains("<b>x</b>") && h.contains("&#60;b&#62;x&#60;/b&#62; hostile"),
+            "attention text must be escaped as text"
+        );
+        assert!(
+            h.contains("id=\"technical\"") && h.contains("d11_disabled"),
+            "raw system text sits under Technical"
+        );
         let h = observer_page(vec![], None, obs(false));
-        assert!(h.contains("id=\"pause\"") && !h.contains("id=\"arm\"") && h.contains("id=\"stop\"") && h.contains("Stop the council"));
-        assert!(!h.contains("id=\"compose-off\"") && !h.contains("id=\"sends-note\""), "nothing to say when writing is on");
-        assert!(h.contains(">On<") || h.contains(">On</div>"), "the state is one word: {h}");
+        assert!(
+            h.contains("id=\"pause\"")
+                && !h.contains("id=\"arm\"")
+                && h.contains("id=\"stop\"")
+                && h.contains("Stop the council")
+        );
+        assert!(
+            !h.contains("id=\"compose-off\"") && !h.contains("id=\"sends-note\""),
+            "nothing to say when writing is on"
+        );
+        assert!(
+            h.contains(">On<") || h.contains(">On</div>"),
+            "the state is one word: {h}"
+        );
     }
 
     #[test]
@@ -1837,10 +2433,37 @@ pub mod tests {
             h[at..at + h[at..].find('<').unwrap()].to_string()
         };
         assert_eq!(word(&|_| {}), "On");
-        assert_eq!(word(&|o| { o.armed = false; o.has_record = false; }), "Off");
-        assert_eq!(word(&|o| { o.armed = false; o.has_record = true; o.disarm = Disarm::User; }), "Paused");
-        assert_eq!(word(&|o| { o.armed = false; o.has_record = true; o.disarm = Disarm::Stop; }), "Stopped");
-        assert_eq!(word(&|o| { o.armed = false; o.has_record = true; o.disarm = Disarm::ChairDone; }), "Done");
+        assert_eq!(
+            word(&|o| {
+                o.armed = false;
+                o.has_record = false;
+            }),
+            "Off"
+        );
+        assert_eq!(
+            word(&|o| {
+                o.armed = false;
+                o.has_record = true;
+                o.disarm = Disarm::User;
+            }),
+            "Paused"
+        );
+        assert_eq!(
+            word(&|o| {
+                o.armed = false;
+                o.has_record = true;
+                o.disarm = Disarm::Stop;
+            }),
+            "Stopped"
+        );
+        assert_eq!(
+            word(&|o| {
+                o.armed = false;
+                o.has_record = true;
+                o.disarm = Disarm::ChairDone;
+            }),
+            "Done"
+        );
         // Start / Start again / Continue
         let btn = |f: &dyn Fn(&mut ObserverView)| {
             let mut o = obs(true);
@@ -1848,18 +2471,58 @@ pub mod tests {
             let h = observer_page(vec![], None, o);
             let at = h.find("id=\"arm\"").unwrap();
             let seg = &h[at..at + 400];
-            ["Start again", "Continue", "Start"].into_iter().find(|w| seg.contains(&format!("<span>{w}</span>"))).unwrap_or("?").to_string()
+            ["Start again", "Continue", "Start"]
+                .into_iter()
+                .find(|w| seg.contains(&format!("<span>{w}</span>")))
+                .unwrap_or("?")
+                .to_string()
         };
-        assert_eq!(btn(&|o| { o.armed = false; o.has_record = false; }), "Start");
-        assert_eq!(btn(&|o| { o.armed = false; o.has_record = true; o.disarm = Disarm::Stop; }), "Start again");
-        assert_eq!(btn(&|o| { o.armed = false; o.has_record = true; o.disarm = Disarm::User; }), "Continue");
+        assert_eq!(
+            btn(&|o| {
+                o.armed = false;
+                o.has_record = false;
+            }),
+            "Start"
+        );
+        assert_eq!(
+            btn(&|o| {
+                o.armed = false;
+                o.has_record = true;
+                o.disarm = Disarm::Stop;
+            }),
+            "Start again"
+        );
+        assert_eq!(
+            btn(&|o| {
+                o.armed = false;
+                o.has_record = true;
+                o.disarm = Disarm::User;
+            }),
+            "Continue"
+        );
     }
 
     #[test]
     fn new_room_button_is_always_there_and_copy_only_for_desktop_groups() {
-        let hosted = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, None);
+        let hosted = render_with(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Ready {
+                lines: vec![],
+                omitted: None,
+            },
+            None,
+        );
         assert!(hosted.contains("id=\"new-room\"") && !hosted.contains("import-room"));
-        let mirror = render_with(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![], omitted: Some(5) }, None);
+        let mirror = render_with(
+            Rail::Ready(groups()),
+            Some("mirror:id:z"),
+            Pane::Ready {
+                lines: vec![],
+                omitted: Some(5),
+            },
+            None,
+        );
         assert!(mirror.contains("id=\"import-room\"") && mirror.contains("Make a copy"));
     }
 
@@ -1867,40 +2530,135 @@ pub mod tests {
     fn the_form_replaces_the_pane_lists_profiles_defaults_writing_off_and_escapes_text() {
         use crate::roomform::{MemberRow, RoomForm};
         use pp_hermes::groups::ProfileInfo;
-        let mut f = RoomForm::blank(vec![ProfileInfo { name: "forge".into(), display_name: "Forge".into(), model: "qwen".into() }]);
+        let mut f = RoomForm::blank(vec![ProfileInfo {
+            name: "forge".into(),
+            display_name: "Forge".into(),
+            model: "qwen".into(),
+        }]);
         f.name = "<b>x</b>".into();
-        f.members = vec![MemberRow { profile: "forge".into(), handle: "chair".into(), display: "Chair".into() }];
+        f.members = vec![MemberRow {
+            profile: "forge".into(),
+            handle: "chair".into(),
+            display: "Chair".into(),
+        }];
         f.notes = vec!["note <i>one</i>".into()];
         f.error = Some("Member 1: pick a profile.".into());
-        let h = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![line("bob", false, "TRANSCRIPT")], omitted: None }, None, Some(f.clone()));
-        assert!(h.contains("id=\"roomform\"") && !h.contains("TRANSCRIPT"), "form replaces the conversation");
-        assert!(h.contains("forge — qwen") && h.contains("id=\"rf-create\"") && h.contains("id=\"rf-cancel\"") && h.contains("id=\"rf-add\""));
-        assert!(h.contains("id=\"rf-error\"") && h.contains("pick a profile"), "a server error is shown beside Create");
-        assert!(!h.contains("<b>x</b>") && !h.contains("<i>one</i>"), "user/room text is escaped");
-        let switch = |h: &str, id: &str| { let at = h.find(&format!("id=\"{id}\"")).unwrap(); h[at..at + h[at..].find('>').unwrap()].to_string() };
-        assert!(h.contains("id=\"rf-allow\"") && switch(&h, "rf-allow").contains("aria-checked=\"false\""), "writing is off by default");
-        assert!(switch(&h, "rf-makeboard").contains("aria-checked=\"true\"") && h.contains("id=\"rf-boardslug\"") && h.contains("value=\"konklav-room\""), "a Kanban is offered by default");
-        assert!(h.contains("Own Kanban") && h.contains("Let the app write here") && h.contains("Pick a profile"));
+        let h = render_full(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Ready {
+                lines: vec![line("bob", false, "TRANSCRIPT")],
+                omitted: None,
+            },
+            None,
+            Some(f.clone()),
+        );
+        assert!(
+            h.contains("id=\"roomform\"") && !h.contains("TRANSCRIPT"),
+            "form replaces the conversation"
+        );
+        assert!(
+            h.contains("forge — qwen")
+                && h.contains("id=\"rf-create\"")
+                && h.contains("id=\"rf-cancel\"")
+                && h.contains("id=\"rf-add\"")
+        );
+        assert!(
+            h.contains("id=\"rf-error\"") && h.contains("pick a profile"),
+            "a server error is shown beside Create"
+        );
+        assert!(
+            !h.contains("<b>x</b>") && !h.contains("<i>one</i>"),
+            "user/room text is escaped"
+        );
+        let switch = |h: &str, id: &str| {
+            let at = h.find(&format!("id=\"{id}\"")).unwrap();
+            h[at..at + h[at..].find('>').unwrap()].to_string()
+        };
+        assert!(
+            h.contains("id=\"rf-allow\"")
+                && switch(&h, "rf-allow").contains("aria-checked=\"false\""),
+            "writing is off by default"
+        );
+        assert!(
+            switch(&h, "rf-makeboard").contains("aria-checked=\"true\"")
+                && h.contains("id=\"rf-boardslug\"")
+                && h.contains("value=\"konklav-room\""),
+            "a Kanban is offered by default"
+        );
+        assert!(
+            h.contains("Own Kanban")
+                && h.contains("Let the app write here")
+                && h.contains("Pick a profile")
+        );
         f.allow_sends = true;
-        let on = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f.clone()));
+        let on = render_full(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Idle,
+            None,
+            Some(f.clone()),
+        );
         assert!(switch(&on, "rf-allow").contains("aria-checked=\"true\""));
         // Create is drawn only while the form is valid; otherwise the first problem stands in its place
         assert!(h.contains("id=\"rf-create\"") && !h.contains("id=\"rf-problem\""));
         f.name = "".into();
-        let bad = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f.clone()));
-        assert!(!bad.contains("id=\"rf-create\"") && bad.contains("id=\"rf-problem\"") && bad.contains("Give the room a name."));
+        let bad = render_full(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Idle,
+            None,
+            Some(f.clone()),
+        );
+        assert!(
+            !bad.contains("id=\"rf-create\"")
+                && bad.contains("id=\"rf-problem\"")
+                && bad.contains("Give the room a name.")
+        );
         f.name = "x".into();
         f.members.clear();
-        let none = render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f));
+        let none = render_full(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Idle,
+            None,
+            Some(f),
+        );
         assert!(!none.contains("id=\"rf-create\"") && none.contains("Add at least one member."));
-        let imp = RoomForm::from_mirror("Zed", &pp_contracts::MirrorRoom { name: Some("Zed".into()), room_id: None, members: vec![], log: vec![], omitted: None }, vec![]);
-        let h = render_full(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Idle, None, Some(imp));
+        let imp = RoomForm::from_mirror(
+            "Zed",
+            &pp_contracts::MirrorRoom {
+                name: Some("Zed".into()),
+                room_id: None,
+                members: vec![],
+                log: vec![],
+                omitted: None,
+            },
+            vec![],
+        );
+        let h = render_full(
+            Rail::Ready(groups()),
+            Some("mirror:id:z"),
+            Pane::Idle,
+            None,
+            Some(imp),
+        );
         assert!(h.contains("Copy “Zed”") && h.contains("The new room starts empty"));
     }
 
     // ── reading aids ──
     fn hline(seq: i64, who: &str, user: bool, text: &str, at: f64) -> Line {
-        Line { id: format!("room:{seq}"), author: if user { "You".into() } else { format!("member:m-{who}") }, is_user: user, text: text.into(), at }
+        Line {
+            id: format!("room:{seq}"),
+            author: if user {
+                "You".into()
+            } else {
+                format!("member:m-{who}")
+            },
+            is_user: user,
+            text: text.into(),
+            at,
+        }
     }
 
     fn council() -> Vec<Line> {
@@ -1915,7 +2673,15 @@ pub mod tests {
     }
 
     fn rv(lines: &[Line], last_seen: i64) -> ReadView {
-        crate::readview::build(lines, Some("m-lead"), "hosted:a", true, last_seen, 1300.0, &|_| false)
+        crate::readview::build(
+            lines,
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            last_seen,
+            1300.0,
+            &|_| false,
+        )
     }
 
     /// The conversation.
@@ -1932,34 +2698,99 @@ pub mod tests {
     fn the_field_shows_the_question_escaped_with_reply_only_when_writing_is_allowed() {
         let lines = council();
         let h = page(lines.clone(), rv(&lines, 0), Some(obs(false))); // writing on
-        assert!(h.contains("id=\"needs-you\"") && h.contains("Needs you · 1 of 1") && h.contains("waiting 3 min"), "{h}");
-        assert!(h.contains("yes or no: may the Executor edit") && !h.contains("<b>the file</b>"), "question text is escaped");
+        assert!(
+            h.contains("id=\"needs-you\"")
+                && h.contains("Needs you · 1 of 1")
+                && h.contains("waiting 3 min"),
+            "{h}"
+        );
+        assert!(
+            h.contains("yes or no: may the Executor edit") && !h.contains("<b>the file</b>"),
+            "question text is escaped"
+        );
         assert!(h.contains("icap reply") && h.contains("icap dismiss") && h.contains("icap jump"));
         assert!(h.contains("Reply") && h.contains("Ignore") && h.contains("See message"));
         assert!(h.contains("asked again 1×"));
         let off = page(lines.clone(), rv(&lines, 0), Some(obs(true))); // writing off
-        assert!(off.contains("Needs you · 1 of 1") && !off.contains("icap reply") && off.contains("Answering here needs writing to be on"));
-        assert!(off.contains("icap dismiss"), "ignoring never needs write permission");
-        let none = page(lines.clone(), crate::readview::build(&lines, Some("m-lead"), "hosted:a", true, 0, 1300.0, &|_| true), Some(obs(false)));
-        assert!(!none.contains("id=\"needs-you\"") && !none.contains("Needs you ·"), "ignored questions leave the field");
+        assert!(
+            off.contains("Needs you · 1 of 1")
+                && !off.contains("icap reply")
+                && off.contains("Answering here needs writing to be on")
+        );
+        assert!(
+            off.contains("icap dismiss"),
+            "ignoring never needs write permission"
+        );
+        let none = page(
+            lines.clone(),
+            crate::readview::build(&lines, Some("m-lead"), "hosted:a", true, 0, 1300.0, &|_| {
+                true
+            }),
+            Some(obs(false)),
+        );
+        assert!(
+            !none.contains("id=\"needs-you\"") && !none.contains("Needs you ·"),
+            "ignored questions leave the field"
+        );
     }
 
     #[test]
     fn the_answer_column_is_options_then_three_equal_tiles_in_the_field_and_in_the_conversation() {
-        let lines = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
+        let lines = vec![hline(
+            1,
+            "lead",
+            false,
+            "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait",
+            1000.0,
+        )];
         let read = rv(&lines, 0);
         let field = page(lines.clone(), read.clone(), Some(obs(false)));
         let chat = tpage(lines, read, Some(obs(false)));
         for (what, h) in [("field", field), ("chat", chat)] {
-            let aside = &h[h.find("class=\"aside\"").unwrap_or_else(|| panic!("{what}: no answer column"))..];
+            let aside = &h[h
+                .find("class=\"aside\"")
+                .unwrap_or_else(|| panic!("{what}: no answer column"))..];
             let opt1 = aside.find("btn pri opt").unwrap();
             let tiles = aside.find("class=\"ic3\"").unwrap();
-            assert!(opt1 < tiles, "{what}: the options come first, then the tiles");
-            assert!(aside.matches("btn pri opt").count() == 2 && aside[tiles..].matches("class=\"icap").count() == 3, "{what}: two options, three tiles");
-            assert!(aside.contains("Ship Friday") && aside.contains(">Wait<") || aside.contains("<span>Wait</span>"), "{what}");
-            assert!(!aside.contains("id=\"confirm-box\""), "{what}: nothing is confirmed until clicked");
+            assert!(
+                opt1 < tiles,
+                "{what}: the options come first, then the tiles"
+            );
+            assert!(
+                aside.matches("btn pri opt").count() == 2
+                    && aside[tiles..].matches("class=\"icap").count() == 3,
+                "{what}: two options, three tiles"
+            );
+            assert!(
+                aside.contains("Ship Friday") && aside.contains(">Wait<")
+                    || aside.contains("<span>Wait</span>"),
+                "{what}"
+            );
+            assert!(
+                !aside.contains("id=\"confirm-box\""),
+                "{what}: nothing is confirmed until clicked"
+            );
         }
-        let h = page(vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)], rv(&[hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)], 0), Some(obs(false)));
+        let h = page(
+            vec![hline(
+                1,
+                "lead",
+                false,
+                "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait",
+                1000.0,
+            )],
+            rv(
+                &[hline(
+                    1,
+                    "lead",
+                    false,
+                    "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait",
+                    1000.0,
+                )],
+                0,
+            ),
+            Some(obs(false)),
+        );
         assert!(h.contains("marked question"));
     }
 
@@ -1967,50 +2798,149 @@ pub mod tests {
     fn a_question_owns_the_action_so_home_offers_none_and_a_calm_home_offers_one() {
         let lines = council();
         for pg in [Page::Room, Page::Field, Page::Chat] {
-            let h = on_page(pg, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
-            assert!(!h.contains("class=\"hact\"") && !h.contains("id=\"pause\"") && !h.contains("id=\"arm\""), "{pg:?}: a question owns the action");
+            let h = on_page(
+                pg,
+                lines.clone(),
+                Some(rv(&lines, 0)),
+                Some(obs(false)),
+                vec![],
+                None,
+            );
+            assert!(
+                !h.contains("class=\"hact\"")
+                    && !h.contains("id=\"pause\"")
+                    && !h.contains("id=\"arm\""),
+                "{pg:?}: a question owns the action"
+            );
         }
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        let h = on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], None);
-        assert!(h.contains("class=\"hact\"") && h.contains("id=\"pause\"") && h.contains("aria-label=\"Pause\""), "calm: one header action, a plain Pause icon");
-        assert!(!h.contains("class=\"fitem") && !h.contains("class=\"msgs"), "home is not the conversation");
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
+        let h = on_page(
+            Page::Room,
+            lines[..3].to_vec(),
+            Some(calm.clone()),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
+        assert!(
+            h.contains("class=\"hact\"")
+                && h.contains("id=\"pause\"")
+                && h.contains("aria-label=\"Pause\""),
+            "calm: one header action, a plain Pause icon"
+        );
+        assert!(
+            !h.contains("class=\"fitem") && !h.contains("class=\"msgs"),
+            "home is not the conversation"
+        );
         let mut o = obs(true);
         o.armed = false;
-        let h = on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
+        let h = on_page(
+            Page::Room,
+            lines[..3].to_vec(),
+            Some(calm.clone()),
+            Some(o),
+            vec![],
+            None,
+        );
         assert!(h.contains("id=\"arm\"") && h.contains("Start"));
         // the conversation has no autopilot controls at all: they live on home
-        let c = on_page(Page::Chat, lines[..3].to_vec(), Some(calm), Some(obs(false)), vec![], None);
-        assert!(!c.contains("id=\"pause\"") && !c.contains("id=\"arm\"") && !c.contains("id=\"open-observer\"") && c.contains("class=\"msgs"));
+        let c = on_page(
+            Page::Chat,
+            lines[..3].to_vec(),
+            Some(calm),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
+        assert!(
+            !c.contains("id=\"pause\"")
+                && !c.contains("id=\"arm\"")
+                && !c.contains("id=\"open-observer\"")
+                && c.contains("class=\"msgs")
+        );
     }
 
     #[test]
     fn the_summary_answers_whether_you_are_needed_and_lists_the_chairs_call() {
         let lines = council();
         let h = spage(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(h.contains("id=\"statusbar\"") && h.contains(">Needs you<") && h.contains("1 question for you."), "{h}");
-        assert!(h.contains("Chair says") && h.contains("vw g") && h.contains("go ahead with the edit."));
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        assert!(
+            h.contains("id=\"statusbar\"")
+                && h.contains(">Needs you<")
+                && h.contains("1 question for you."),
+            "{h}"
+        );
+        assert!(
+            h.contains("Chair says") && h.contains("vw g") && h.contains("go ahead with the edit.")
+        );
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
         let mut o = obs(false);
         o.cards_running = 0;
         let h2 = spage(lines[..3].to_vec(), calm, Some(o));
         assert!(h2.contains("Nothing for you to do.") && !h2.contains("id=\"needs-you\""));
         // the observation service has not answered: questions still show and the room can still be opened
         let h3 = page(lines.clone(), rv(&lines, 0), None);
-        assert!(h3.contains("id=\"needs-you\"") && !h3.contains("id=\"pause\""), "{h3}");
+        assert!(
+            h3.contains("id=\"needs-you\"") && !h3.contains("id=\"pause\""),
+            "{h3}"
+        );
         let home = spage(lines.clone(), rv(&lines, 0), None);
-        assert!(home.contains("id=\"open-transcript\"") && !home.contains("id=\"pause\"") && !home.contains("id=\"open-tasks\""), "without the service: messages can be opened, there is no autopilot and no tasks");
+        assert!(
+            home.contains("id=\"open-transcript\"")
+                && !home.contains("id=\"pause\"")
+                && !home.contains("id=\"open-tasks\""),
+            "without the service: messages can be opened, there is no autopilot and no tasks"
+        );
     }
 
     #[test]
     fn messages_are_shown_in_full_and_nothing_folds_or_unfolds() {
         let lines = council();
         let h = tpage(lines.clone(), rv(&lines, 0), None);
-        assert!(h.contains("long attestation text.") && !h.contains("collapsedmsg") && !h.contains("Show full message"), "long messages are shown whole");
-        assert!(!h.contains("<script>alert(1)</script>"), "message text is never raw HTML");
-        assert!(h.contains("msg auto") && h.contains("Pending linked-work milestones"), "app rounds are shown in full too");
-        assert!(h.contains("id=\"m-3\"") && h.contains("id=\"m-5\""), "every message has an anchor for jump-to");
+        assert!(
+            h.contains("long attestation text.")
+                && !h.contains("collapsedmsg")
+                && !h.contains("Show full message"),
+            "long messages are shown whole"
+        );
+        assert!(
+            !h.contains("<script>alert(1)</script>"),
+            "message text is never raw HTML"
+        );
+        assert!(
+            h.contains("msg auto") && h.contains("Pending linked-work milestones"),
+            "app rounds are shown in full too"
+        );
+        assert!(
+            h.contains("id=\"m-3\"") && h.contains("id=\"m-5\""),
+            "every message has an anchor for jump-to"
+        );
         assert!(h.contains("asks you") && h.contains("mentions you"));
-        for bad in ["<details", "<summary", "aria-expanded", "Collapse", "linkbtn expand", ">show<", ">hide<"] {
+        for bad in [
+            "<details",
+            "<summary",
+            "aria-expanded",
+            "Collapse",
+            "linkbtn expand",
+            ">show<",
+            ">hide<",
+        ] {
             assert!(!h.contains(bad), "no fold/unfold control anywhere: {bad}");
         }
     }
@@ -2018,22 +2948,67 @@ pub mod tests {
     #[test]
     fn a_stalled_turn_is_a_waiting_screen_with_skip_and_retry_only_where_writing_is_allowed() {
         let lines = council();
-        let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
-        let go = |writing_off: bool| on_page(Page::Field, lines.clone(), Some(rv(&lines, 0)), Some(obs(writing_off)), st.clone(), None);
+        let st = vec![crate::readview::stalled_view(
+            "retry",
+            "dtask:abc",
+            Some(&crate::readview::StalledDetail {
+                member: "hermione".into(),
+                reason: "member_unavailable".into(),
+                round: 1,
+                at: 1000.0,
+            }),
+        )];
+        let go = |writing_off: bool| {
+            on_page(
+                Page::Field,
+                lines.clone(),
+                Some(rv(&lines, 0)),
+                Some(obs(writing_off)),
+                st.clone(),
+                None,
+            )
+        };
         let on = go(false);
-        assert!(on.contains("id=\"stalled\"") && on.contains("1 turn did not run") && on.contains("Your call") && (on.contains("hermione&#39;s turn in round 2 did not run") || on.contains("hermione's turn in round 2 did not run")), "{on}");
-        assert!(on.contains("id=\"ignore\"") && on.contains("Carry on") && on.contains("Run again"), "the working option is the primary one");
-        assert!(on.contains("id=\"retry\"") && !on.contains("id=\"retry-yes\""), "retry asks first; nothing is confirmed by default");
+        assert!(
+            on.contains("id=\"stalled\"")
+                && on.contains("1 turn did not run")
+                && on.contains("Your call")
+                && (on.contains("hermione&#39;s turn in round 2 did not run")
+                    || on.contains("hermione's turn in round 2 did not run")),
+            "{on}"
+        );
+        assert!(
+            on.contains("id=\"ignore\"") && on.contains("Carry on") && on.contains("Run again"),
+            "the working option is the primary one"
+        );
+        assert!(
+            on.contains("id=\"retry\"") && !on.contains("id=\"retry-yes\""),
+            "retry asks first; nothing is confirmed by default"
+        );
         let off = go(true);
-        assert!(off.contains("id=\"stalled\"") && !off.contains("id=\"retry\"") && off.contains("id=\"ignore\""), "skipping is local, so it needs no write permission; retry does");
-        let none = on_page(Page::Field, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
+        assert!(
+            off.contains("id=\"stalled\"")
+                && !off.contains("id=\"retry\"")
+                && off.contains("id=\"ignore\""),
+            "skipping is local, so it needs no write permission; retry does"
+        );
+        let none = on_page(
+            Page::Field,
+            lines.clone(),
+            Some(rv(&lines, 0)),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
         assert!(!none.contains("id=\"stalled\""));
     }
 
     #[test]
     fn the_engine_banner_shows_only_while_hermes_is_down() {
         assert!(!render_engine(None).contains("id=\"engine-banner\""));
-        let h = render_engine(Some("Hermes is restarting (try 1). Nothing is lost.".into()));
+        let h = render_engine(Some(
+            "Hermes is restarting (try 1). Nothing is lost.".into(),
+        ));
         assert!(h.contains("id=\"engine-banner\"") && h.contains("restarting (try 1)"));
     }
 
@@ -2041,14 +3016,27 @@ pub mod tests {
     fn timestamps_are_plain_for_people_and_full_on_hover() {
         let t = fmt_time(1_792_617_335.0);
         let b = t.as_bytes();
-        assert!(t.len() == 16 && b[2] == b'-' && b[5] == b'-' && b[10] == b' ' && b[13] == b':', "{t}");
-        assert!(fmt_time_full(1_792_617_335.0).len() >= 22, "{}", fmt_time_full(1_792_617_335.0));
+        assert!(
+            t.len() == 16 && b[2] == b'-' && b[5] == b'-' && b[10] == b' ' && b[13] == b':',
+            "{t}"
+        );
+        assert!(
+            fmt_time_full(1_792_617_335.0).len() >= 22,
+            "{}",
+            fmt_time_full(1_792_617_335.0)
+        );
         assert_eq!(fmt_time(f64::MAX), "—", "out-of-range never panics");
         // today: just the time; another day: day, month, time
         let same = fmt_when_at(1_792_617_335.0, 1_792_617_335.0 + 60.0);
         assert!(same.len() == 5 && same.as_bytes()[2] == b':', "{same}");
         let other = fmt_when_at(1_792_617_335.0, 1_792_617_335.0 + 3.0 * 86_400.0);
-        assert!(other.len() >= 9 && other.contains(' ') && other.chars().any(|c| c.is_ascii_alphabetic()) && other.ends_with(&same), "{other} vs {same}");
+        assert!(
+            other.len() >= 9
+                && other.contains(' ')
+                && other.chars().any(|c| c.is_ascii_alphabetic())
+                && other.ends_with(&same),
+            "{other} vs {same}"
+        );
         assert_eq!(fmt_when_at(f64::MAX, 0.0), "—");
     }
 
@@ -2058,11 +3046,33 @@ pub mod tests {
         TEST_SHOWN.with(|n| n.set(100)); // all of it, so the whole order can be read
         let h = tpage(lines.clone(), rv(&lines, 3), None);
         TEST_SHOWN.with(|n| n.set(0));
-        let pos = |id: &str| h.find(&format!("id=\"m-{id}\"")).unwrap_or_else(|| panic!("m-{id} missing"));
-        assert!(pos("1") < pos("2") && pos("2") < pos("3") && pos("3") < pos("5") && pos("5") < pos("6"), "oldest message first, newest last");
+        let pos = |id: &str| {
+            h.find(&format!("id=\"m-{id}\""))
+                .unwrap_or_else(|| panic!("m-{id} missing"))
+        };
+        assert!(
+            pos("1") < pos("2")
+                && pos("2") < pos("3")
+                && pos("3") < pos("5")
+                && pos("5") < pos("6"),
+            "oldest message first, newest last"
+        );
         let mark = h.find("id=\"newmark\"").unwrap();
-        assert!(pos("3") < mark && mark < pos("5"), "the line sits between the last message you saw (3) and the oldest unread (5)");
-        let plain = on_page(Page::Chat, vec![line("a", false, "FIRST"), line("b", false, "SECOND")], Some(rv(&[line("a", false, "FIRST"), line("b", false, "SECOND")], 0)), None, vec![], None);
+        assert!(
+            pos("3") < mark && mark < pos("5"),
+            "the line sits between the last message you saw (3) and the oldest unread (5)"
+        );
+        let plain = on_page(
+            Page::Chat,
+            vec![line("a", false, "FIRST"), line("b", false, "SECOND")],
+            Some(rv(
+                &[line("a", false, "FIRST"), line("b", false, "SECOND")],
+                0,
+            )),
+            None,
+            vec![],
+            None,
+        );
         assert!(plain.find("FIRST").unwrap() < plain.find("SECOND").unwrap());
     }
 
@@ -2070,16 +3080,42 @@ pub mod tests {
     fn the_new_message_strip_the_marker_and_the_room_list_count_render() {
         let lines = council();
         let h = tpage(lines.clone(), rv(&lines, 3), None);
-        assert!(h.contains("id=\"newmark\"") && h.contains("2 new messages"), "first unread council message is seq 5");
-        assert!(h.contains("id=\"unread\"") && h.contains("2 new") && h.contains("id=\"mark-read\"") && h.contains("Mark as read"));
-        assert!(!h.contains("id=\"filters\"") && !h.contains("fchip"), "the owner never filters the conversation");
+        assert!(
+            h.contains("id=\"newmark\"") && h.contains("2 new messages"),
+            "first unread council message is seq 5"
+        );
+        assert!(
+            h.contains("id=\"unread\"")
+                && h.contains("2 new")
+                && h.contains("id=\"mark-read\"")
+                && h.contains("Mark as read")
+        );
+        assert!(
+            !h.contains("id=\"filters\"") && !h.contains("fchip"),
+            "the owner never filters the conversation"
+        );
         // the open room is a hot band with a number; a room that is not open shows its badge count
         let list = page(lines.clone(), rv(&lines, 3), Some(obs(false)));
-        assert!(list.contains("room sel hot") && list.contains("class=\"n\"") && list.contains("Needs you"));
-        let other = render_read(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Idle, None, None, None, [("hosted:a".to_string(), 3usize)].into());
+        assert!(
+            list.contains("room sel hot")
+                && list.contains("class=\"n\"")
+                && list.contains("Needs you")
+        );
+        let other = render_read(
+            Rail::Ready(groups()),
+            Some("mirror:id:z"),
+            Pane::Idle,
+            None,
+            None,
+            None,
+            [("hosted:a".to_string(), 3usize)].into(),
+        );
         assert!(other.contains("room hot") && other.contains(">3<") && other.contains("Needs you"));
         let fresh = tpage(lines.clone(), rv(&lines, 0), None);
-        assert!(!fresh.contains("id=\"newmark\""), "first visit: everything is new, so no marker line");
+        assert!(
+            !fresh.contains("id=\"newmark\""),
+            "first visit: everything is new, so no marker line"
+        );
     }
 
     #[test]
@@ -2087,11 +3123,35 @@ pub mod tests {
         let mut lines = council();
         lines.push(hline(7, "scout", false, "reply one two", 1190.0));
         let h = observer_page(lines.clone(), Some(rv(&lines, 0)), obs(false));
-        assert!(h.contains("id=\"history-drawer\"") && h.contains("id=\"sent-log\"") && h.contains("Sent by the app · 1 round"), "{h}");
-        assert!(h.contains("t_5ecd3019") || h.contains("The app asked the council to continue") || h.contains("told the council"));
+        assert!(
+            h.contains("id=\"history-drawer\"")
+                && h.contains("id=\"sent-log\"")
+                && h.contains("Sent by the app · 1 round"),
+            "{h}"
+        );
+        assert!(
+            h.contains("t_5ecd3019")
+                || h.contains("The app asked the council to continue")
+                || h.contains("told the council")
+        );
         assert!(h.contains("repl"), "outcome text is shown");
-        let none = observer_page(lines[..3].to_vec(), Some(crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 1300.0, &|_| false)), obs(false));
-        assert!(!none.contains("id=\"sent-log\"") && !none.contains("id=\"history-drawer\""), "no section when the app has sent nothing");
+        let none = observer_page(
+            lines[..3].to_vec(),
+            Some(crate::readview::build(
+                &lines[..3],
+                Some("m-lead"),
+                "hosted:a",
+                true,
+                0,
+                1300.0,
+                &|_| false,
+            )),
+            obs(false),
+        );
+        assert!(
+            !none.contains("id=\"sent-log\"") && !none.contains("id=\"history-drawer\""),
+            "no section when the app has sent nothing"
+        );
     }
 
     #[test]
@@ -2100,7 +3160,10 @@ pub mod tests {
         let mut r = rv(&lines, 0);
         r.rows.pop();
         let h = tpage(lines, r, None);
-        assert!(h.contains("long attestation text.") && !h.contains("id=\"m-3\""), "plain fallback (no anchors, no markers)");
+        assert!(
+            h.contains("long attestation text.") && !h.contains("id=\"m-3\""),
+            "plain fallback (no anchors, no markers)"
+        );
     }
 
     #[test]
@@ -2109,14 +3172,31 @@ pub mod tests {
         o.adopt_ok = true;
         o.mentioned = vec!["t_5ecd3019".into()];
         let h = tasks_page(vec![], None, o.clone());
-        assert!(h.contains("id=\"adopt-id\"") && h.contains("Add a task") && h.contains("Named in the room") && h.contains("t_5ecd3019") && h.contains("never changed"));
-        assert!(!h.contains("id=\"adopt\""), "the Add task button is drawn only once an id is typed");
-        assert!(h.contains("t1 — ") && !h.contains("<i>x</i>"), "task titles are text, never html");
+        assert!(
+            h.contains("id=\"adopt-id\"")
+                && h.contains("Add a task")
+                && h.contains("Named in the room")
+                && h.contains("t_5ecd3019")
+                && h.contains("never changed")
+        );
+        assert!(
+            !h.contains("id=\"adopt\""),
+            "the Add task button is drawn only once an id is typed"
+        );
+        assert!(
+            h.contains("t1 — ") && !h.contains("<i>x</i>"),
+            "task titles are text, never html"
+        );
         o.adopt_ok = false;
         let h = tasks_page(vec![], None, o);
         assert!(!h.contains("adopt-id") && !h.contains("Named in the room"));
         let h = tasks_page(vec![], None, obs(true));
-        assert!(h.contains("id=\"cards-drawer\"") && h.contains("id=\"link-marker\"") && h.contains("Konklav-Link") && h.contains("Task link"));
+        assert!(
+            h.contains("id=\"cards-drawer\"")
+                && h.contains("id=\"link-marker\"")
+                && h.contains("Konklav-Link")
+                && h.contains("Task link")
+        );
     }
 
     #[test]
@@ -2124,47 +3204,106 @@ pub mod tests {
         let mut o = obs(false);
         let room = |o: ObserverView| {
             TEST_PAGE.with(|p| p.set(Page::Field));
-            let h = render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+            let h = render_with(
+                Rail::Ready(groups()),
+                Some("hosted:a"),
+                Pane::Ready {
+                    lines: vec![],
+                    omitted: None,
+                },
+                Some(o),
+            );
             TEST_PAGE.with(|p| p.set(Page::Chat));
             h
         };
         assert!(!room(o.clone()).contains("continue-rounds"));
         o.rounds_used = 20; // the cap
         let h = room(o.clone());
-        assert!(h.contains("id=\"rounds-block\"") && h.contains("id=\"continue-rounds\"") && h.contains("Add 10 rounds") && h.contains(">Limit reached<") || h.contains("Round limit"), "{h}");
+        assert!(
+            h.contains("id=\"rounds-block\"")
+                && h.contains("id=\"continue-rounds\"")
+                && h.contains("Add 10 rounds")
+                && h.contains(">Limit reached<")
+                || h.contains("Round limit"),
+            "{h}"
+        );
         o.rounds_cap = None; // "no limit" never shows it
         assert!(!room(o.clone()).contains("continue-rounds"));
         o.limit_hit = true; // unless the daemon is holding the next round
         assert!(room(o.clone()).contains("continue-rounds"));
         o.sends_on = false; // writing off: it can't be raised from here
         let off = room(o);
-        assert!(!off.contains("id=\"rounds-continue\"") && off.contains("Writing is off, so the limit"));
+        assert!(
+            !off.contains("id=\"rounds-continue\"") && off.contains("Writing is off, so the limit")
+        );
     }
 
     #[test]
     fn default_chair_follows_the_current_members_not_the_first_render() {
         assert_eq!(default_chair(&[]), "");
-        let m = vec![("m-a".to_string(), "Scout".to_string()), ("m-c".to_string(), "Chair (forge)".to_string())];
+        let m = vec![
+            ("m-a".to_string(), "Scout".to_string()),
+            ("m-c".to_string(), "Chair (forge)".to_string()),
+        ];
         assert_eq!(default_chair(&m), "m-c");
-        assert_eq!(default_chair(&[("m-a".into(), "Scout".into())]), "", "no chair-labelled member => none");
+        assert_eq!(
+            default_chair(&[("m-a".into(), "Scout".into())]),
+            "",
+            "no chair-labelled member => none"
+        );
     }
 
     #[test]
     fn compose_and_stop_only_appear_when_writing_is_on() {
-        let room = |o: ObserverView| render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Ready { lines: vec![], omitted: None }, Some(o));
+        let room = |o: ObserverView| {
+            render_with(
+                Rail::Ready(groups()),
+                Some("hosted:a"),
+                Pane::Ready {
+                    lines: vec![],
+                    omitted: None,
+                },
+                Some(o),
+            )
+        };
         let off = room(obs(true));
-        assert!(!off.contains("id=\"compose\"") && !off.contains("id=\"stop\"") && !off.contains("id=\"send\"") && (off.contains("Can&#39;t write") || off.contains("Can't write")), "{off}");
+        assert!(
+            !off.contains("id=\"compose\"")
+                && !off.contains("id=\"stop\"")
+                && !off.contains("id=\"send\"")
+                && (off.contains("Can&#39;t write") || off.contains("Can't write")),
+            "{off}"
+        );
         assert!(observer_page(vec![], None, obs(true)).contains("pp-app --allow-sends"));
         let on = room(obs(false));
-        assert!(on.contains("id=\"compose\"") && on.contains("Write to the room…") && !on.contains("Can&#39;t write") && !on.contains("Can't write"));
-        assert!(!on.contains("id=\"send\""), "Send is drawn only when there is something to send");
+        assert!(
+            on.contains("id=\"compose\"")
+                && on.contains("Write to the room…")
+                && !on.contains("Can&#39;t write")
+                && !on.contains("Can't write")
+        );
+        assert!(
+            !on.contains("id=\"send\""),
+            "Send is drawn only when there is something to send"
+        );
         assert!(observer_page(vec![], None, obs(false)).contains("id=\"stop\""));
     }
 
     #[test]
     fn a_desktop_copy_has_no_autopilot() {
-        let h = render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![], omitted: None });
-        assert!(!h.contains("Autopilot") && !h.contains("id=\"open-observer\"") && !h.contains("id=\"pause\""));
+        let h = render(
+            Rail::Ready(groups()),
+            Some("mirror:id:z"),
+            Pane::Ready {
+                lines: vec![],
+                omitted: None,
+            },
+        );
+        assert!(
+            !h.contains("Autopilot")
+                && !h.contains("id=\"open-observer\"")
+                && !h.contains("id=\"pause\"")
+        );
     }
 
     #[test]
@@ -2179,43 +3318,95 @@ pub mod tests {
     fn rail_failure_is_visible_not_blank() {
         let h = render(Rail::Failed("boom".into()), None, Pane::Idle);
         assert!(h.contains("Can&#39;t reach Hermes.") || h.contains("Can't reach Hermes."));
-        assert!(h.contains("Technical: boom"), "the raw error stays, labelled");
+        assert!(
+            h.contains("Technical: boom"),
+            "the raw error stays, labelled"
+        );
     }
 
     #[test]
     fn a_desktop_copy_says_what_it_is_and_what_is_missing() {
         let lines = vec![line("You", true, "hi **there**")];
-        let room = render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: lines.clone(), omitted: Some(5) });
-        assert!(room.contains("A copy of a Desktop group. You can look, not write.") && room.contains("At least 5 earlier messages") && room.contains("id=\"import-room\""), "{room}");
+        let room = render(
+            Rail::Ready(groups()),
+            Some("mirror:id:z"),
+            Pane::Ready {
+                lines: lines.clone(),
+                omitted: Some(5),
+            },
+        );
+        assert!(
+            room.contains("A copy of a Desktop group. You can look, not write.")
+                && room.contains("At least 5 earlier messages")
+                && room.contains("id=\"import-room\""),
+            "{room}"
+        );
         assert!(room.contains("<strong>there</strong>"));
-        assert!(room.contains(&fmt_when(3_600.0 * 14.0 + 300.0)) && !room.contains(" UTC\""), "device-local time, no UTC label");
+        assert!(
+            room.contains(&fmt_when(3_600.0 * 14.0 + 300.0)) && !room.contains(" UTC\""),
+            "device-local time, no UTC label"
+        );
         assert!(room.contains("class=\"msg you\""));
     }
 
     #[test]
     fn a_hosted_room_is_not_labelled_as_a_copy() {
         let l = vec![line("snape", false, "x")];
-        let h = on_page(Page::Chat, l.clone(), Some(rv(&l, 0)), Some(obs(false)), vec![], None);
+        let h = on_page(
+            Page::Chat,
+            l.clone(),
+            Some(rv(&l, 0)),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
         assert!(!h.contains("A copy of a Desktop group") && h.contains("room sel"));
     }
 
     #[test]
     fn hostile_message_text_cannot_inject_markup() {
-        let l = vec![line("evil", false, "<script>alert(1)</script><img src=x onerror=1>")];
-        let h = on_page(Page::Chat, l.clone(), Some(rv(&l, 0)), Some(obs(false)), vec![], None);
-        assert!(h.contains("class=\"msg") && !h.contains("<script>") && !h.contains("<img"), "the message is rendered, and escaped");
+        let l = vec![line(
+            "evil",
+            false,
+            "<script>alert(1)</script><img src=x onerror=1>",
+        )];
+        let h = on_page(
+            Page::Chat,
+            l.clone(),
+            Some(rv(&l, 0)),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
+        assert!(
+            h.contains("class=\"msg") && !h.contains("<script>") && !h.contains("<img"),
+            "the message is rendered, and escaped"
+        );
     }
 
     #[test]
     fn an_empty_conversation_says_so() {
-        let h = on_page(Page::Chat, vec![], Some(rv(&[], 0)), Some(obs(false)), vec![], None);
+        let h = on_page(
+            Page::Chat,
+            vec![],
+            Some(rv(&[], 0)),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
         assert!(h.contains("No messages."));
     }
 
     fn brief_lines() -> Vec<Line> {
         let mut v = council();
         let n = v.len() as i64;
-        let mk = |k: i64, who: &str, t: &str| Line { id: format!("room:{}", n + k), author: format!("member:m-{who}"), is_user: false, text: t.into(), at: 3_600.0 * 14.0 + 600.0 + k as f64 };
+        let mk = |k: i64, who: &str, t: &str| Line {
+            id: format!("room:{}", n + k),
+            author: format!("member:m-{who}"),
+            is_user: false,
+            text: t.into(),
+            at: 3_600.0 * 14.0 + 600.0 + k as f64,
+        };
         v.push(mk(1, "lead", "Briefing: The shipping plan is chosen and the first part is being built.\n- Done: Plan approved\n- Now: Building part one\n- Next: Test it\n- Blocked: nothing"));
         v
     }
@@ -2224,26 +3415,60 @@ pub mod tests {
     fn the_summary_is_blocks_with_the_chairs_words_and_the_conversation_pins_one_line_of_it() {
         let lines = brief_lines();
         let h = spage(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(h.contains("id=\"briefing\"") && !h.contains(">Summary<"), "home has no 'Summary' heading");
-        assert!(h.contains("The shipping plan is chosen") && h.contains("id=\"briefing-points\"") && h.contains("Building part one"));
-        assert!(h.contains("id=\"briefing-meta\"") && (h.contains(" ago · ") || h.contains("just now · ")), "when it was written and how many messages came since");
-        assert!(h.contains("class=\"say\"") && h.contains("class=\"blk"), "the Chair's words and every point are filled blocks");
-        assert!(!h.contains("class=\"msgs") && !h.contains("id=\"m-1\""), "no conversation on the summary");
+        assert!(
+            h.contains("id=\"briefing\"") && !h.contains(">Summary<"),
+            "home has no 'Summary' heading"
+        );
+        assert!(
+            h.contains("The shipping plan is chosen")
+                && h.contains("id=\"briefing-points\"")
+                && h.contains("Building part one")
+        );
+        assert!(
+            h.contains("id=\"briefing-meta\"")
+                && (h.contains(" ago · ") || h.contains("just now · ")),
+            "when it was written and how many messages came since"
+        );
+        assert!(
+            h.contains("class=\"say\"") && h.contains("class=\"blk"),
+            "the Chair's words and every point are filled blocks"
+        );
+        assert!(
+            !h.contains("class=\"msgs") && !h.contains("id=\"m-1\""),
+            "no conversation on the summary"
+        );
         for bad in ["<details", "<summary", "class=\"kv\"", "class=\"rule\""] {
             assert!(!h.contains(bad), "{bad}");
         }
         let t = tpage(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(t.contains("id=\"pin\"") && t.contains("The shipping plan is chosen") && t.contains("class=\"msgs") && t.contains("id=\"m-7\""));
-        assert!(!t.contains("id=\"briefing\"") && !t.contains("id=\"observer\""), "the conversation page is only the conversation");
+        assert!(
+            t.contains("id=\"pin\"")
+                && t.contains("The shipping plan is chosen")
+                && t.contains("class=\"msgs")
+                && t.contains("id=\"m-7\"")
+        );
+        assert!(
+            !t.contains("id=\"briefing\"") && !t.contains("id=\"observer\""),
+            "the conversation page is only the conversation"
+        );
         let f = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(f.contains("id=\"needs-you\"") && f.contains("id=\"statusbar\"") && f.contains("id=\"back-home\""), "what needs you has its own screen, one step from home");
+        assert!(
+            f.contains("id=\"needs-you\"")
+                && f.contains("id=\"statusbar\"")
+                && f.contains("id=\"back-home\""),
+            "what needs you has its own screen, one step from home"
+        );
     }
 
     #[test]
     fn without_a_chair_summary_the_page_says_so_and_shows_what_the_app_knows() {
         let lines = council();
         let h = spage(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(h.contains("id=\"briefing-none\"") && h.contains("No summary yet.") && h.contains("id=\"briefing-rules\""));
+        assert!(
+            h.contains("id=\"briefing-none\"")
+                && h.contains("No summary yet.")
+                && h.contains("id=\"briefing-rules\"")
+        );
         assert!(h.contains("Chair said GREEN"));
         assert!(!h.contains("id=\"briefing-stale\"") && !h.contains("id=\"briefing-older\""));
     }
@@ -2251,37 +3476,129 @@ pub mod tests {
     #[test]
     fn asking_the_chair_needs_writing_a_known_chair_and_no_waiting_room() {
         let lines = brief_lines();
-        let go = |o: Option<ObserverView>, st: Vec<StalledView>| on_page(Page::Room, lines.clone(), Some(rv(&lines, 0)), o, st, None);
+        let go = |o: Option<ObserverView>, st: Vec<StalledView>| {
+            on_page(Page::Room, lines.clone(), Some(rv(&lines, 0)), o, st, None)
+        };
         let on = go(Some(obs(false)), vec![]);
-        assert!(on.contains("id=\"briefing-ask\"") && on.contains("Ask for an update") && !on.contains("id=\"briefing-yes\""), "asks first; nothing is sent by default");
+        assert!(
+            on.contains("id=\"briefing-ask\"")
+                && on.contains("Ask for an update")
+                && !on.contains("id=\"briefing-yes\""),
+            "asks first; nothing is sent by default"
+        );
         let off = go(Some(obs(true)), vec![]); // writing off
-        assert!(!off.contains("id=\"briefing-ask\"") && !off.contains("id=\"briefing-why\""), "writing off is said by the tag, not repeated");
+        assert!(
+            !off.contains("id=\"briefing-ask\"") && !off.contains("id=\"briefing-why\""),
+            "writing off is said by the tag, not repeated"
+        );
         let nochair = {
             let mut o = obs(false);
             o.chair = None;
             let l = council();
-            on_page(Page::Room, l.clone(), Some(crate::readview::build(&l[..1], None, "hosted:a", true, 0, 1300.0, &|_| false)), Some(o), vec![], None)
+            on_page(
+                Page::Room,
+                l.clone(),
+                Some(crate::readview::build(
+                    &l[..1],
+                    None,
+                    "hosted:a",
+                    true,
+                    0,
+                    1300.0,
+                    &|_| false,
+                )),
+                Some(o),
+                vec![],
+                None,
+            )
         };
         assert!(!nochair.contains("id=\"briefing-ask\"") && nochair.contains("No Chair is known"));
-        let held = go(Some(obs(false)), vec![crate::readview::stalled_view("retry", "dtask:x", None)]);
+        let held = go(
+            Some(obs(false)),
+            vec![crate::readview::stalled_view("retry", "dtask:x", None)],
+        );
         assert!(!held.contains("id=\"briefing-ask\"") && held.contains("paused until you choose"));
-        let mirror = render_all(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: lines.clone(), omitted: None }, Some(obs(false)), None, Some(crate::readview::build(&lines, None, "mirror:id:z", false, 0, 9e9, &|_| false)), HashMap::new(), None, vec![]);
-        assert!(!mirror.contains("id=\"briefing-ask\"") && mirror.contains("A copy of a Desktop group"));
+        let mirror = render_all(
+            Rail::Ready(groups()),
+            Some("mirror:id:z"),
+            Pane::Ready {
+                lines: lines.clone(),
+                omitted: None,
+            },
+            Some(obs(false)),
+            None,
+            Some(crate::readview::build(
+                &lines,
+                None,
+                "mirror:id:z",
+                false,
+                0,
+                9e9,
+                &|_| false,
+            )),
+            HashMap::new(),
+            None,
+            vec![],
+        );
+        assert!(
+            !mirror.contains("id=\"briefing-ask\"") && mirror.contains("A copy of a Desktop group")
+        );
     }
 
     #[test]
     fn an_outstanding_request_shows_waiting_and_the_asking_progress_sits_in_the_summary() {
         let mut lines = council();
         let n = lines.len() as i64;
-        lines.push(Line { id: format!("room:{}", n + 1), author: "You".into(), is_user: true, text: format!("{} - sent\n@lead please", pp_core::root::BRIEFING_REQUEST_HEADER), at: 3_600.0 * 14.0 + 700.0 });
-        let h = on_page(Page::Room, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
-        assert!(h.contains("id=\"briefing-waiting\"") || h.contains("id=\"briefing-overdue\""), "an unanswered request is visible");
-        assert!(!h.contains("id=\"briefing-ask\""), "no second request while one is outstanding");
+        lines.push(Line {
+            id: format!("room:{}", n + 1),
+            author: "You".into(),
+            is_user: true,
+            text: format!(
+                "{} - sent\n@lead please",
+                pp_core::root::BRIEFING_REQUEST_HEADER
+            ),
+            at: 3_600.0 * 14.0 + 700.0,
+        });
+        let h = on_page(
+            Page::Room,
+            lines.clone(),
+            Some(rv(&lines, 0)),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
+        assert!(
+            h.contains("id=\"briefing-waiting\"") || h.contains("id=\"briefing-overdue\""),
+            "an unanswered request is visible"
+        );
+        assert!(
+            !h.contains("id=\"briefing-ask\""),
+            "no second request while one is outstanding"
+        );
         // just clicked: the button is gone at once and the progress stands in its place, before the room has even logged the request
         let before = brief_lines();
-        let dg = Doing { id: 1, target: Target::Briefing, title: "Asking the Chair".into(), text: "Sending the Chair one short message.".into(), done: false };
-        let h = on_page(Page::Room, before.clone(), Some(rv(&before, 0)), Some(obs(false)), vec![], Some(dg));
-        assert!(h.contains("id=\"doing\"") && h.contains("Asking the Chair") && !h.contains("id=\"briefing-ask\"") && h.contains("class=\"meter run\""), "{h}");
+        let dg = Doing {
+            id: 1,
+            target: Target::Briefing,
+            title: "Asking the Chair".into(),
+            text: "Sending the Chair one short message.".into(),
+            done: false,
+        };
+        let h = on_page(
+            Page::Room,
+            before.clone(),
+            Some(rv(&before, 0)),
+            Some(obs(false)),
+            vec![],
+            Some(dg),
+        );
+        assert!(
+            h.contains("id=\"doing\"")
+                && h.contains("Asking the Chair")
+                && !h.contains("id=\"briefing-ask\"")
+                && h.contains("class=\"meter run\""),
+            "{h}"
+        );
     }
 
     #[test]
@@ -2290,86 +3607,257 @@ pub mod tests {
         let n = lines.len() as i64;
         lines.push(Line { id: format!("room:{}", n + 1), author: "member:m-lead".into(), is_user: false, text: "Briefing: <script>alert(1)</script> [x](javascript:alert(1))\n- Now: <img src=x onerror=alert(1)>".into(), at: 3_600.0 * 14.0 + 800.0 });
         for pg in [Page::Room, Page::Field, Page::Chat] {
-            let h = on_page(pg, lines.clone(), Some(rv(&lines, 0)), Some(obs(false)), vec![], None);
-            assert!(!h.contains("<script>alert") && !h.contains("<img src=x"), "{pg:?}: raw markup never reaches the page");
+            let h = on_page(
+                pg,
+                lines.clone(),
+                Some(rv(&lines, 0)),
+                Some(obs(false)),
+                vec![],
+                None,
+            );
+            assert!(
+                !h.contains("<script>alert") && !h.contains("<img src=x"),
+                "{pg:?}: raw markup never reaches the page"
+            );
         }
     }
 
     #[test]
-    fn failing_members_are_a_problem_screen_with_cause_and_advice_and_continue_only_while_rounds_are_held() {
+    fn failing_members_are_a_problem_screen_with_cause_and_advice_and_continue_only_while_rounds_are_held(
+    ) {
         use pp_daemon::service::MemberTroubleStatus;
         let lines = council();
-        let m = |persistent: bool| MemberTroubleStatus { member: "wizengamot-mcgonagall".into(), cause: if persistent { "out of credits".into() } else { "blocked by a content filter".into() }, advice: "Add credit, or give this member another model in Hermes.".into(), persistent, failures: 3, since_at: 1_792_779_000.0, last_error: "HTTP 402: <b>spending-limit</b>".into() };
+        let m = |persistent: bool| MemberTroubleStatus {
+            member: "wizengamot-mcgonagall".into(),
+            cause: if persistent {
+                "out of credits".into()
+            } else {
+                "blocked by a content filter".into()
+            },
+            advice: "Add credit, or give this member another model in Hermes.".into(),
+            persistent,
+            failures: 3,
+            since_at: 1_792_779_000.0,
+            last_error: "HTTP 402: <b>spending-limit</b>".into(),
+        };
         // healthy and nothing asked: calm conversation, no card at all
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        let h = on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], None);
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
+        let h = on_page(
+            Page::Field,
+            lines[..3].to_vec(),
+            Some(calm.clone()),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
         assert!(!h.contains("id=\"member-trouble\""));
         // held: the whole screen is the problem; names the member, cause, advice, the escaped provider text and Fixed — continue
         let mut o = obs(false);
         o.member_trouble = vec![m(true)];
         o.trouble_held = true;
-        let h = on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
-        assert!(h.contains("class=\"fitem r\"") && h.contains("id=\"member-trouble\"") && h.contains("wizengamot-mcgonagall") && h.contains("out of credits") && h.contains("3 turns failed in a row"), "{h}");
-        assert!(h.contains("another model in Hermes") && h.contains("id=\"trouble-held\"") && h.contains("id=\"trouble-resume\"") && h.contains("Fixed — continue"));
-        assert!(!h.contains("<b>spending-limit</b>"), "provider text is not rendered as html");
+        let h = on_page(
+            Page::Field,
+            lines[..3].to_vec(),
+            Some(calm.clone()),
+            Some(o),
+            vec![],
+            None,
+        );
+        assert!(
+            h.contains("class=\"fitem r\"")
+                && h.contains("id=\"member-trouble\"")
+                && h.contains("wizengamot-mcgonagall")
+                && h.contains("out of credits")
+                && h.contains("3 turns failed in a row"),
+            "{h}"
+        );
+        assert!(
+            h.contains("another model in Hermes")
+                && h.contains("id=\"trouble-held\"")
+                && h.contains("id=\"trouble-resume\"")
+                && h.contains("Fixed — continue")
+        );
+        assert!(
+            !h.contains("<b>spending-limit</b>"),
+            "provider text is not rendered as html"
+        );
         // an intermittent cause is listed (a red strip in the conversation) but never holds: no Continue button, no field
         let mut o = obs(false);
         o.member_trouble = vec![m(false)];
-        let h = on_page(Page::Chat, lines[..3].to_vec(), Some(calm), Some(o), vec![], None);
-        assert!(h.contains("id=\"member-trouble\"") && !h.contains("id=\"trouble-resume\"") && !h.contains("id=\"trouble-held\"") && !h.contains("class=\"fitem"));
+        let h = on_page(
+            Page::Chat,
+            lines[..3].to_vec(),
+            Some(calm),
+            Some(o),
+            vec![],
+            None,
+        );
+        assert!(
+            h.contains("id=\"member-trouble\"")
+                && !h.contains("id=\"trouble-resume\"")
+                && !h.contains("id=\"trouble-held\"")
+                && !h.contains("class=\"fitem")
+        );
     }
 
     #[test]
     fn a_stuck_task_is_a_screen_with_skip_and_a_skipped_one_offers_to_wait_again() {
         use pp_daemon::service::StuckWorkStatus;
         let lines = council();
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        let task = |released: bool| StuckWorkStatus { task_id: "t_10824a04".into(), title: "Produce the <b>packet</b>".into(), assignee: "atelier".into(), status: "ready".into(), age: "17.6h".into(), reason: "Ready for 17.6h with no worker".into(), source: "hermes".into(), released };
-        let go = |o: ObserverView| on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
-        assert!(!go(obs(false)).contains("id=\"stuck-work\""), "nothing when nothing is stuck");
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
+        let task = |released: bool| StuckWorkStatus {
+            task_id: "t_10824a04".into(),
+            title: "Produce the <b>packet</b>".into(),
+            assignee: "atelier".into(),
+            status: "ready".into(),
+            age: "17.6h".into(),
+            reason: "Ready for 17.6h with no worker".into(),
+            source: "hermes".into(),
+            released,
+        };
+        let go = |o: ObserverView| {
+            on_page(
+                Page::Field,
+                lines[..3].to_vec(),
+                Some(calm.clone()),
+                Some(o),
+                vec![],
+                None,
+            )
+        };
+        assert!(
+            !go(obs(false)).contains("id=\"stuck-work\""),
+            "nothing when nothing is stuck"
+        );
         let mut o = obs(false);
         o.stuck_work = vec![task(false)];
         let h = go(o);
-        assert!(h.contains("id=\"stuck-work\"") && h.contains(">Stuck<") && h.contains("t_10824a04") && h.contains("atelier") && h.contains("17.6h") && h.contains("Ready for 17.6h with no worker"), "{h}");
-        assert!(h.contains("id=\"stuck-release-t_10824a04\"") && h.contains("Skip it") && !h.contains("id=\"stuck-wait-t_10824a04\""));
-        assert!(!h.contains("<b>packet</b>"), "task titles are text, never html");
+        assert!(
+            h.contains("id=\"stuck-work\"")
+                && h.contains(">Stuck<")
+                && h.contains("t_10824a04")
+                && h.contains("atelier")
+                && h.contains("17.6h")
+                && h.contains("Ready for 17.6h with no worker"),
+            "{h}"
+        );
+        assert!(
+            h.contains("id=\"stuck-release-t_10824a04\"")
+                && h.contains("Skip it")
+                && !h.contains("id=\"stuck-wait-t_10824a04\"")
+        );
+        assert!(
+            !h.contains("<b>packet</b>"),
+            "task titles are text, never html"
+        );
         let mut o = obs(false);
         o.stuck_work = vec![task(true)];
         let h = go(o);
-        assert!(h.contains("id=\"stuck-wait-t_10824a04\"") && h.contains("Skipping it.") && h.contains("Wait again") && !h.contains("id=\"stuck-release-t_10824a04\""));
+        assert!(
+            h.contains("id=\"stuck-wait-t_10824a04\"")
+                && h.contains("Skipping it.")
+                && h.contains("Wait again")
+                && !h.contains("id=\"stuck-release-t_10824a04\"")
+        );
     }
 
     #[test]
-    fn a_needs_you_line_in_the_chairs_summary_becomes_a_labelled_question_and_the_round_count_is_shown() {
+    fn a_needs_you_line_in_the_chairs_summary_becomes_a_labelled_question_and_the_round_count_is_shown(
+    ) {
         let mut lines = council();
         let n = lines.len() as i64;
         // clear council()'s own open question by ending with a human message, then the Chair's summary
-        lines.push(Line { id: format!("room:{}", n + 1), author: "You".into(), is_user: true, text: "ok".into(), at: 3_600.0 * 14.0 + 650.0 });
-        lines.push(Line { id: format!("room:{}", n + 2), author: "member:m-lead".into(), is_user: false, text: "Briefing: design is ready\n- Now: waiting\n- Needs you: Approve the visual design?".into(), at: 3_600.0 * 14.0 + 700.0 });
+        lines.push(Line {
+            id: format!("room:{}", n + 1),
+            author: "You".into(),
+            is_user: true,
+            text: "ok".into(),
+            at: 3_600.0 * 14.0 + 650.0,
+        });
+        lines.push(Line {
+            id: format!("room:{}", n + 2),
+            author: "member:m-lead".into(),
+            is_user: false,
+            text:
+                "Briefing: design is ready\n- Now: waiting\n- Needs you: Approve the visual design?"
+                    .into(),
+            at: 3_600.0 * 14.0 + 700.0,
+        });
         let mut o = obs(false);
         o.rounds_used = 40;
         o.rounds_cap = Some(40);
         let h = page(lines.clone(), rv(&lines, 0), Some(o.clone()));
-        assert!(h.contains("id=\"needs-you\"") && h.contains("Approve the visual design?") && h.contains("id=\"from-briefing\"") && h.contains("from the Chair"));
-        assert!(h.contains("id=\"rounds-block\"") && h.contains("id=\"rounds-continue\""), "the used-up limit is a screen of its own");
+        assert!(
+            h.contains("id=\"needs-you\"")
+                && h.contains("Approve the visual design?")
+                && h.contains("id=\"from-briefing\"")
+                && h.contains("from the Chair")
+        );
+        assert!(
+            h.contains("id=\"rounds-block\"") && h.contains("id=\"rounds-continue\""),
+            "the used-up limit is a screen of its own"
+        );
         let s = spage(lines.clone(), rv(&lines, 0), Some(o));
-        assert!(s.contains("id=\"rounds-line\"") && s.contains("40 / 40") && s.contains("class=\"segs"), "rounds are a number and a drawn meter");
+        assert!(
+            s.contains("id=\"rounds-line\"") && s.contains("40 / 40") && s.contains("class=\"segs"),
+            "rounds are a number and a drawn meter"
+        );
         // answering in the room clears it
-        lines.push(Line { id: format!("room:{}", n + 3), author: "You".into(), is_user: true, text: "approved".into(), at: 3_600.0 * 14.0 + 800.0 });
+        lines.push(Line {
+            id: format!("room:{}", n + 3),
+            author: "You".into(),
+            is_user: true,
+            text: "approved".into(),
+            at: 3_600.0 * 14.0 + 800.0,
+        });
         let h2 = page(lines.clone(), rv(&lines, 0), Some(obs(false)));
-        assert!(!h2.contains("id=\"from-briefing\""), "a later message from you answers it");
+        assert!(
+            !h2.contains("id=\"from-briefing\""),
+            "a later message from you answers it"
+        );
     }
 
     #[test]
-    fn the_summary_draws_rounds_and_tasks_as_tiles_with_meters_and_an_open_ended_one_for_no_limit() {
+    fn the_summary_draws_rounds_and_tasks_as_tiles_with_meters_and_an_open_ended_one_for_no_limit()
+    {
         let lines = council();
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
         let mut o = obs(false);
         o.rounds_used = 7;
         o.cards_running = 1;
         o.cards_total = 3;
         let h = spage(lines[..3].to_vec(), calm.clone(), Some(o.clone()));
-        assert!(h.contains("class=\"tiles\"") && h.matches("class=\"tile\"").count() == 2 && h.contains("7 / 20") && h.contains("1 / 3") && h.contains("Tasks running"));
+        assert!(
+            h.contains("class=\"tiles\"")
+                && h.matches("class=\"tile\"").count() == 2
+                && h.contains("7 / 20")
+                && h.contains("1 / 3")
+                && h.contains("Tasks running")
+        );
         assert_eq!(h.matches("class=\"segs\"").count(), 2);
         o.rounds_cap = None;
         let h = spage(lines[..3].to_vec(), calm, Some(o));
@@ -2380,11 +3868,39 @@ pub mod tests {
     fn every_icon_only_button_has_a_name_and_every_icon_is_hidden_from_readers() {
         TEST_NOTICE.with(|n| *n.borrow_mut() = Some("Sent.".into()));
         let lines = council();
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
         let mut pages = vec![];
-        for pg in [Page::Field, Page::Chat, Page::Room, Page::Observer, Page::Tasks] {
-            pages.push(on_page(pg, lines.clone(), Some(rv(&lines, 3)), Some(obs(false)), vec![], None));
-            pages.push(on_page(pg, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], None));
+        for pg in [
+            Page::Field,
+            Page::Chat,
+            Page::Room,
+            Page::Observer,
+            Page::Tasks,
+        ] {
+            pages.push(on_page(
+                pg,
+                lines.clone(),
+                Some(rv(&lines, 3)),
+                Some(obs(false)),
+                vec![],
+                None,
+            ));
+            pages.push(on_page(
+                pg,
+                lines[..3].to_vec(),
+                Some(calm.clone()),
+                Some(obs(false)),
+                vec![],
+                None,
+            ));
         }
         for h in pages {
             for chunk in h.split("<button").skip(1) {
@@ -2398,14 +3914,23 @@ pub mod tests {
                 }
                 let text = text.replace("<span>", "").replace("</span>", "");
                 if text.trim().is_empty() {
-                    assert!(tag.contains("aria-label="), "icon-only button without a name: <button{tag}>");
+                    assert!(
+                        tag.contains("aria-label="),
+                        "icon-only button without a name: <button{tag}>"
+                    );
                 }
             }
             assert!(h.matches("<svg class=\"ic").count() == h.matches("<svg class=\"ic").count());
             for chunk in h.split("<svg class=\"ic").skip(1) {
-                assert!(chunk[..chunk.find('>').unwrap()].contains("aria-hidden=\"true\""), "a decorative icon must be aria-hidden");
+                assert!(
+                    chunk[..chunk.find('>').unwrap()].contains("aria-hidden=\"true\""),
+                    "a decorative icon must be aria-hidden"
+                );
             }
-            assert!(h.contains("id=\"notice-dismiss\""), "the notice bar was part of what was checked");
+            assert!(
+                h.contains("id=\"notice-dismiss\""),
+                "the notice bar was part of what was checked"
+            );
         }
         TEST_NOTICE.with(|n| *n.borrow_mut() = None);
     }
@@ -2414,29 +3939,183 @@ pub mod tests {
     fn no_screen_in_any_state_uses_app_jargon() {
         use pp_daemon::service::{MemberTroubleStatus, StuckWorkStatus};
         let lines = council();
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
         let asked = rv(&lines, 3);
         type State = (String, Vec<Line>, ReadView, ObserverView, Vec<StalledView>);
         let mut states: Vec<State> = vec![];
-        let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
-        let mk = |f: &dyn Fn(&mut ObserverView)| { let mut o = obs(false); fixture_unmarked(&mut o); f(&mut o); o };
-        states.push(("needs you".into(), lines.clone(), asked.clone(), mk(&|_| {}), vec![]));
-        states.push(("writing off".into(), lines.clone(), asked.clone(), mk(&|o| { o.sends_on = false; o.sends_note = "Writing is off for this room.".into(); }), vec![]));
-        states.push(("waiting".into(), lines[..3].to_vec(), calm.clone(), mk(&|_| {}), st));
-        states.push(("problem".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.trouble_held = true; o.headline = "forge can't work: out of credits. Fix it, then continue.".into(); o.member_trouble = vec![MemberTroubleStatus { member: "forge".into(), cause: "out of credits".into(), advice: "Add credit, or give this member another model in Hermes.".into(), persistent: true, failures: 3, since_at: 0.0, last_error: String::new() }]; }), vec![]));
-        states.push(("stuck".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.stuck_work = vec![StuckWorkStatus { task_id: "t_1".into(), title: "Produce".into(), assignee: "atelier".into(), status: "ready".into(), age: "2h".into(), reason: "Ready for 2h with no worker".into(), source: "hermes".into(), released: false }]; }), vec![]));
-        states.push(("limit".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.rounds_used = 20; }), vec![]));
-        states.push(("paused".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.armed = false; o.has_record = true; o.disarm = Disarm::User; }), vec![]));
-        states.push(("stopped".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.armed = false; o.has_record = true; o.disarm = Disarm::Stop; }), vec![]));
-        states.push(("done".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.armed = false; o.has_record = true; o.disarm = Disarm::ChairDone; }), vec![]));
-        states.push(("off".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.armed = false; o.has_record = false; }), vec![]));
-        states.push(("other copy in charge".into(), lines[..3].to_vec(), calm.clone(), mk(&|o| { o.ownership_unverified = true; o.owner_note = "Another copy of this app may be in charge. Nothing is sent from here.".into(); }), vec![]));
-        states.push(("working".into(), lines[..3].to_vec(), calm, mk(&|_| {}), vec![]));
+        let st = vec![crate::readview::stalled_view(
+            "retry",
+            "dtask:abc",
+            Some(&crate::readview::StalledDetail {
+                member: "hermione".into(),
+                reason: "member_unavailable".into(),
+                round: 1,
+                at: 1000.0,
+            }),
+        )];
+        let mk = |f: &dyn Fn(&mut ObserverView)| {
+            let mut o = obs(false);
+            fixture_unmarked(&mut o);
+            f(&mut o);
+            o
+        };
+        states.push((
+            "needs you".into(),
+            lines.clone(),
+            asked.clone(),
+            mk(&|_| {}),
+            vec![],
+        ));
+        states.push((
+            "writing off".into(),
+            lines.clone(),
+            asked.clone(),
+            mk(&|o| {
+                o.sends_on = false;
+                o.sends_note = "Writing is off for this room.".into();
+            }),
+            vec![],
+        ));
+        states.push((
+            "waiting".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|_| {}),
+            st,
+        ));
+        states.push((
+            "problem".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|o| {
+                o.trouble_held = true;
+                o.headline = "forge can't work: out of credits. Fix it, then continue.".into();
+                o.member_trouble = vec![MemberTroubleStatus {
+                    member: "forge".into(),
+                    cause: "out of credits".into(),
+                    advice: "Add credit, or give this member another model in Hermes.".into(),
+                    persistent: true,
+                    failures: 3,
+                    since_at: 0.0,
+                    last_error: String::new(),
+                }];
+            }),
+            vec![],
+        ));
+        states.push((
+            "stuck".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|o| {
+                o.stuck_work = vec![StuckWorkStatus {
+                    task_id: "t_1".into(),
+                    title: "Produce".into(),
+                    assignee: "atelier".into(),
+                    status: "ready".into(),
+                    age: "2h".into(),
+                    reason: "Ready for 2h with no worker".into(),
+                    source: "hermes".into(),
+                    released: false,
+                }];
+            }),
+            vec![],
+        ));
+        states.push((
+            "limit".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|o| {
+                o.rounds_used = 20;
+            }),
+            vec![],
+        ));
+        states.push((
+            "paused".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|o| {
+                o.armed = false;
+                o.has_record = true;
+                o.disarm = Disarm::User;
+            }),
+            vec![],
+        ));
+        states.push((
+            "stopped".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|o| {
+                o.armed = false;
+                o.has_record = true;
+                o.disarm = Disarm::Stop;
+            }),
+            vec![],
+        ));
+        states.push((
+            "done".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|o| {
+                o.armed = false;
+                o.has_record = true;
+                o.disarm = Disarm::ChairDone;
+            }),
+            vec![],
+        ));
+        states.push((
+            "off".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|o| {
+                o.armed = false;
+                o.has_record = false;
+            }),
+            vec![],
+        ));
+        states.push((
+            "other copy in charge".into(),
+            lines[..3].to_vec(),
+            calm.clone(),
+            mk(&|o| {
+                o.ownership_unverified = true;
+                o.owner_note =
+                    "Another copy of this app may be in charge. Nothing is sent from here.".into();
+            }),
+            vec![],
+        ));
+        states.push((
+            "working".into(),
+            lines[..3].to_vec(),
+            calm,
+            mk(&|_| {}),
+            vec![],
+        ));
         TEST_NOTICE.with(|n| *n.borrow_mut() = Some("Sent.".into()));
         let mut seen = 0;
         for (name, l, r, o, s) in states {
-            for pg in [Page::Field, Page::Chat, Page::Room, Page::Observer, Page::Tasks] {
-                let h = on_page(pg, l.clone(), Some(r.clone()), Some(o.clone()), s.clone(), None);
+            for pg in [
+                Page::Field,
+                Page::Chat,
+                Page::Room,
+                Page::Observer,
+                Page::Tasks,
+            ] {
+                let h = on_page(
+                    pg,
+                    l.clone(),
+                    Some(r.clone()),
+                    Some(o.clone()),
+                    s.clone(),
+                    None,
+                );
                 let bad = jargon_in(&visible_words(&h));
                 assert!(bad.is_empty(), "{name} / {pg:?} uses jargon: {bad:?}");
                 seen += 1;
@@ -2447,19 +4126,67 @@ pub mod tests {
         fixture_unmarked(&mut o);
         let mut extra = vec![
             render(Rail::Ready(groups()), None, Pane::Idle),
-            render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![line("You", true, "hi")], omitted: Some(5) }),
+            render(
+                Rail::Ready(groups()),
+                Some("mirror:id:z"),
+                Pane::Ready {
+                    lines: vec![line("You", true, "hi")],
+                    omitted: Some(5),
+                },
+            ),
             render(Rail::Failed("boom".into()), None, Pane::Idle),
             render(Rail::Starting, None, Pane::Idle),
             render(Rail::Ready(vec![]), None, Pane::Idle),
-            render_engine(Some("Hermes is restarting (try 1). Nothing is lost.".into())),
-            render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Loading, Some(o.clone())),
-            render_with(Rail::Ready(groups()), Some("hosted:a"), Pane::Failed("boom".into()), Some(o.clone())),
+            render_engine(Some(
+                "Hermes is restarting (try 1). Nothing is lost.".into(),
+            )),
+            render_with(
+                Rail::Ready(groups()),
+                Some("hosted:a"),
+                Pane::Loading,
+                Some(o.clone()),
+            ),
+            render_with(
+                Rail::Ready(groups()),
+                Some("hosted:a"),
+                Pane::Failed("boom".into()),
+                Some(o.clone()),
+            ),
         ];
-        let mut f = crate::roomform::RoomForm::blank(vec![pp_hermes::groups::ProfileInfo { name: "forge".into(), display_name: "Forge".into(), model: "qwen".into() }]);
-        extra.push(render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f.clone())));
+        let mut f = crate::roomform::RoomForm::blank(vec![pp_hermes::groups::ProfileInfo {
+            name: "forge".into(),
+            display_name: "Forge".into(),
+            model: "qwen".into(),
+        }]);
+        extra.push(render_full(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Idle,
+            None,
+            Some(f.clone()),
+        ));
         f.name = "x".into();
-        extra.push(render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f)));
-        TEST_REMOVE.with(|r| *r.borrow_mut() = Some(RemoveForm { room_id: "pp-a-1".into(), name: "Alpha".into(), members: 6, messages: 40, armed: true, cards_running: 1, sends_on: true, typed: String::new(), busy: false, error: None }));
+        extra.push(render_full(
+            Rail::Ready(groups()),
+            Some("hosted:a"),
+            Pane::Idle,
+            None,
+            Some(f),
+        ));
+        TEST_REMOVE.with(|r| {
+            *r.borrow_mut() = Some(RemoveForm {
+                room_id: "pp-a-1".into(),
+                name: "Alpha".into(),
+                members: 6,
+                messages: 40,
+                armed: true,
+                cards_running: 1,
+                sends_on: true,
+                typed: String::new(),
+                busy: false,
+                error: None,
+            })
+        });
         extra.push(observer_page(lines.clone(), Some(rv(&lines, 0)), o));
         TEST_REMOVE.with(|r| *r.borrow_mut() = None);
         for (i, h) in extra.iter().enumerate() {
@@ -2470,15 +4197,35 @@ pub mod tests {
         TEST_NOTICE.with(|n| *n.borrow_mut() = None);
         assert!(seen >= 56, "{seen}");
         // and the checker itself works
-        assert!(!jargon_in("Armed — watching for the next settled discussion").is_empty() && jargon_in("Start. Pause. Stop the council.").is_empty());
+        assert!(
+            !jargon_in("Armed — watching for the next settled discussion").is_empty()
+                && jargon_in("Start. Pause. Stop the council.").is_empty()
+        );
     }
 
     #[test]
     fn labels_are_short_plain_verbs() {
         let lines = council();
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        for pg in [Page::Field, Page::Chat, Page::Room, Page::Observer, Page::Tasks] {
-            for (l, r) in [(lines.clone(), rv(&lines, 3)), (lines[..3].to_vec(), calm.clone())] {
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
+        for pg in [
+            Page::Field,
+            Page::Chat,
+            Page::Room,
+            Page::Observer,
+            Page::Tasks,
+        ] {
+            for (l, r) in [
+                (lines.clone(), rv(&lines, 3)),
+                (lines[..3].to_vec(), calm.clone()),
+            ] {
                 let h = on_page(pg, l, Some(r), Some(obs(false)), vec![], None);
                 for chunk in h.split("<button").skip(1) {
                     let tag_end = chunk.find('>').unwrap();
@@ -2489,15 +4236,44 @@ pub mod tests {
                         let b = text[a..].find("</svg>").map_or(text.len(), |i| a + i + 6);
                         text.replace_range(a..b, "");
                     }
-                    let text = text.replace("<span>", " ").replace("</span>", " ").replace("<span class=\"cap\">", " ");
-                    let text: String = { let mut t = String::new(); let mut inside = false; for c in text.chars() { match c { '<' => inside = true, '>' => inside = false, _ if !inside => t.push(c), _ => {} } } t };
+                    let text = text
+                        .replace("<span>", " ")
+                        .replace("</span>", " ")
+                        .replace("<span class=\"cap\">", " ");
+                    let text: String = {
+                        let mut t = String::new();
+                        let mut inside = false;
+                        for c in text.chars() {
+                            match c {
+                                '<' => inside = true,
+                                '>' => inside = false,
+                                _ if !inside => t.push(c),
+                                _ => {}
+                            }
+                        }
+                        t
+                    };
                     let words = text.split_whitespace().count();
-                    let id = chunk[..tag_end].split("id=\"").nth(1).and_then(|r| r.split('"').next()).unwrap_or("");
+                    let id = chunk[..tag_end]
+                        .split("id=\"")
+                        .nth(1)
+                        .and_then(|r| r.split('"').next())
+                        .unwrap_or("");
                     // option buttons carry the asker's own words; the rest are the app's
-                    if chunk[..tag_end].contains("opt") || id.starts_with("ask-") || id == "pin" { continue; }
-                    assert!(words <= 4, "{pg:?}: a label over four words: '{}'", text.trim());
+                    if chunk[..tag_end].contains("opt") || id.starts_with("ask-") || id == "pin" {
+                        continue;
+                    }
+                    assert!(
+                        words <= 4,
+                        "{pg:?}: a label over four words: '{}'",
+                        text.trim()
+                    );
                     for bad in ["…", "(", " — "] {
-                        assert!(!text.contains(bad) || text.contains("Fixed — continue"), "{pg:?}: '{}' carries '{bad}'", text.trim());
+                        assert!(
+                            !text.contains(bad) || text.contains("Fixed — continue"),
+                            "{pg:?}: '{}' carries '{bad}'",
+                            text.trim()
+                        );
                     }
                 }
             }
@@ -2509,25 +4285,68 @@ pub mod tests {
     #[test]
     fn a_screen_that_updates_with_repeated_text_in_its_lists_does_not_panic() {
         let lines = council();
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
         let mut first = obs(false);
         first.attention = vec!["one".into(), "two".into()];
         let mut second = obs(false);
         second.attention = vec!["same note".into(), "same note".into(), "same note".into()];
         second.tasks = vec!["t1 — Build · running".into(), "t1 — Build · running".into()];
         second.mentioned = vec!["t_5ecd3019".into(), "t_5ecd3019".into()];
-        second.facts = vec![("Rounds".into(), "1 of 2".into()), ("Rounds".into(), "1 of 2".into())];
-        second.technical = vec![("Read up to message".into(), "9".into()), ("Read up to message".into(), "9".into())];
-        for pg in [Page::Field, Page::Chat, Page::Room, Page::Observer, Page::Tasks] {
+        second.facts = vec![
+            ("Rounds".into(), "1 of 2".into()),
+            ("Rounds".into(), "1 of 2".into()),
+        ];
+        second.technical = vec![
+            ("Read up to message".into(), "9".into()),
+            ("Read up to message".into(), "9".into()),
+        ];
+        for pg in [
+            Page::Field,
+            Page::Chat,
+            Page::Room,
+            Page::Observer,
+            Page::Tasks,
+        ] {
             TEST_OBS2.with(|o| *o.borrow_mut() = Some(second.clone()));
-            let h = on_page(pg, lines[..3].to_vec(), Some(calm.clone()), Some(first.clone()), vec![], None);
+            let h = on_page(
+                pg,
+                lines[..3].to_vec(),
+                Some(calm.clone()),
+                Some(first.clone()),
+                vec![],
+                None,
+            );
             TEST_OBS2.with(|o| *o.borrow_mut() = None);
-            assert!(h.contains("class=\"screen\""), "{pg:?}: the update rendered");
+            assert!(
+                h.contains("class=\"screen\""),
+                "{pg:?}: the update rendered"
+            );
         }
         // the same two options and the same two questions
-        let twin = vec![hline(1, "lead", false, "Ask-Owner: Go? | Yes / Yes", 1000.0)];
+        let twin = vec![hline(
+            1,
+            "lead",
+            false,
+            "Ask-Owner: Go? | Yes / Yes",
+            1000.0,
+        )];
         TEST_OBS2.with(|o| *o.borrow_mut() = Some(obs(false)));
-        let h = on_page(Page::Field, twin.clone(), Some(rv(&twin, 0)), Some(obs(false)), vec![], None);
+        let h = on_page(
+            Page::Field,
+            twin.clone(),
+            Some(rv(&twin, 0)),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
         TEST_OBS2.with(|o| *o.borrow_mut() = None);
         assert!(h.contains("btn pri opt"));
     }
@@ -2536,13 +4355,43 @@ pub mod tests {
     fn a_fresh_message_never_reads_just_now_ago() {
         let mut lines = council();
         let n = lines.len() as i64;
-        lines.push(Line { id: format!("room:{}", n + 1), author: "member:m-lead".into(), is_user: false, text: "Briefing: fresh\n- Now: x".into(), at: 4900.0 });
-        let calm = crate::readview::build(&lines, Some("m-lead"), "hosted:a", true, 0, 4930.0, &|_| true);
-        for pg in [Page::Room, Page::Chat, Page::Field, Page::Observer, Page::Tasks] {
-            let h = on_page(pg, lines.clone(), Some(calm.clone()), Some(obs(false)), vec![], None);
+        lines.push(Line {
+            id: format!("room:{}", n + 1),
+            author: "member:m-lead".into(),
+            is_user: false,
+            text: "Briefing: fresh\n- Now: x".into(),
+            at: 4900.0,
+        });
+        let calm =
+            crate::readview::build(&lines, Some("m-lead"), "hosted:a", true, 0, 4930.0, &|_| {
+                true
+            });
+        for pg in [
+            Page::Room,
+            Page::Chat,
+            Page::Field,
+            Page::Observer,
+            Page::Tasks,
+        ] {
+            let h = on_page(
+                pg,
+                lines.clone(),
+                Some(calm.clone()),
+                Some(obs(false)),
+                vec![],
+                None,
+            );
             assert!(!h.contains("just now ago"), "{pg:?}");
         }
-        assert!(on_page(Page::Room, lines.clone(), Some(calm), Some(obs(false)), vec![], None).contains("just now"));
+        assert!(on_page(
+            Page::Room,
+            lines.clone(),
+            Some(calm),
+            Some(obs(false)),
+            vec![],
+            None
+        )
+        .contains("just now"));
     }
 
     pub fn set_shown(n: usize) {
@@ -2550,88 +4399,323 @@ pub mod tests {
     }
 
     fn dg(target: Target, title: &str, text: &str, done: bool) -> Doing {
-        Doing { id: 1, target, title: title.into(), text: text.into(), done }
+        Doing {
+            id: 1,
+            target,
+            title: title.into(),
+            text: text.into(),
+            done,
+        }
     }
 
     #[test]
-    fn a_click_replaces_the_buttons_it_came_from_with_the_actions_progress_and_nothing_else_changes() {
+    fn a_click_replaces_the_buttons_it_came_from_with_the_actions_progress_and_nothing_else_changes(
+    ) {
         use pp_daemon::service::{MemberTroubleStatus, StuckWorkStatus};
         let lines = council();
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
         let asked = rv(&lines, 0);
         let seq = asked.asks[0].seq;
-        let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
-        let show = |pg: Page, l: &[Line], r: &ReadView, o: ObserverView, s: Vec<StalledView>, d: Option<Doing>| on_page(pg, l.to_vec(), Some(r.clone()), Some(o), s, d);
-        let working = |h: &str, title: &str| assert!(h.contains("id=\"doing\"") && h.contains(title) && h.contains("class=\"meter run\""), "{title}: progress missing in {h}");
+        let st = vec![crate::readview::stalled_view(
+            "retry",
+            "dtask:abc",
+            Some(&crate::readview::StalledDetail {
+                member: "hermione".into(),
+                reason: "member_unavailable".into(),
+                round: 1,
+                at: 1000.0,
+            }),
+        )];
+        let show =
+            |pg: Page,
+             l: &[Line],
+             r: &ReadView,
+             o: ObserverView,
+             s: Vec<StalledView>,
+             d: Option<Doing>| on_page(pg, l.to_vec(), Some(r.clone()), Some(o), s, d);
+        let working = |h: &str, title: &str| {
+            assert!(
+                h.contains("id=\"doing\"")
+                    && h.contains(title)
+                    && h.contains("class=\"meter run\""),
+                "{title}: progress missing in {h}"
+            )
+        };
 
         // a stalled turn: Skip and Try again are gone, and so is the error they belonged to
-        let before = show(Page::Field, &lines[..3], &calm, obs(false), st.clone(), None);
-        assert!(before.contains("id=\"retry\"") && before.contains("id=\"ignore\"") && before.contains("did not run"));
-        let h = show(Page::Field, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Asking Hermes to run that turn again.", false)));
+        let before = show(
+            Page::Field,
+            &lines[..3],
+            &calm,
+            obs(false),
+            st.clone(),
+            None,
+        );
+        assert!(
+            before.contains("id=\"retry\"")
+                && before.contains("id=\"ignore\"")
+                && before.contains("did not run")
+        );
+        let h = show(
+            Page::Field,
+            &lines[..3],
+            &calm,
+            obs(false),
+            st.clone(),
+            Some(dg(
+                Target::Stalled("dtask:abc".into()),
+                "Trying again",
+                "Asking Hermes to run that turn again.",
+                false,
+            )),
+        );
         working(&h, "Trying again");
-        assert!(!h.contains("id=\"retry\"") && !h.contains("id=\"ignore\"") && !h.contains("did not run") && !h.contains("id=\"stalled\""), "{h}");
-        assert!(before.contains("bar fbar r") && h.contains("bar fbar c") && !h.contains("bar fbar r"), "the header calms down with the screen");
+        assert!(
+            !h.contains("id=\"retry\"")
+                && !h.contains("id=\"ignore\"")
+                && !h.contains("did not run")
+                && !h.contains("id=\"stalled\""),
+            "{h}"
+        );
+        assert!(
+            before.contains("bar fbar r") && h.contains("bar fbar c") && !h.contains("bar fbar r"),
+            "the header calms down with the screen"
+        );
         // something else being worked on leaves this one alone
-        let other = show(Page::Field, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:other".into()), "Trying again", "x", false)));
+        let other = show(
+            Page::Field,
+            &lines[..3],
+            &calm,
+            obs(false),
+            st.clone(),
+            Some(dg(
+                Target::Stalled("dtask:other".into()),
+                "Trying again",
+                "x",
+                false,
+            )),
+        );
         assert!(other.contains("id=\"retry\"") && !other.contains("id=\"doing\""));
         // finished: the result, no moving bar
-        let h = show(Page::Field, &lines[..3], &calm, obs(false), st.clone(), Some(dg(Target::Stalled("dtask:abc".into()), "Skipped", "The council carries on.", true)));
-        assert!(h.contains("id=\"doing\"") && h.contains("Skipped") && !h.contains("meter run") && h.contains(">Done<"));
+        let h = show(
+            Page::Field,
+            &lines[..3],
+            &calm,
+            obs(false),
+            st.clone(),
+            Some(dg(
+                Target::Stalled("dtask:abc".into()),
+                "Skipped",
+                "The council carries on.",
+                true,
+            )),
+        );
+        assert!(
+            h.contains("id=\"doing\"")
+                && h.contains("Skipped")
+                && !h.contains("meter run")
+                && h.contains(">Done<")
+        );
 
         // a question answered with an option (or on the chat screen): the answers are gone
-        let lines_o = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
+        let lines_o = vec![hline(
+            1,
+            "lead",
+            false,
+            "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait",
+            1000.0,
+        )];
         let ro = rv(&lines_o, 0);
         let qseq = ro.asks[0].seq;
         for pg in [Page::Field, Page::Chat] {
             let before = show(pg, &lines_o, &ro, obs(false), vec![], None);
-            assert!(before.contains("btn pri opt") && before.contains("icap reply"), "{pg:?}");
-            let h = show(pg, &lines_o, &ro, obs(false), vec![], Some(dg(Target::Ask(qseq), "Sending", "Sending your answer.", false)));
-            assert!(h.contains("id=\"doing\"") && h.contains("Sending your answer.") && !h.contains("btn pri opt") && !h.contains("icap reply") && !h.contains("icap dismiss"), "{pg:?}: {h}");
+            assert!(
+                before.contains("btn pri opt") && before.contains("icap reply"),
+                "{pg:?}"
+            );
+            let h = show(
+                pg,
+                &lines_o,
+                &ro,
+                obs(false),
+                vec![],
+                Some(dg(
+                    Target::Ask(qseq),
+                    "Sending",
+                    "Sending your answer.",
+                    false,
+                )),
+            );
+            assert!(
+                h.contains("id=\"doing\"")
+                    && h.contains("Sending your answer.")
+                    && !h.contains("btn pri opt")
+                    && !h.contains("icap reply")
+                    && !h.contains("icap dismiss"),
+                "{pg:?}: {h}"
+            );
         }
         let _ = seq;
 
         // failing members
         let mut o = obs(false);
-        o.member_trouble = vec![MemberTroubleStatus { member: "forge".into(), cause: "out of credits".into(), advice: "Add credit.".into(), persistent: true, failures: 3, since_at: 0.0, last_error: String::new() }];
+        o.member_trouble = vec![MemberTroubleStatus {
+            member: "forge".into(),
+            cause: "out of credits".into(),
+            advice: "Add credit.".into(),
+            persistent: true,
+            failures: 3,
+            since_at: 0.0,
+            last_error: String::new(),
+        }];
         o.trouble_held = true;
-        assert!(show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"trouble-resume\""));
-        let h = show(Page::Field, &lines[..3], &calm, o, vec![], Some(dg(Target::Trouble, "Checking again", "Asking the members to try again.", false)));
+        assert!(
+            show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None)
+                .contains("id=\"trouble-resume\"")
+        );
+        let h = show(
+            Page::Field,
+            &lines[..3],
+            &calm,
+            o,
+            vec![],
+            Some(dg(
+                Target::Trouble,
+                "Checking again",
+                "Asking the members to try again.",
+                false,
+            )),
+        );
         working(&h, "Checking again");
-        assert!(!h.contains("id=\"trouble-resume\"") && !h.contains("id=\"member-trouble\""), "{h}");
+        assert!(
+            !h.contains("id=\"trouble-resume\"") && !h.contains("id=\"member-trouble\""),
+            "{h}"
+        );
 
         // stuck task
         let mut o = obs(false);
-        o.stuck_work = vec![StuckWorkStatus { task_id: "t_1".into(), title: "Produce".into(), assignee: "atelier".into(), status: "ready".into(), age: "2h".into(), reason: "Ready for 2h with no worker".into(), source: "hermes".into(), released: false }];
-        assert!(show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"stuck-release-t_1\""));
-        let h = show(Page::Field, &lines[..3], &calm, o, vec![], Some(dg(Target::Stuck("t_1".into()), "Skipping", "Telling the council to carry on without it.", false)));
+        o.stuck_work = vec![StuckWorkStatus {
+            task_id: "t_1".into(),
+            title: "Produce".into(),
+            assignee: "atelier".into(),
+            status: "ready".into(),
+            age: "2h".into(),
+            reason: "Ready for 2h with no worker".into(),
+            source: "hermes".into(),
+            released: false,
+        }];
+        assert!(
+            show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None)
+                .contains("id=\"stuck-release-t_1\"")
+        );
+        let h = show(
+            Page::Field,
+            &lines[..3],
+            &calm,
+            o,
+            vec![],
+            Some(dg(
+                Target::Stuck("t_1".into()),
+                "Skipping",
+                "Telling the council to carry on without it.",
+                false,
+            )),
+        );
         working(&h, "Skipping");
-        assert!(!h.contains("id=\"stuck-release-t_1\"") && !h.contains("id=\"stuck-wait-t_1\"") && h.contains("t_1"), "the task stays named, its buttons go");
+        assert!(
+            !h.contains("id=\"stuck-release-t_1\"")
+                && !h.contains("id=\"stuck-wait-t_1\"")
+                && h.contains("t_1"),
+            "the task stays named, its buttons go"
+        );
 
         // used-up round limit
         let mut o = obs(false);
         o.rounds_used = 20;
-        assert!(show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"rounds-continue\""));
-        let h = show(Page::Field, &lines[..3], &calm, o, vec![], Some(dg(Target::Rounds, "Adding rounds", "Adding 10 more rounds.", false)));
+        assert!(
+            show(Page::Field, &lines[..3], &calm, o.clone(), vec![], None)
+                .contains("id=\"rounds-continue\"")
+        );
+        let h = show(
+            Page::Field,
+            &lines[..3],
+            &calm,
+            o,
+            vec![],
+            Some(dg(
+                Target::Rounds,
+                "Adding rounds",
+                "Adding 10 more rounds.",
+                false,
+            )),
+        );
         working(&h, "Adding rounds");
         assert!(!h.contains("id=\"rounds-continue\"") && !h.contains("id=\"rounds-block\""));
 
         // autopilot actions: Start / Pause / Stop / Check now are replaced on its page, and the header action goes on the chat
-        let a = dg(Target::Autopilot, "Stopping", "Asking Hermes to stop the council.", false);
-        let page = show(Page::Observer, &lines[..3], &calm, obs(false), vec![], Some(a.clone()));
+        let a = dg(
+            Target::Autopilot,
+            "Stopping",
+            "Asking Hermes to stop the council.",
+            false,
+        );
+        let page = show(
+            Page::Observer,
+            &lines[..3],
+            &calm,
+            obs(false),
+            vec![],
+            Some(a.clone()),
+        );
         working(&page, "Stopping");
-        for id in ["id=\"arm\"", "id=\"pause\"", "id=\"refresh\"", "id=\"stop\""] {
-            assert!(!page.contains(id), "autopilot page still draws {id} while it works");
+        for id in [
+            "id=\"arm\"",
+            "id=\"pause\"",
+            "id=\"refresh\"",
+            "id=\"stop\"",
+        ] {
+            assert!(
+                !page.contains(id),
+                "autopilot page still draws {id} while it works"
+            );
         }
         let chat = show(Page::Chat, &lines[..3], &calm, obs(false), vec![], Some(a));
         working(&chat, "Stopping");
         assert!(!chat.contains("id=\"pause\"") && !chat.contains("id=\"arm\""));
-        assert!(show(Page::Observer, &lines[..3], &calm, obs(false), vec![], None).contains("id=\"stop\""), "and they are back when nothing runs");
+        assert!(
+            show(Page::Observer, &lines[..3], &calm, obs(false), vec![], None)
+                .contains("id=\"stop\""),
+            "and they are back when nothing runs"
+        );
 
         // "Wait again" on a skipped turn
         let mut o = obs(false);
         o.native_ignored = vec!["dtask:x".into()];
-        assert!(show(Page::Chat, &lines[..3], &calm, o.clone(), vec![], None).contains("id=\"unignore\""));
-        let h = show(Page::Chat, &lines[..3], &calm, o, vec![], Some(dg(Target::Skipped, "Waiting again", "Waiting for that turn again.", false)));
+        assert!(
+            show(Page::Chat, &lines[..3], &calm, o.clone(), vec![], None)
+                .contains("id=\"unignore\"")
+        );
+        let h = show(
+            Page::Chat,
+            &lines[..3],
+            &calm,
+            o,
+            vec![],
+            Some(dg(
+                Target::Skipped,
+                "Waiting again",
+                "Waiting for that turn again.",
+                false,
+            )),
+        );
         working(&h, "Waiting again");
         assert!(!h.contains("id=\"unignore\""));
     }
@@ -2640,7 +4724,15 @@ pub mod tests {
     #[test]
     fn no_action_asks_for_confirmation_first() {
         let prod = include_str!("ui.rs").split("#[cfg(test)]").next().unwrap();
-        for gone in ["\"retry-confirm\"", "\"retry-yes\"", "\"briefing-confirm\"", "\"briefing-yes\"", "\"confirm-box\"", "\"confirm-send\"", "class: \"confirm\""] {
+        for gone in [
+            "\"retry-confirm\"",
+            "\"retry-yes\"",
+            "\"briefing-confirm\"",
+            "\"briefing-yes\"",
+            "\"confirm-box\"",
+            "\"confirm-send\"",
+            "class: \"confirm\"",
+        ] {
             assert!(!prod.contains(gone), "a confirm step is back: {gone}");
         }
         // the only confirmation left is the typed name before a room is deleted for good, and Start's own choices (Chair, Kanban)
@@ -2652,33 +4744,57 @@ pub mod tests {
     fn the_words_an_action_shows_while_it_works_are_plain() {
         let main = include_str!("main.rs");
         let mut seen = 0;
-        for line in main.lines().filter(|l| l.contains("begin(doing") || l.contains("settle(doing") || l.contains("fail(doing")) {
+        for line in main.lines().filter(|l| {
+            l.contains("begin(doing") || l.contains("settle(doing") || l.contains("fail(doing")
+        }) {
             let mut rest = line;
             while let Some(a) = rest.find('"') {
                 let tail = &rest[a + 1..];
                 let Some(b) = tail.find('"') else { break };
                 let lit = &tail[..b];
                 rest = &tail[b + 1..];
-                if lit.is_empty() || !lit.contains(char::is_alphabetic) { continue; }
+                if lit.is_empty() || !lit.contains(char::is_alphabetic) {
+                    continue;
+                }
                 seen += 1;
                 let shown = lit.split("Technical:").next().unwrap();
                 let bad = jargon_in(shown);
                 assert!(bad.is_empty(), "'{lit}' uses jargon {bad:?}");
                 for sentence in shown.split(['.', '!', '?']) {
-                    let words = sentence.split_whitespace().filter(|w| !w.starts_with('{')).count();
+                    let words = sentence
+                        .split_whitespace()
+                        .filter(|w| !w.starts_with('{'))
+                        .count();
                     assert!(words <= 12, "'{sentence}' is {words} words");
                 }
             }
         }
-        assert!(seen >= 40, "the lint found only {seen} strings, so it is not looking at the right lines");
+        assert!(
+            seen >= 40,
+            "the lint found only {seen} strings, so it is not looking at the right lines"
+        );
     }
 
     fn long_chat(n: usize) -> Vec<Line> {
-        (1..=n as i64).map(|i| hline(i, "lead", false, &format!("message number {i}"), 1000.0 + i as f64)).collect()
+        (1..=n as i64)
+            .map(|i| {
+                hline(
+                    i,
+                    "lead",
+                    false,
+                    &format!("message number {i}"),
+                    1000.0 + i as f64,
+                )
+            })
+            .collect()
     }
 
     fn shown_ids(h: &str) -> Vec<i64> {
-        let mut v: Vec<i64> = h.split("id=\"m-").skip(1).filter_map(|c| c.split('"').next()?.parse().ok()).collect();
+        let mut v: Vec<i64> = h
+            .split("id=\"m-")
+            .skip(1)
+            .filter_map(|c| c.split('"').next()?.parse().ok())
+            .collect();
         v.sort();
         v.dedup();
         v
@@ -2694,10 +4810,17 @@ pub mod tests {
             h
         };
         let h = go(0);
-        assert_eq!(shown_ids(&h), vec![8, 9, 10, 11, 12], "only the newest five");
+        assert_eq!(
+            shown_ids(&h),
+            vec![8, 9, 10, 11, 12],
+            "only the newest five"
+        );
         assert!(!h.contains("message number 7<") && h.contains("message number 12"));
         let at = h.find("id=\"more-messages\"").expect("the bar is there");
-        assert!(h.contains("Show 5 more") && at < h.find("id=\"m-8\"").unwrap(), "the bar comes before the oldest shown message");
+        assert!(
+            h.contains("Show 5 more") && at < h.find("id=\"m-8\"").unwrap(),
+            "the bar comes before the oldest shown message"
+        );
         assert_eq!(h.matches("id=\"more-messages\"").count(), 1);
         // pressing it again and again: ten, then all (the last bar says how many are left)
         let h = go(10);
@@ -2711,8 +4834,17 @@ pub mod tests {
         assert!(!tpage(short.clone(), rv(&short, 5), None).contains("id=\"more-messages\""));
         // a plain bar: it is in the flow, never sticky, and no button anywhere hides things again
         let css = include_str!("../assets/app.css");
-        let rule = css.split(".btn.more{").nth(1).expect("the bar has a rule").split('}').next().unwrap();
-        assert!(!rule.contains("sticky") && !rule.contains("fixed") && !rule.contains("absolute"), "{rule}");
+        let rule = css
+            .split(".btn.more{")
+            .nth(1)
+            .expect("the bar has a rule")
+            .split('}')
+            .next()
+            .unwrap();
+        assert!(
+            !rule.contains("sticky") && !rule.contains("fixed") && !rule.contains("absolute"),
+            "{rule}"
+        );
         for bad in ["Show less", "Hide", "Collapse"] {
             assert!(!go(10).contains(bad), "{bad}");
         }
@@ -2720,18 +4852,32 @@ pub mod tests {
 
     #[test]
     fn jumping_to_an_older_message_widens_the_window_to_include_it() {
-        assert_eq!(window_from(12, 0, None), 7, "newest five of twelve start at index 7");
+        assert_eq!(
+            window_from(12, 0, None),
+            7,
+            "newest five of twelve start at index 7"
+        );
         assert_eq!(window_from(12, 10, None), 2);
         assert_eq!(window_from(3, 0, None), 0);
-        assert_eq!(window_from(12, 0, Some(1)), 1, "a message jumped to is always shown, and so is everything after it");
-        assert_eq!(window_from(12, 0, Some(10)), 7, "a recent one changes nothing");
+        assert_eq!(
+            window_from(12, 0, Some(1)),
+            1,
+            "a message jumped to is always shown, and so is everything after it"
+        );
+        assert_eq!(
+            window_from(12, 0, Some(10)),
+            7,
+            "a recent one changes nothing"
+        );
         assert_eq!(window_from(0, 0, None), 0);
     }
 
     #[test]
     fn the_task_list_shows_the_newest_five_with_the_same_bar() {
         let mut o = obs(false);
-        o.tasks = (1..=8).map(|i| format!("t{i} — Task number {i} · running")).collect();
+        o.tasks = (1..=8)
+            .map(|i| format!("t{i} — Task number {i} · running"))
+            .collect();
         o.cards_total = 8;
         let go = |shown: usize| {
             set_shown(shown);
@@ -2740,9 +4886,19 @@ pub mod tests {
             h
         };
         let h = go(0);
-        assert!(h.contains("Tasks · 8") && h.contains("Task number 8") && h.contains("Task number 4") && !h.contains("Task number 3 "), "newest five (4 to 8) only");
+        assert!(
+            h.contains("Tasks · 8")
+                && h.contains("Task number 8")
+                && h.contains("Task number 4")
+                && !h.contains("Task number 3 "),
+            "newest five (4 to 8) only"
+        );
         assert_eq!(h.matches("class=\"drow obs-card\"").count(), 5);
-        assert!(h.contains("id=\"more-tasks\"") && h.contains("Show 3 more") && h.find("id=\"more-tasks\"").unwrap() < h.find("Task number 4").unwrap());
+        assert!(
+            h.contains("id=\"more-tasks\"")
+                && h.contains("Show 3 more")
+                && h.find("id=\"more-tasks\"").unwrap() < h.find("Task number 4").unwrap()
+        );
         let h = go(10);
         assert_eq!(h.matches("class=\"drow obs-card\"").count(), 8);
         assert!(!h.contains("id=\"more-tasks\""));
@@ -2761,38 +4917,109 @@ pub mod tests {
     fn home_is_the_summary_with_autopilot_in_its_header_and_messages_and_tasks_one_tap_away() {
         assert_eq!(Page::default(), Page::Room, "a room opens on home");
         let lines = brief_lines();
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        let go = |o: ObserverView| on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(o), vec![], None);
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
+        let go = |o: ObserverView| {
+            on_page(
+                Page::Room,
+                lines[..3].to_vec(),
+                Some(calm.clone()),
+                Some(o),
+                vec![],
+                None,
+            )
+        };
         let h = go(obs(false));
         // the summary itself, with no heading of its own
-        assert!(h.contains("id=\"statusbar\"") && h.contains("id=\"briefing\"") && !h.contains(">Summary<") && !h.contains("class=\"msgs"), "{h}");
+        assert!(
+            h.contains("id=\"statusbar\"")
+                && h.contains("id=\"briefing\"")
+                && !h.contains(">Summary<")
+                && !h.contains("class=\"msgs"),
+            "{h}"
+        );
         // autopilot's status and control sit in the header
         let bar = header_of(&h);
-        assert!(bar.contains("id=\"open-observer\"") && bar.contains("Autopilot On") && bar.contains("id=\"pause\""), "{bar}");
+        assert!(
+            bar.contains("id=\"open-observer\"")
+                && bar.contains("Autopilot On")
+                && bar.contains("id=\"pause\""),
+            "{bar}"
+        );
         // the other pages open from bars on home, never from the header
         assert!(!bar.contains("id=\"open-transcript\"") && !bar.contains("id=\"open-tasks\""));
         let body = &h[h.find("id=\"statusbar\"").unwrap()..];
-        assert!(body.contains("id=\"open-transcript\"") && body.contains(">Messages") && body.contains("id=\"open-tasks\"") && body.contains(">Tasks · 1"));
+        assert!(
+            body.contains("id=\"open-transcript\"")
+                && body.contains(">Messages")
+                && body.contains("id=\"open-tasks\"")
+                && body.contains(">Tasks · 1")
+        );
         // the other states of the status and the control
         let mut o = obs(true);
         o.armed = false;
         o.has_record = false;
         let off = header_of(&go(o.clone())).to_string();
-        assert!(off.contains("Autopilot Off") && off.contains("id=\"arm\"") && off.contains("Start") && !off.contains("id=\"pause\""), "{off}");
+        assert!(
+            off.contains("Autopilot Off")
+                && off.contains("id=\"arm\"")
+                && off.contains("Start")
+                && !off.contains("id=\"pause\""),
+            "{off}"
+        );
         o.has_record = true;
         o.disarm = Disarm::User;
         let paused = header_of(&go(o)).to_string();
-        assert!(paused.contains("Autopilot Paused") && paused.contains("id=\"arm\"") && paused.contains("Continue"), "{paused}");
+        assert!(
+            paused.contains("Autopilot Paused")
+                && paused.contains("id=\"arm\"")
+                && paused.contains("Continue"),
+            "{paused}"
+        );
         // unread messages are counted on the bar that opens them
-        let ur = on_page(Page::Room, lines.clone(), Some(rv(&lines, 3)), Some(obs(false)), vec![], None);
+        let ur = on_page(
+            Page::Room,
+            lines.clone(),
+            Some(rv(&lines, 3)),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
         assert!(ur.contains("Messages · "), "{ur}");
         // something that needs the owner: a bar to the screen with the answers; no control in the header while it does
-        let q = on_page(Page::Room, council(), Some(rv(&council(), 0)), Some(obs(false)), vec![], None);
-        assert!(q.contains("id=\"tofield\"") && q.contains("1 needs you") && !q.contains("id=\"needs-you\"") && !header_of(&q).contains("id=\"pause\""), "{q}");
+        let q = on_page(
+            Page::Room,
+            council(),
+            Some(rv(&council(), 0)),
+            Some(obs(false)),
+            vec![],
+            None,
+        );
+        assert!(
+            q.contains("id=\"tofield\"")
+                && q.contains("1 needs you")
+                && !q.contains("id=\"needs-you\"")
+                && !header_of(&q).contains("id=\"pause\""),
+            "{q}"
+        );
         assert!(!h.contains("id=\"tofield\""), "calm: no bar");
         // an autopilot action in progress replaces the header control and shows on home
         let d = dg(Target::Autopilot, "Pausing", "Pausing autopilot.", false);
-        let w = on_page(Page::Room, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], Some(d));
+        let w = on_page(
+            Page::Room,
+            lines[..3].to_vec(),
+            Some(calm.clone()),
+            Some(obs(false)),
+            vec![],
+            Some(d),
+        );
         assert!(w.contains("id=\"doing\"") && !header_of(&w).contains("id=\"pause\""));
     }
 
@@ -2802,36 +5029,79 @@ pub mod tests {
         let r = rv(&lines, 0);
         for pg in [Page::Chat, Page::Field, Page::Tasks, Page::Observer] {
             // Field needs something to show: the council's open question
-            let (l, rr) = if pg == Page::Field { (council(), rv(&council(), 0)) } else { (lines.clone(), r.clone()) };
+            let (l, rr) = if pg == Page::Field {
+                (council(), rv(&council(), 0))
+            } else {
+                (lines.clone(), r.clone())
+            };
             let h = on_page(pg, l, Some(rr), Some(obs(false)), vec![], None);
-            assert!(h.contains("id=\"back-home\"") || (pg == Page::Observer && h.contains("id=\"back-briefing\"")), "{pg:?} has a way back to home");
+            assert!(
+                h.contains("id=\"back-home\"")
+                    || (pg == Page::Observer && h.contains("id=\"back-briefing\"")),
+                "{pg:?} has a way back to home"
+            );
         }
         // a Desktop copy has no home: its conversation goes back to the room list
-        let mirror = render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![], omitted: Some(5) });
+        let mirror = render(
+            Rail::Ready(groups()),
+            Some("mirror:id:z"),
+            Pane::Ready {
+                lines: vec![],
+                omitted: Some(5),
+            },
+        );
         assert!(mirror.contains("id=\"back-rooms\"") && !mirror.contains("id=\"back-home\""));
         // tasks live on their own page, not on autopilot's
         let mut o = obs(false);
         o.tasks = vec!["t1 — Build · running".into()];
         let ob = observer_page(lines.clone(), Some(r.clone()), o.clone());
-        assert!(ob.contains("id=\"observer\"") && !ob.contains("id=\"cards-drawer\"") && !ob.contains("id=\"adopt-id\""));
+        assert!(
+            ob.contains("id=\"observer\"")
+                && !ob.contains("id=\"cards-drawer\"")
+                && !ob.contains("id=\"adopt-id\"")
+        );
         let tp = tasks_page(lines, Some(r), o);
-        assert!(tp.contains("id=\"tasks\"") && tp.contains("id=\"cards-drawer\"") && tp.contains("t1 — Build") && !tp.contains("id=\"observer\""));
+        assert!(
+            tp.contains("id=\"tasks\"")
+                && tp.contains("id=\"cards-drawer\"")
+                && tp.contains("t1 — Build")
+                && !tp.contains("id=\"observer\"")
+        );
     }
 
     /// PP_DUMP_DIR=/dir cargo test -p pp-app dump_states -- --ignored   (visual check of the real DOM + CSS in a browser)
     #[test]
     #[ignore]
     fn dump_states() {
-        let Ok(dir) = std::env::var("PP_DUMP_DIR") else { return };
-        let wrap = |h: String| format!("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>{CSS}</style>{h}");
+        let Ok(dir) = std::env::var("PP_DUMP_DIR") else {
+            return;
+        };
+        let wrap = |h: String| {
+            format!("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><style>{CSS}</style>{h}")
+        };
         let lines = council();
         let read = rv(&lines, 3);
-        let put = |name: &str, h: String| std::fs::write(format!("{dir}/{name}.html"), wrap(h)).unwrap();
+        let put =
+            |name: &str, h: String| std::fs::write(format!("{dir}/{name}.html"), wrap(h)).unwrap();
         put("needs", page(lines.clone(), read.clone(), Some(obs(false))));
         put("chat", tpage(lines.clone(), read.clone(), Some(obs(false))));
-        put("observer", observer_page(lines.clone(), Some(read.clone()), obs(false)));
-        let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
-        put("calm", page(lines[..3].to_vec(), calm.clone(), Some(obs(false))));
+        put(
+            "observer",
+            observer_page(lines.clone(), Some(read.clone()), obs(false)),
+        );
+        let calm = crate::readview::build(
+            &lines[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            0,
+            5000.0,
+            &|_| false,
+        );
+        put(
+            "calm",
+            page(lines[..3].to_vec(), calm.clone(), Some(obs(false))),
+        );
         let b = brief_lines();
         let mut o = obs(false);
         o.rounds_used = 7;
@@ -2841,36 +5111,206 @@ pub mod tests {
         o2.rounds_used = 7;
         o2.cards_running = 1;
         o2.cards_total = 3;
-        let calm_b = crate::readview::build(&b[..3], Some("m-lead"), "hosted:a", true, 3, 5000.0, &|_| false);
-        put("home_calm", on_page(Page::Room, b[..3].to_vec(), Some(calm_b), Some(o2), vec![], None));
+        let calm_b = crate::readview::build(
+            &b[..3],
+            Some("m-lead"),
+            "hosted:a",
+            true,
+            3,
+            5000.0,
+            &|_| false,
+        );
+        put(
+            "home_calm",
+            on_page(
+                Page::Room,
+                b[..3].to_vec(),
+                Some(calm_b),
+                Some(o2),
+                vec![],
+                None,
+            ),
+        );
         let mut off = obs(true);
         off.armed = false;
         off.has_record = false;
-        put("home_off", on_page(Page::Room, b[..3].to_vec(), Some(crate::readview::build(&b[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false)), Some(off), vec![], None));
-        put("home_asks", on_page(Page::Room, council(), Some(rv(&council(), 0)), Some(obs(false)), vec![], None));
+        put(
+            "home_off",
+            on_page(
+                Page::Room,
+                b[..3].to_vec(),
+                Some(crate::readview::build(
+                    &b[..3],
+                    Some("m-lead"),
+                    "hosted:a",
+                    true,
+                    0,
+                    5000.0,
+                    &|_| false,
+                )),
+                Some(off),
+                vec![],
+                None,
+            ),
+        );
+        put(
+            "home_asks",
+            on_page(
+                Page::Room,
+                council(),
+                Some(rv(&council(), 0)),
+                Some(obs(false)),
+                vec![],
+                None,
+            ),
+        );
         let mut ot = obs(false);
-        ot.tasks = (1..=7).map(|i| format!("t{i} — Task number {i} · running")).collect();
+        ot.tasks = (1..=7)
+            .map(|i| format!("t{i} — Task number {i} · running"))
+            .collect();
         ot.cards_total = 7;
         put("tasks", tasks_page(b.clone(), Some(rv(&b, 0)), ot));
         put("summary", spage(b.clone(), rv(&b, 0), Some(o)));
         let mut o = obs(false);
-        o.member_trouble = vec![pp_daemon::service::MemberTroubleStatus { member: "forge".into(), cause: "out of credits".into(), advice: "Add credit, or give this member another model in Hermes.".into(), persistent: true, failures: 3, since_at: 0.0, last_error: "402 payment required".into() }];
+        o.member_trouble = vec![pp_daemon::service::MemberTroubleStatus {
+            member: "forge".into(),
+            cause: "out of credits".into(),
+            advice: "Add credit, or give this member another model in Hermes.".into(),
+            persistent: true,
+            failures: 3,
+            since_at: 0.0,
+            last_error: "402 payment required".into(),
+        }];
         o.trouble_held = true;
         put("trouble", page(lines[..3].to_vec(), calm.clone(), Some(o)));
-        let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
-        put("stalled", on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), st.clone(), None));
-        put("doing", on_page(Page::Field, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), st, Some(dg(Target::Stalled("dtask:abc".into()), "Trying again", "Hermes is running that turn again. The council carries on when it is done.", false))));
-        let lo = vec![hline(1, "lead", false, "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait", 1000.0)];
-        put("doing_ask", on_page(Page::Field, lo.clone(), Some(rv(&lo, 0)), Some(obs(false)), vec![], Some(dg(Target::Ask(rv(&lo, 0).asks[0].seq), "Sent", "Your answer is sent. Waiting for the council.", false))));
-        put("doing_auto", on_page(Page::Observer, lines[..3].to_vec(), Some(calm.clone()), Some(obs(false)), vec![], Some(dg(Target::Autopilot, "Stopped", "The council is quiet.", true))));
+        let st = vec![crate::readview::stalled_view(
+            "retry",
+            "dtask:abc",
+            Some(&crate::readview::StalledDetail {
+                member: "hermione".into(),
+                reason: "member_unavailable".into(),
+                round: 1,
+                at: 1000.0,
+            }),
+        )];
+        put(
+            "stalled",
+            on_page(
+                Page::Field,
+                lines[..3].to_vec(),
+                Some(calm.clone()),
+                Some(obs(false)),
+                st.clone(),
+                None,
+            ),
+        );
+        put(
+            "doing",
+            on_page(
+                Page::Field,
+                lines[..3].to_vec(),
+                Some(calm.clone()),
+                Some(obs(false)),
+                st,
+                Some(dg(
+                    Target::Stalled("dtask:abc".into()),
+                    "Trying again",
+                    "Hermes is running that turn again. The council carries on when it is done.",
+                    false,
+                )),
+            ),
+        );
+        let lo = vec![hline(
+            1,
+            "lead",
+            false,
+            "Ask-Owner: Ship Friday or wait? | Ship Friday / Wait",
+            1000.0,
+        )];
+        put(
+            "doing_ask",
+            on_page(
+                Page::Field,
+                lo.clone(),
+                Some(rv(&lo, 0)),
+                Some(obs(false)),
+                vec![],
+                Some(dg(
+                    Target::Ask(rv(&lo, 0).asks[0].seq),
+                    "Sent",
+                    "Your answer is sent. Waiting for the council.",
+                    false,
+                )),
+            ),
+        );
+        put(
+            "doing_auto",
+            on_page(
+                Page::Observer,
+                lines[..3].to_vec(),
+                Some(calm.clone()),
+                Some(obs(false)),
+                vec![],
+                Some(dg(
+                    Target::Autopilot,
+                    "Stopped",
+                    "The council is quiet.",
+                    true,
+                )),
+            ),
+        );
         put("list", render(Rail::Ready(groups()), None, Pane::Idle));
-        put("mirror", render(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: vec![line("You", true, "hi")], omitted: Some(5) }));
-        put("offline", render_engine(Some("Hermes is restarting (try 1). Nothing is lost.".into())));
-        let mut f = crate::roomform::RoomForm::blank(vec![pp_hermes::groups::ProfileInfo { name: "forge".into(), display_name: "Forge".into(), model: "qwen".into() }]);
+        put(
+            "mirror",
+            render(
+                Rail::Ready(groups()),
+                Some("mirror:id:z"),
+                Pane::Ready {
+                    lines: vec![line("You", true, "hi")],
+                    omitted: Some(5),
+                },
+            ),
+        );
+        put(
+            "offline",
+            render_engine(Some(
+                "Hermes is restarting (try 1). Nothing is lost.".into(),
+            )),
+        );
+        let mut f = crate::roomform::RoomForm::blank(vec![pp_hermes::groups::ProfileInfo {
+            name: "forge".into(),
+            display_name: "Forge".into(),
+            model: "qwen".into(),
+        }]);
         f.name = "Docs sweep".into();
-        put("form", render_full(Rail::Ready(groups()), Some("hosted:a"), Pane::Idle, None, Some(f)));
-        TEST_REMOVE.with(|r| *r.borrow_mut() = Some(RemoveForm { room_id: "pp-a-1".into(), name: "Alpha".into(), members: 6, messages: 40, armed: true, cards_running: 1, sends_on: true, typed: String::new(), busy: false, error: None }));
-        put("remove", observer_page(lines.clone(), Some(read), obs(false)));
+        put(
+            "form",
+            render_full(
+                Rail::Ready(groups()),
+                Some("hosted:a"),
+                Pane::Idle,
+                None,
+                Some(f),
+            ),
+        );
+        TEST_REMOVE.with(|r| {
+            *r.borrow_mut() = Some(RemoveForm {
+                room_id: "pp-a-1".into(),
+                name: "Alpha".into(),
+                members: 6,
+                messages: 40,
+                armed: true,
+                cards_running: 1,
+                sends_on: true,
+                typed: String::new(),
+                busy: false,
+                error: None,
+            })
+        });
+        put(
+            "remove",
+            observer_page(lines.clone(), Some(read), obs(false)),
+        );
         TEST_REMOVE.with(|r| *r.borrow_mut() = None);
     }
 
@@ -2879,33 +5319,64 @@ pub mod tests {
     #[test]
     fn motion_is_defined_cheap_short_and_switched_off_for_reduced_motion() {
         let css = include_str!("../assets/app.css");
-        let defined: Vec<&str> = css.split("@keyframes ").skip(1).filter_map(|r| r.split(['{', ' ']).next()).collect();
+        let defined: Vec<&str> = css
+            .split("@keyframes ")
+            .skip(1)
+            .filter_map(|r| r.split(['{', ' ']).next())
+            .collect();
         assert!(defined.len() >= 3, "{defined:?}");
         // every `animation:` value names a defined keyframe (or none)
         for decl in css.split("animation:").skip(1) {
-            let first = decl.trim_start().split([' ', ';', '}', ',', '!']).next().unwrap();
-            assert!(first == "none" || defined.contains(&first), "unknown keyframes '{first}'");
+            let first = decl
+                .trim_start()
+                .split([' ', ';', '}', ',', '!'])
+                .next()
+                .unwrap();
+            assert!(
+                first == "none" || defined.contains(&first),
+                "unknown keyframes '{first}'"
+            );
         }
         // the reduced-motion block turns animation and transition off for everything
-        let rm = css.split("prefers-reduced-motion:reduce").nth(1).expect("reduced-motion block");
-        assert!(rm.contains("animation:none!important") && rm.contains("transition:none!important"));
+        let rm = css
+            .split("prefers-reduced-motion:reduce")
+            .nth(1)
+            .expect("reduced-motion block");
+        assert!(
+            rm.contains("animation:none!important") && rm.contains("transition:none!important")
+        );
         // design rule: no blurred or offset shadows. Bars are drawn with an `inset` hard edge (blur 0), never a fade.
         assert!(!css.contains("text-shadow") && !css.contains("blur("));
         for decl in css.split("box-shadow:").skip(1) {
             let v = decl.split([';', '}']).next().unwrap();
-            assert!(v.trim_start().starts_with("inset") && v.contains(" 0 0 "), "box-shadow must be a hard inset bar: {v}");
+            assert!(
+                v.trim_start().starts_with("inset") && v.contains(" 0 0 "),
+                "box-shadow must be a hard inset bar: {v}"
+            );
         }
         // keyframes only move transform / opacity / clip-path
         for kf in css.split("@keyframes ").skip(1) {
             let body = kf.lines().next().unwrap();
             for prop in ["width", "height", "top:", "left:", "margin", "padding"] {
-                assert!(!body.contains(prop), "keyframes must not animate {prop}: {body}");
+                assert!(
+                    !body.contains(prop),
+                    "keyframes must not animate {prop}: {body}"
+                );
             }
         }
-        let long: Vec<&str> = css.lines().filter(|l| l.contains("animation:") && (l.contains(" 1.2s") || l.contains(" 1s") || l.contains(" 2s"))).collect();
+        let long: Vec<&str> = css
+            .lines()
+            .filter(|l| {
+                l.contains("animation:")
+                    && (l.contains(" 1.2s") || l.contains(" 1s") || l.contains(" 2s"))
+            })
+            .collect();
         assert!(long.len() == 1 && long[0].contains("pulse"), "{long:?}");
         // no rule draws a rectangular outline round buttons, bubbles, bands or fields; separation is tone or a single divider
-        assert!(!css.contains("border:1px solid") && !css.contains("border:2px solid var(--line)"), "no outlines");
+        assert!(
+            !css.contains("border:1px solid") && !css.contains("border:2px solid var(--line)"),
+            "no outlines"
+        );
         assert!(css.contains(".screen{display:contents}"));
     }
 
@@ -2930,22 +5401,68 @@ pub mod tests {
             h
         };
         let h = hosted(None);
-        assert!(h.contains("id=\"remove-room\"") && h.contains(">Delete room<") && !h.contains("id=\"remove-box\""), "a quiet link, no confirmation yet");
-        let mut f = RemoveForm { room_id: "pp-a-1".into(), name: "Alpha <b>".into(), members: 6, messages: 40, armed: true, cards_running: 1, sends_on: true, typed: String::new(), busy: false, error: None };
+        assert!(
+            h.contains("id=\"remove-room\"")
+                && h.contains(">Delete room<")
+                && !h.contains("id=\"remove-box\""),
+            "a quiet link, no confirmation yet"
+        );
+        let mut f = RemoveForm {
+            room_id: "pp-a-1".into(),
+            name: "Alpha <b>".into(),
+            members: 6,
+            messages: 40,
+            armed: true,
+            cards_running: 1,
+            sends_on: true,
+            typed: String::new(),
+            busy: false,
+            error: None,
+        };
         let h = hosted(Some(f.clone()));
-        assert!(h.contains("id=\"remove-box\"") && h.contains("6 members") && h.contains("can&#39;t be undone") || h.contains("can't be undone"), "{h}");
+        assert!(
+            h.contains("id=\"remove-box\"")
+                && h.contains("6 members")
+                && h.contains("can&#39;t be undone")
+                || h.contains("can't be undone"),
+            "{h}"
+        );
         assert!(h.contains("Autopilot is on") && h.contains("1 task is still running"));
-        assert!(!h.contains("id=\"remove-confirm\""), "the confirm button is not drawn until the name is typed");
+        assert!(
+            !h.contains("id=\"remove-confirm\""),
+            "the confirm button is not drawn until the name is typed"
+        );
         assert!(!h.contains("Alpha <b>"), "the room name is escaped");
         f.typed = "Alpha <b>".into();
-        assert!(hosted(Some(f.clone())).contains("id=\"remove-confirm\""), "drawn once the exact name is typed");
+        assert!(
+            hosted(Some(f.clone())).contains("id=\"remove-confirm\""),
+            "drawn once the exact name is typed"
+        );
         f.busy = true;
-        assert!(!hosted(Some(f.clone())).contains("id=\"remove-confirm\"") && hosted(Some(f.clone())).contains("Deleting…"));
+        assert!(
+            !hosted(Some(f.clone())).contains("id=\"remove-confirm\"")
+                && hosted(Some(f.clone())).contains("Deleting…")
+        );
         f.busy = false;
         f.error = Some("Could not delete the room. Technical: Hermes refused".into());
         assert!(hosted(Some(f)).contains("id=\"remove-error\""));
         // a read-only Desktop copy never offers it
-        let h = render_all_o(Rail::Ready(groups()), Some("mirror:id:z"), Pane::Ready { lines: lines.clone(), omitted: Some(5) }, None, None, None, HashMap::new(), None, vec![], false, None);
+        let h = render_all_o(
+            Rail::Ready(groups()),
+            Some("mirror:id:z"),
+            Pane::Ready {
+                lines: lines.clone(),
+                omitted: Some(5),
+            },
+            None,
+            None,
+            None,
+            HashMap::new(),
+            None,
+            vec![],
+            false,
+            None,
+        );
         assert!(!h.contains("remove-room"));
     }
 }
@@ -2953,33 +5470,63 @@ pub mod tests {
 #[cfg(test)]
 mod dump {
     use super::tests::render;
-    use pp_contracts::GroupSource;
     use super::*;
+    use pp_contracts::GroupSource;
 
     /// PP_DUMP_HTML=/path/file.html cargo test -p pp-app dump_demo -- --ignored  (visual check only)
     #[test]
     #[ignore]
     fn dump_demo() {
-        let Ok(path) = std::env::var("PP_DUMP_HTML") else { return };
+        let Ok(path) = std::env::var("PP_DUMP_HTML") else {
+            return;
+        };
         let g = vec![
-            GroupSummary { key: "hosted:a".into(), name: "Alpha council".into(), source: GroupSource::Hosted, members: 4, omitted: None },
-            GroupSummary { key: "mirror:z".into(), name: "Desktop room".into(), source: GroupSource::DesktopMirror, members: 3, omitted: Some(42) },
+            GroupSummary {
+                key: "hosted:a".into(),
+                name: "Alpha council".into(),
+                source: GroupSource::Hosted,
+                members: 4,
+                omitted: None,
+            },
+            GroupSummary {
+                key: "mirror:z".into(),
+                name: "Desktop room".into(),
+                source: GroupSource::DesktopMirror,
+                members: 3,
+                omitted: Some(42),
+            },
         ];
-        let l = |a: &str, u: bool, t: &str, m: f64| Line { id: a.into(), author: a.into(), is_user: u, text: t.into(), at: 1.7e9 + m };
+        let l = |a: &str, u: bool, t: &str, m: f64| Line {
+            id: a.into(),
+            author: a.into(),
+            is_user: u,
+            text: t.into(),
+            at: 1.7e9 + m,
+        };
         let lines = vec![
             l("You", true, "Please review the **plan** and list risks.", 0.0),
             l("snape", false, "Three risks:\n\n1. token handling\n2. `orphan` processes\n3. [docs](https://example.com)\n\n```rust\nfn main() {}\n```", 90.0),
             l("evil", false, "<script>alert(1)</script> [x](javascript:alert(1))", 120.0),
         ];
-        std::fs::write(path, render(Rail::Ready(g), Some("mirror:z"), Pane::Ready { lines, omitted: Some(42) })).unwrap();
+        std::fs::write(
+            path,
+            render(
+                Rail::Ready(g),
+                Some("mirror:z"),
+                Pane::Ready {
+                    lines,
+                    omitted: Some(42),
+                },
+            ),
+        )
+        .unwrap();
     }
-
 }
 
 #[cfg(test)]
 mod perf {
-    use pp_contracts::GroupSource;
     use super::*;
+    use pp_contracts::GroupSource;
 
     /// Spike S3: a 2,000-message markdown transcript must build its full VDOM→HTML quickly even in a debug build.
     #[test]
@@ -2994,17 +5541,57 @@ mod perf {
             })
             .collect();
         let t = std::time::Instant::now();
-        let groups = vec![GroupSummary { key: "mirror:a".into(), name: "A".into(), source: GroupSource::DesktopMirror, members: 2, omitted: None }];
+        let groups = vec![GroupSummary {
+            key: "mirror:a".into(),
+            name: "A".into(),
+            source: GroupSource::DesktopMirror,
+            members: 2,
+            omitted: None,
+        }];
         // the usual view draws only the newest few; the worst case is the owner asking for all of them
-        let few = super::tests::render_all_o(Rail::Ready(groups.clone()), Some("mirror:a"), Pane::Ready { lines: lines.clone(), omitted: None }, None, None, None, HashMap::new(), None, vec![], true, None);
-        assert_eq!(few.matches("class=\"msg\"").count() + few.matches("class=\"msg you\"").count(), PAGE);
+        let few = super::tests::render_all_o(
+            Rail::Ready(groups.clone()),
+            Some("mirror:a"),
+            Pane::Ready {
+                lines: lines.clone(),
+                omitted: None,
+            },
+            None,
+            None,
+            None,
+            HashMap::new(),
+            None,
+            vec![],
+            true,
+            None,
+        );
+        assert_eq!(
+            few.matches("class=\"msg\"").count() + few.matches("class=\"msg you\"").count(),
+            PAGE
+        );
         super::tests::set_shown(2000);
-        let h = super::tests::render_all_o(Rail::Ready(groups), Some("mirror:a"), Pane::Ready { lines, omitted: None }, None, None, None, HashMap::new(), None, vec![], true, None);
+        let h = super::tests::render_all_o(
+            Rail::Ready(groups),
+            Some("mirror:a"),
+            Pane::Ready {
+                lines,
+                omitted: None,
+            },
+            None,
+            None,
+            None,
+            HashMap::new(),
+            None,
+            vec![],
+            true,
+            None,
+        );
         super::tests::set_shown(0);
         let dt = t.elapsed();
         eprintln!("2000 msgs -> {} KiB html in {:?}", h.len() / 1024, dt);
-        assert!(h.matches("class=\"msg\"").count() + h.matches("class=\"msg you\"").count() == 2000);
+        assert!(
+            h.matches("class=\"msg\"").count() + h.matches("class=\"msg you\"").count() == 2000
+        );
         assert!(dt < std::time::Duration::from_secs(3), "too slow: {dt:?}");
     }
-
 }

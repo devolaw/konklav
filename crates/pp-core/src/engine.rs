@@ -14,7 +14,8 @@ use crate::catchup::{CatchUpAcc, CatchUpRead};
 use crate::done::{evaluate_chair_done, latest_genuine_human, DoneVerdict};
 use crate::model::*;
 use crate::root::{
-    build_root_text, continuation_question, latest_chair_ref, LinkedTask, RequestFact, RoomRef, RootFacts, StuckFact,
+    build_root_text, continuation_question, latest_chair_ref, LinkedTask, RequestFact, RoomRef,
+    RootFacts, StuckFact,
 };
 use crate::store::Store;
 use pp_contracts::{BoardEventRow, BoardTaskRow, DriverStatus, RoomEvent};
@@ -64,8 +65,13 @@ pub struct DecideCtx<'a> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decision {
     /// No append. `reason == None` means "nothing to do yet" (idle / native work running).
-    Hold { reason: Option<HoldReason> },
-    ChairDone { seq: i64, event_id: String },
+    Hold {
+        reason: Option<HoldReason>,
+    },
+    ChairDone {
+        seq: i64,
+        event_id: String,
+    },
     /// Append this intent through the room port, then call `resolve_send`.
     Send(RootIntent),
 }
@@ -81,7 +87,10 @@ impl Decision {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SendResult {
-    Accepted { native_event_id: String, seq: i64 },
+    Accepted {
+        native_event_id: String,
+        seq: i64,
+    },
     /// Refused before any RPC (live sends gated): nothing was sent.
     Disabled,
     /// An RPC was attempted and the reply is uncertain.
@@ -109,11 +118,16 @@ pub struct LaterLog {
 /// Result of [`Engine::adopt_task`] (the runner adds the read failures).
 #[derive(Debug, Clone, PartialEq)]
 pub enum AdoptOutcome {
-    Adopted { delivers_result: bool },
+    Adopted {
+        delivers_result: bool,
+    },
     AlreadyTracked,
     NotArmed,
     NoBoard,
-    WrongBoard { card_board: String, goal_board: String },
+    WrongBoard {
+        card_board: String,
+        goal_board: String,
+    },
 }
 
 pub struct Engine<C: Clock> {
@@ -128,7 +142,10 @@ pub struct Engine<C: Clock> {
 }
 
 fn text_of(e: &RoomEvent) -> Option<String> {
-    e.payload.get("text").and_then(Value::as_str).map(str::to_string)
+    e.payload
+        .get("text")
+        .and_then(Value::as_str)
+        .map(str::to_string)
 }
 
 fn disarm_name(r: Option<DisarmReason>) -> &'static str {
@@ -142,7 +159,14 @@ fn disarm_name(r: Option<DisarmReason>) -> &'static str {
 
 impl<C: Clock> Engine<C> {
     pub fn new(store: Store, clock: C) -> Self {
-        Self { store, clock, windows: HashMap::new(), attention: vec![], ask_convention: true, briefing_convention: true }
+        Self {
+            store,
+            clock,
+            windows: HashMap::new(),
+            attention: vec![],
+            ask_convention: true,
+            briefing_convention: true,
+        }
     }
 
     pub fn clock(&self) -> &C {
@@ -158,7 +182,10 @@ impl<C: Clock> Engine<C> {
     }
 
     pub fn window(&self, b: &Binding) -> &[RoomEvent] {
-        self.windows.get(&b.lineage()).map(Vec::as_slice).unwrap_or(&[])
+        self.windows
+            .get(&b.lineage())
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
     }
 
     pub fn push_attention(&mut self, kind: &str, reason: &str) {
@@ -167,7 +194,11 @@ impl<C: Clock> Engine<C> {
 
     fn attend(&mut self, kind: &str, reason: String) {
         let at = self.clock.now_ms();
-        self.attention.push(Attention { kind: kind.into(), reason, at });
+        self.attention.push(Attention {
+            kind: kind.into(),
+            reason,
+            at,
+        });
     }
 
     fn update(&mut self, b: &Binding, f: impl FnOnce(&mut BridgeRecord)) -> bool {
@@ -207,7 +238,9 @@ impl<C: Clock> Engine<C> {
     /// Rebuild the event cache after a restart from events already covered by the persisted cursor.
     /// Does NOT run the reducer: those events were ingested before the restart.
     pub fn hydrate_window(&mut self, b: &Binding, events: &[RoomEvent]) {
-        let Some(cursor) = self.store.record(b).map(|r| r.room_cursor) else { return };
+        let Some(cursor) = self.store.record(b).map(|r| r.room_cursor) else {
+            return;
+        };
         let covered: Vec<RoomEvent> = events.iter().filter(|e| e.seq <= cursor).cloned().collect();
         self.absorb(b, &covered);
     }
@@ -216,8 +249,14 @@ impl<C: Clock> Engine<C> {
     /// out of the cache), so the persisted high-water mark is the floor — otherwise the trigger key
     /// would change across a restart and mint a duplicate root.
     fn latest_human_effective(rec: &BridgeRecord, events: &[RoomEvent]) -> i64 {
-        let issued: HashSet<&str> = rec.issued_native_event_ids.iter().map(String::as_str).collect();
-        latest_genuine_human(events, |id| issued.contains(id)).0.max(rec.latest_human_seq)
+        let issued: HashSet<&str> = rec
+            .issued_native_event_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+        latest_genuine_human(events, |id| issued.contains(id))
+            .0
+            .max(rec.latest_human_seq)
     }
 
     /// Drop the event cache for a lineage (rooms number seq independently; never mix them).
@@ -229,7 +268,11 @@ impl<C: Clock> Engine<C> {
 
     pub fn catchup_acc(&self, b: &Binding) -> Option<CatchUpAcc> {
         let r = self.store.record(b)?;
-        Some(CatchUpAcc::new(&b.room_id, r.room_cursor, r.room_authority.clone()))
+        Some(CatchUpAcc::new(
+            &b.room_id,
+            r.room_cursor,
+            r.room_authority.clone(),
+        ))
     }
 
     /// Fold a finished read into the record + window. `None` when the record no longer exists.
@@ -244,8 +287,15 @@ impl<C: Clock> Engine<C> {
             r.room_cursor = cursor;
             r.room_authority = authority;
             if !complete {
-                r.last_error = Some("catching_up: room log only PARTIALLY reconciled — the tail was not reached".into());
-            } else if r.last_error.as_deref().is_some_and(|e| e.starts_with("catching_up:")) {
+                r.last_error = Some(
+                    "catching_up: room log only PARTIALLY reconciled — the tail was not reached"
+                        .into(),
+                );
+            } else if r
+                .last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("catching_up:"))
+            {
                 r.last_error = None;
             }
             for ev in &read.events {
@@ -263,14 +313,18 @@ impl<C: Clock> Engine<C> {
                             if !t.followup_event_ids.contains(&ev.event_id) {
                                 t.followup_event_ids.push(ev.event_id.clone());
                                 if let Some(text) = text_of(ev) {
-                                    t.followup_texts.push(TargetTextRef { seq: ev_seq, event_id: ev.event_id.clone(), text });
+                                    t.followup_texts.push(TargetTextRef {
+                                        seq: ev_seq,
+                                        event_id: ev.event_id.clone(),
+                                        text,
+                                    });
                                 }
                             }
                         }
                     }
                     if hit {
                         r.no_change_wait = None; // new human input clears the wait
-                        // stop_hold is NOT cleared here: only exact native outcome reconciliation releases it.
+                                                 // stop_hold is NOT cleared here: only exact native outcome reconciliation releases it.
                     }
                 }
                 if ev.kind == "room.stop_requested" && ev.seq > r.latest_stop_seq {
@@ -279,21 +333,37 @@ impl<C: Clock> Engine<C> {
                     r.disarm_reason = Some(DisarmReason::UserStop); // externally used native Stop also disarms
                 }
                 if ev.kind == "room.activity" {
-                    let status = ev.payload.get("status").and_then(Value::as_str).unwrap_or("");
+                    let status = ev
+                        .payload
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("");
                     let st = match status {
                         "settled" => Some(EpisodeStatus::Settled),
                         "bounded" => Some(EpisodeStatus::Bounded),
                         _ => None,
                     };
                     if let Some(st) = st {
-                        let disc = ev.payload.get("discussion_event_id").and_then(Value::as_str);
+                        let disc = ev
+                            .payload
+                            .get("discussion_event_id")
+                            .and_then(Value::as_str);
                         let had = win.iter().any(|m| {
                             m.kind == "message.member"
-                                && m.payload.get("discussion_event_id").and_then(Value::as_str) == disc
+                                && m.payload.get("discussion_event_id").and_then(Value::as_str)
+                                    == disc
                         });
                         // The end of the Chair's one-off briefing is not the council's boundary: it must not trigger a round.
-                        let app_request = disc.is_some_and(|d| win.iter().any(|m| m.event_id == d && crate::done::is_app_request(m)));
-                        if !app_request && !r.pending_terminals.iter().any(|t| t.event_id == ev.event_id) {
+                        let app_request = disc.is_some_and(|d| {
+                            win.iter()
+                                .any(|m| m.event_id == d && crate::done::is_app_request(m))
+                        });
+                        if !app_request
+                            && !r
+                                .pending_terminals
+                                .iter()
+                                .any(|t| t.event_id == ev.event_id)
+                        {
                             r.pending_terminals.push(PendingTerminal {
                                 seq: ev.seq,
                                 event_id: ev.event_id.clone(),
@@ -318,21 +388,30 @@ impl<C: Clock> Engine<C> {
     pub fn note_catchup_error(&mut self, b: &Binding, err: &str) {
         let cursor = self.store.record(b).map(|r| r.room_cursor).unwrap_or(0);
         self.update(b, |r| r.last_error = Some(err.to_string()));
-        self.attend("source_error", format!("Room catch-up failed: {err}. Automatic appends are held (cursor {cursor})."));
+        self.attend(
+            "source_error",
+            format!("Room catch-up failed: {err}. Automatic appends are held (cursor {cursor})."),
+        );
     }
 
     // ───────────────────────── board ─────────────────────────
 
     /// Task ids the reducer will need to classify this page (prefetch set).
     pub fn board_tasks_needed(&self, b: &Binding, events: &[BoardEventRow]) -> Vec<String> {
-        let Some(rec) = self.store.record(b) else { return vec![] };
+        let Some(rec) = self.store.record(b) else {
+            return vec![];
+        };
         let mut out: Vec<String> = vec![];
         for ev in events {
             if !is_wake_kind(&ev.kind) {
                 continue;
             }
             let enrolled = rec.enrolled_task_ids.contains(&ev.task_id);
-            let from = rec.enrolled_from.as_ref().and_then(|m| m.get(&ev.task_id)).copied();
+            let from = rec
+                .enrolled_from
+                .as_ref()
+                .and_then(|m| m.get(&ev.task_id))
+                .copied();
             if enrolled && from.is_some_and(|f| ev.id < f) {
                 continue;
             }
@@ -363,17 +442,29 @@ impl<C: Clock> Engine<C> {
                 continue;
             }
             let enrolled = rec.enrolled_task_ids.contains(&ev.task_id);
-            let from = rec.enrolled_from.as_ref().and_then(|m| m.get(&ev.task_id)).copied();
+            let from = rec
+                .enrolled_from
+                .as_ref()
+                .and_then(|m| m.get(&ev.task_id))
+                .copied();
             // Results older than the task's first eligible event are history, not fresh results.
             if enrolled && from.is_some_and(|f| ev.id < f) {
                 cursor = ev.id;
                 continue;
             }
             let task = match tasks.get(&ev.task_id).unwrap_or(&TaskLookup::Unavailable) {
-                TaskLookup::Unavailable => return Err(format!("Task {} unreadable — event {} retained before cursor", ev.task_id, ev.id)),
+                TaskLookup::Unavailable => {
+                    return Err(format!(
+                        "Task {} unreadable — event {} retained before cursor",
+                        ev.task_id, ev.id
+                    ))
+                }
                 TaskLookup::Missing => {
                     if enrolled {
-                        return Err(format!("Enrolled task {} missing — event {} retained before cursor", ev.task_id, ev.id));
+                        return Err(format!(
+                            "Enrolled task {} missing — event {} retained before cursor",
+                            ev.task_id, ev.id
+                        ));
                     }
                     cursor = ev.id;
                     continue;
@@ -429,7 +520,13 @@ impl<C: Clock> Engine<C> {
     // ───────────────────────── arm / pause / stop ─────────────────────────
 
     /// Step 1 of Arm (no IO): validate the target and make sure a record exists to catch up on.
-    pub fn arm_start(&mut self, b: &Binding, chair: &str, board: &str, target: Option<&RoomEvent>) -> ArmStart {
+    pub fn arm_start(
+        &mut self,
+        b: &Binding,
+        chair: &str,
+        board: &str,
+        target: Option<&RoomEvent>,
+    ) -> ArmStart {
         if let Some(t) = target {
             let issued = self
                 .store
@@ -451,7 +548,10 @@ impl<C: Clock> Engine<C> {
                         r.last_error = Some("invalid_target: Selected target is not a genuine human message; existing binding kept.".into())
                     });
                 }
-                return ArmStart::Refused(ArmOutcome { ok: false, hold: Some(HoldReason::InvalidTarget) });
+                return ArmStart::Refused(ArmOutcome {
+                    ok: false,
+                    hold: Some(HoldReason::InvalidTarget),
+                });
             }
         }
         let is_new = self.store.record(b).is_none();
@@ -472,10 +572,18 @@ impl<C: Clock> Engine<C> {
     pub fn arm_hold(&mut self, b: &Binding, reason: HoldReason, detail: &str) -> ArmOutcome {
         if self.store.record(b).is_none() {
             self.attend("source_error", "Arm aborted: the bridge record for this group no longer exists. Nothing was armed.".into());
-            return ArmOutcome { ok: false, hold: Some(HoldReason::ArmAborted) };
+            return ArmOutcome {
+                ok: false,
+                hold: Some(HoldReason::ArmAborted),
+            };
         }
-        self.update(b, |r| r.last_error = Some(format!("{}: {detail}", reason.as_str())));
-        ArmOutcome { ok: false, hold: Some(reason) }
+        self.update(b, |r| {
+            r.last_error = Some(format!("{}: {detail}", reason.as_str()))
+        });
+        ArmOutcome {
+            ok: false,
+            hold: Some(reason),
+        }
     }
 
     /// Final step of Arm. Preconditions checked by the caller: catch-up COMPLETE; when a target is
@@ -490,14 +598,24 @@ impl<C: Clock> Engine<C> {
         later: Option<&LaterLog>,
     ) -> ArmOutcome {
         if !catchup.complete {
-            return self.arm_hold(b, HoldReason::CatchingUp, "Room log only partially reconciled — arming requires the tail.");
+            return self.arm_hold(
+                b,
+                HoldReason::CatchingUp,
+                "Room log only partially reconciled — arming requires the tail.",
+            );
         }
         if target.is_some() && !later.is_some_and(|l| l.complete) {
             return self.arm_hold(b, HoldReason::CatchingUp, "Group log re-read for the selected target stopped before the tail (partial) — arming requires the whole log.");
         }
         let Some(rec) = self.store.record(b) else {
-            self.attend("source_error", "Arm aborted mid-flight: the bridge record vanished. Nothing was armed.".into());
-            return ArmOutcome { ok: false, hold: Some(HoldReason::ArmAborted) };
+            self.attend(
+                "source_error",
+                "Arm aborted mid-flight: the bridge record vanished. Nothing was armed.".into(),
+            );
+            return ArmOutcome {
+                ok: false,
+                hold: Some(HoldReason::ArmAborted),
+            };
         };
         let issued: HashSet<String> = rec.issued_native_event_ids.iter().cloned().collect();
 
@@ -508,7 +626,11 @@ impl<C: Clock> Engine<C> {
             let mut fu_texts: Vec<TargetTextRef> = vec![];
             let mut max_seq = t.seq;
             for ev in &l.events {
-                if ev.seq <= t.seq || ev.kind != "message.user" || issued.contains(&ev.event_id) || crate::done::is_app_request(ev) {
+                if ev.seq <= t.seq
+                    || ev.kind != "message.user"
+                    || issued.contains(&ev.event_id)
+                    || crate::done::is_app_request(ev)
+                {
                     continue;
                 }
                 if fu_ids.contains(&ev.event_id) {
@@ -516,7 +638,11 @@ impl<C: Clock> Engine<C> {
                 }
                 fu_ids.push(ev.event_id.clone());
                 if let Some(text) = text_of(ev) {
-                    fu_texts.push(TargetTextRef { seq: ev.seq, event_id: ev.event_id.clone(), text });
+                    fu_texts.push(TargetTextRef {
+                        seq: ev.seq,
+                        event_id: ev.event_id.clone(),
+                        text,
+                    });
                 }
                 max_seq = max_seq.max(ev.seq);
             }
@@ -558,7 +684,10 @@ impl<C: Clock> Engine<C> {
         if let Some(l) = later {
             self.absorb(b, &l.events);
         }
-        ArmOutcome { ok: true, hold: None }
+        ArmOutcome {
+            ok: true,
+            hold: None,
+        }
     }
 
     /// "Pause continuation" disarms bridge appends ONLY; native discussion and work are untouched.
@@ -586,7 +715,8 @@ impl<C: Clock> Engine<C> {
             }
         });
         if let Some(cid) = superseded {
-            self.store.update_intent(b, &cid, |i| i.outcome = RootOutcome::Superseded);
+            self.store
+                .update_intent(b, &cid, |i| i.outcome = RootOutcome::Superseded);
         }
         ok
     }
@@ -598,14 +728,19 @@ impl<C: Clock> Engine<C> {
 
     /// Accepted continuation roots for the record's current goal.
     pub fn rounds_used(&self, b: &Binding) -> usize {
-        let Some(rec) = self.store.record(b) else { return 0 };
+        let Some(rec) = self.store.record(b) else {
+            return 0;
+        };
         self.store.accepted_roots_for_goal(&rec.goal_id)
     }
 
     /// Members whose newest turns failed (read from the cached room log; empty when nothing is wrong).
     pub fn member_health(&self, b: &Binding) -> Vec<crate::health::MemberHealth> {
         let ack = self.store.record(b).map_or(0, |r| r.trouble_ack_seq);
-        self.windows.get(&b.lineage()).map(|w| crate::health::member_health(w, ack)).unwrap_or_default()
+        self.windows
+            .get(&b.lineage())
+            .map(|w| crate::health::member_health(w, ack))
+            .unwrap_or_default()
     }
 
     fn blocking_trouble(&self, b: &Binding) -> Option<crate::health::MemberHealth> {
@@ -615,10 +750,17 @@ impl<C: Clock> Engine<C> {
 
     /// Owner pressed Resume: failures up to now no longer hold the rounds (one new failure of the same kind will hold them again).
     pub fn resume_members(&mut self, b: &Binding) {
-        let latest = self.windows.get(&b.lineage()).and_then(|w| w.iter().map(|e| e.seq).max()).unwrap_or(0);
+        let latest = self
+            .windows
+            .get(&b.lineage())
+            .and_then(|w| w.iter().map(|e| e.seq).max())
+            .unwrap_or(0);
         self.update(b, |r| {
             r.trouble_ack_seq = r.trouble_ack_seq.max(latest).max(1);
-            if r.last_error.as_deref().is_some_and(|e| e.starts_with("member_trouble:")) {
+            if r.last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("member_trouble:"))
+            {
                 r.last_error = None;
             }
         });
@@ -628,7 +770,10 @@ impl<C: Clock> Engine<C> {
     pub fn grant_rounds(&mut self, b: &Binding, n: u32) {
         self.update(b, |r| {
             r.rounds_granted = Some(r.rounds_granted.unwrap_or(0).saturating_add(n));
-            if r.last_error.as_deref().is_some_and(|e| e.starts_with("round_limit:")) {
+            if r.last_error
+                .as_deref()
+                .is_some_and(|e| e.starts_with("round_limit:"))
+            {
                 r.last_error = None;
             }
         });
@@ -636,16 +781,39 @@ impl<C: Clock> Engine<C> {
 
     /// A turn Hermes set aside (`turn.deferred` / `turn.indeterminate`) is moot once the same member has spoken or settled a later turn: the council went on
     /// without it. Carry on without it automatically so the owner is never asked about a turn that no longer matters. Returns the ids skipped.
-    pub fn skip_superseded_native(&mut self, b: &Binding, pending: &[(String, String)], events: &[RoomEvent]) -> Vec<String> {
+    pub fn skip_superseded_native(
+        &mut self,
+        b: &Binding,
+        pending: &[(String, String)],
+        events: &[RoomEvent],
+    ) -> Vec<String> {
         let mut skipped = vec![];
         for (kind, task_id) in pending {
-            if kind != "retry" || self.store.record(b).is_some_and(|r| r.ignored_native_tasks.contains(task_id)) {
+            if kind != "retry"
+                || self
+                    .store
+                    .record(b)
+                    .is_some_and(|r| r.ignored_native_tasks.contains(task_id))
+            {
                 continue;
             }
-            let Some(d) = events.iter().rfind(|e| (e.kind == "turn.deferred" || e.kind == "turn.indeterminate") && e.payload.get("task_id").and_then(Value::as_str) == Some(task_id.as_str())) else { continue };
-            let Some(member) = d.payload.get("member_id").and_then(Value::as_str) else { continue };
+            let Some(d) = events.iter().rfind(|e| {
+                (e.kind == "turn.deferred" || e.kind == "turn.indeterminate")
+                    && e.payload.get("task_id").and_then(Value::as_str) == Some(task_id.as_str())
+            }) else {
+                continue;
+            };
+            let Some(member) = d.payload.get("member_id").and_then(Value::as_str) else {
+                continue;
+            };
             let spoke_since = events.iter().any(|e| {
-                e.seq > d.seq && (e.kind == "message.member" || e.kind == "turn.settled") && e.payload.get("member_id").and_then(Value::as_str).or(Some(e.actor.id.as_str())) == Some(member)
+                e.seq > d.seq
+                    && (e.kind == "message.member" || e.kind == "turn.settled")
+                    && e.payload
+                        .get("member_id")
+                        .and_then(Value::as_str)
+                        .or(Some(e.actor.id.as_str()))
+                        == Some(member)
             });
             if spoke_since {
                 let id = task_id.clone();
@@ -691,8 +859,14 @@ impl<C: Clock> Engine<C> {
         self.clock.now_ms() as f64 / 1000.0
     }
 
-    pub fn stuck_view(&self, b: &Binding, tasks: &[(String, Option<BoardTaskRow>)]) -> Vec<(crate::stuck::StuckCard, bool)> {
-        let Some(rec) = self.store.record(b) else { return vec![] };
+    pub fn stuck_view(
+        &self,
+        b: &Binding,
+        tasks: &[(String, Option<BoardTaskRow>)],
+    ) -> Vec<(crate::stuck::StuckCard, bool)> {
+        let Some(rec) = self.store.record(b) else {
+            return vec![];
+        };
         let now = self.clock.now_ms() as f64 / 1000.0;
         tasks
             .iter()
@@ -707,8 +881,15 @@ impl<C: Clock> Engine<C> {
 
     /// Owner adopts a card by id (it has no link line). `task` and `last_event` were READ from the board by the caller;
     /// nothing is ever written to the card. An already-finished card delivers its result to the council once.
-    pub fn adopt_task(&mut self, b: &Binding, task: &BoardTaskRow, last_event: Option<&BoardEventRow>) -> AdoptOutcome {
-        let Some(rec) = self.store.record(b).cloned() else { return AdoptOutcome::NotArmed };
+    pub fn adopt_task(
+        &mut self,
+        b: &Binding,
+        task: &BoardTaskRow,
+        last_event: Option<&BoardEventRow>,
+    ) -> AdoptOutcome {
+        let Some(rec) = self.store.record(b).cloned() else {
+            return AdoptOutcome::NotArmed;
+        };
         if !rec.armed {
             return AdoptOutcome::NotArmed;
         }
@@ -716,18 +897,23 @@ impl<C: Clock> Engine<C> {
             return AdoptOutcome::NoBoard;
         }
         if task.board != rec.board {
-            return AdoptOutcome::WrongBoard { card_board: task.board.clone(), goal_board: rec.board };
+            return AdoptOutcome::WrongBoard {
+                card_board: task.board.clone(),
+                goal_board: rec.board,
+            };
         }
         if rec.enrolled_task_ids.contains(&task.id) {
             return AdoptOutcome::AlreadyTracked;
         }
-        let pending = last_event.filter(|e| is_wake_kind(&e.kind) && e.task_id == task.id).map(|e| PendingBoardEvent {
-            id: e.id,
-            task_id: e.task_id.clone(),
-            run_id: e.run_id,
-            kind: e.kind.clone(),
-            created_at: e.created_at,
-        });
+        let pending = last_event
+            .filter(|e| is_wake_kind(&e.kind) && e.task_id == task.id)
+            .map(|e| PendingBoardEvent {
+                id: e.id,
+                task_id: e.task_id.clone(),
+                run_id: e.run_id,
+                kind: e.kind.clone(),
+                created_at: e.created_at,
+            });
         let delivers = pending.is_some();
         let id = task.id.clone();
         self.update(b, |r| {
@@ -735,14 +921,18 @@ impl<C: Clock> Engine<C> {
             r.enrolled_task_ids.push(id.clone());
             if let Some(p) = pending {
                 // events at or before this id are already history for this card; later ones are fresh
-                r.enrolled_from.get_or_insert_with(BTreeMap::new).insert(id.clone(), p.id);
+                r.enrolled_from
+                    .get_or_insert_with(BTreeMap::new)
+                    .insert(id.clone(), p.id);
                 if !r.pending_board_events.iter().any(|x| x.id == p.id) {
                     r.pending_board_events.push(p);
                 }
                 r.no_change_wait = None;
             }
         });
-        AdoptOutcome::Adopted { delivers_result: delivers }
+        AdoptOutcome::Adopted {
+            delivers_result: delivers,
+        }
     }
 
     pub fn enroll_tasks(&mut self, b: &Binding, ids: &[String]) {
@@ -760,16 +950,27 @@ impl<C: Clock> Engine<C> {
     /// A bridge root ingested as "human" before it was recorded as issued (lost-reply path) would
     /// inflate `latest_human_seq`. Recompute from the window (+ the bound target) when it did.
     fn unpollute_human_seq(&mut self, b: &Binding, root_seq: i64) {
-        let Some(rec) = self.store.record(b) else { return };
+        let Some(rec) = self.store.record(b) else {
+            return;
+        };
         if rec.latest_human_seq != root_seq {
             return;
         }
-        let issued: HashSet<&str> = rec.issued_native_event_ids.iter().map(String::as_str).collect();
+        let issued: HashSet<&str> = rec
+            .issued_native_event_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
         let from_window = latest_genuine_human(self.window(b), |id| issued.contains(id)).0;
         let from_target = rec
             .target
             .as_ref()
-            .map(|t| t.followup_texts.iter().map(|f| f.seq).fold(t.original_seq, i64::max))
+            .map(|t| {
+                t.followup_texts
+                    .iter()
+                    .map(|f| f.seq)
+                    .fold(t.original_seq, i64::max)
+            })
             .unwrap_or(0);
         let fixed = from_window.max(from_target);
         self.update(b, |r| r.latest_human_seq = fixed);
@@ -787,20 +988,36 @@ impl<C: Clock> Engine<C> {
     /// The reconcile→decide step. All sources have already been read into `ctx`.
     pub fn decide(&mut self, b: &Binding, ctx: &DecideCtx<'_>) -> Decision {
         let Some(rec) = self.store.record(b).cloned() else {
-            return Decision::Hold { reason: Some(HoldReason::Disarmed) };
+            return Decision::Hold {
+                reason: Some(HoldReason::Disarmed),
+            };
         };
         // 0. Disarmed / stop hold
         if !rec.armed {
-            return self.hold(b, Some(HoldReason::Disarmed), disarm_name(rec.disarm_reason));
+            return self.hold(
+                b,
+                Some(HoldReason::Disarmed),
+                disarm_name(rec.disarm_reason),
+            );
         }
         if rec.stop_hold {
-            return self.hold(b, Some(HoldReason::StopHold), "Native Stop outcome not yet reconciled; no new root an old stop might cancel.");
+            return self.hold(
+                b,
+                Some(HoldReason::StopHold),
+                "Native Stop outcome not yet reconciled; no new root an old stop might cancel.",
+            );
         }
 
         // 1. At most ONE outstanding root.
         if let Some(o) = rec.outstanding_root.clone() {
             match o.outcome {
-                RootOutcome::Pending => return self.hold(b, Some(HoldReason::OutstandingRoot), "Bridge root send in flight."),
+                RootOutcome::Pending => {
+                    return self.hold(
+                        b,
+                        Some(HoldReason::OutstandingRoot),
+                        "Bridge root send in flight.",
+                    )
+                }
                 RootOutcome::Unknown => {
                     let predicted = predict_native_user_event_id(&o.client_event_id).ok();
                     let found = ctx.catchup.events.iter().find(|e| {
@@ -819,9 +1036,11 @@ impl<C: Clock> Engine<C> {
                             self.store.record_issued(b, &fid);
                             self.unpollute_human_seq(b, fseq);
                         }
-                        None => {
-                            return self.hold(b, Some(HoldReason::UnknownRootOutcome), "Could not confirm bridge root outcome — automatic appends are held.")
-                        }
+                        None => return self.hold(
+                            b,
+                            Some(HoldReason::UnknownRootOutcome),
+                            "Could not confirm bridge root outcome — automatic appends are held.",
+                        ),
                     }
                 }
                 // `Refused` falls through: the same intent is re-sent below once triggers re-enter emit.
@@ -829,32 +1048,70 @@ impl<C: Clock> Engine<C> {
             }
         }
         let rec = self.store.record(b).cloned().expect("record present");
-        if let Some(o) = rec.outstanding_root.as_ref().filter(|o| o.outcome == RootOutcome::Accepted) {
-            let key = o.native_event_id.clone().unwrap_or_else(|| o.client_event_id.clone());
+        if let Some(o) = rec
+            .outstanding_root
+            .as_ref()
+            .filter(|o| o.outcome == RootOutcome::Accepted)
+        {
+            let key = o
+                .native_event_id
+                .clone()
+                .unwrap_or_else(|| o.client_event_id.clone());
             let terminal = ctx.catchup.events.iter().any(|e| {
                 e.kind == "room.activity"
-                    && e.payload.get("discussion_event_id").and_then(Value::as_str) == Some(key.as_str())
+                    && e.payload.get("discussion_event_id").and_then(Value::as_str)
+                        == Some(key.as_str())
             });
             if !terminal {
-                return self.hold(b, Some(HoldReason::OutstandingRoot), "Bridge root episode active.");
+                return self.hold(
+                    b,
+                    Some(HoldReason::OutstandingRoot),
+                    "Bridge root episode active.",
+                );
             }
             self.update(b, |r| r.outstanding_root = None); // the terminal was queued by catch-up
         }
 
         // 2. Native room conditions take priority. Pending actions the owner chose to carry on without do not block.
         let ignored = rec.ignored_native_tasks.clone();
-        let blocking_actions = |ds: &DriverStatus| ds.pending_actions.iter().any(|a| !pending_is_ignored(a, &ignored));
+        let blocking_actions = |ds: &DriverStatus| {
+            ds.pending_actions
+                .iter()
+                .any(|a| !pending_is_ignored(a, &ignored))
+        };
         match &ctx.driver {
-            DriverRead::Unreadable => return self.hold(b, Some(HoldReason::CatchingUp), "Room state unreadable — hold."),
-            DriverRead::Status(ds) if ds.blocked => {
-                return self.hold(b, Some(HoldReason::NativeBlocked), "Native discussion is blocked; bridge holds (no root into a pending cancellation).")
+            DriverRead::Unreadable => {
+                return self.hold(
+                    b,
+                    Some(HoldReason::CatchingUp),
+                    "Room state unreadable — hold.",
+                )
             }
-            DriverRead::Unknown => return self.hold(b, Some(HoldReason::CatchingUp), "Native driver state unknown — no automatic admission."),
+            DriverRead::Status(ds) if ds.blocked => return self.hold(
+                b,
+                Some(HoldReason::NativeBlocked),
+                "Native discussion is blocked; bridge holds (no root into a pending cancellation).",
+            ),
+            DriverRead::Unknown => {
+                return self.hold(
+                    b,
+                    Some(HoldReason::CatchingUp),
+                    "Native driver state unknown — no automatic admission.",
+                )
+            }
             DriverRead::Status(ds) if blocking_actions(ds) => {
-                return self.hold(b, Some(HoldReason::PendingHuman), "Native pending actions own the next turn.")
+                return self.hold(
+                    b,
+                    Some(HoldReason::PendingHuman),
+                    "Native pending actions own the next turn.",
+                )
             }
             DriverRead::Status(ds) if ds.working => {
-                return self.hold(b, None, "Native episode running — results remain pending until an idle boundary.")
+                return self.hold(
+                    b,
+                    None,
+                    "Native episode running — results remain pending until an idle boundary.",
+                )
             }
             DriverRead::Status(_) => {}
         }
@@ -862,7 +1119,9 @@ impl<C: Clock> Engine<C> {
         // 3. Fresh Chair done → disarm BEFORE minting any root.
         let rec = self.store.record(b).cloned().expect("record present");
         let issued_map = self.store.issued_root_map(b);
-        if let DoneVerdict::Accepted { event } = evaluate_chair_done(&rec, &ctx.catchup.events, &issued_map) {
+        if let DoneVerdict::Accepted { event } =
+            evaluate_chair_done(&rec, &ctx.catchup.events, &issued_map)
+        {
             self.update(b, |r| {
                 r.armed = false;
                 r.disarm_reason = Some(DisarmReason::ChairDone);
@@ -874,16 +1133,31 @@ impl<C: Clock> Engine<C> {
                 "chair_fulfilled",
                 "Chair declared the target fulfilled (fresh committed token; semantic declaration, not a correctness guarantee).".into(),
             );
-            return Decision::ChairDone { seq: event.seq, event_id: event.event_id };
+            return Decision::ChairDone {
+                seq: event.seq,
+                event_id: event.event_id,
+            };
         }
 
         // 4. A genuine human message not yet answered by an episode terminal: the native drive owns it.
-        let issued_set: HashSet<&str> = rec.issued_native_event_ids.iter().map(String::as_str).collect();
+        let issued_set: HashSet<&str> = rec
+            .issued_native_event_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
         let latest_human = Self::latest_human_effective(&rec, &ctx.catchup.events);
         let awaiting = latest_human > rec.arming_boundary_seq
-            && !ctx.catchup.events.iter().any(|e| e.kind == "room.activity" && e.seq > latest_human);
+            && !ctx
+                .catchup
+                .events
+                .iter()
+                .any(|e| e.kind == "room.activity" && e.seq > latest_human);
         if awaiting {
-            return self.hold(b, Some(HoldReason::PendingHuman), "Genuine human input is pending an episode; automatic root deferred.");
+            return self.hold(
+                b,
+                Some(HoldReason::PendingHuman),
+                "Genuine human input is pending an episode; automatic root deferred.",
+            );
         }
 
         // 5. Linked work in flight and no new actionable result → wait, no empty chat.
@@ -892,27 +1166,47 @@ impl<C: Clock> Engine<C> {
         let now_secs = self.clock.now_ms() as f64 / 1000.0;
         let every_stuck = stuck_all(&rec, ctx, now_secs);
         let stuck_ids: Vec<&str> = every_stuck.iter().map(|s| s.task_id.as_str()).collect();
-        let still: Vec<String> = rec.stuck_notified.iter().filter(|i| stuck_ids.contains(&i.as_str())).cloned().collect();
+        let still: Vec<String> = rec
+            .stuck_notified
+            .iter()
+            .filter(|i| stuck_ids.contains(&i.as_str()))
+            .cloned()
+            .collect();
         if still.len() != rec.stuck_notified.len() {
             // a card that recovered may be reported again if it gets stuck again
             self.update(b, |r| r.stuck_notified = still);
         }
         let rec = self.store.record(b).cloned().expect("record present");
         let stuck_open = stuck_unreleased(&rec, &every_stuck);
-        let fresh_stuck = stuck_open.iter().any(|s| !rec.stuck_notified.contains(&s.task_id));
+        let fresh_stuck = stuck_open
+            .iter()
+            .any(|s| !rec.stuck_notified.contains(&s.task_id));
         let work_in_flight = !rec.enrolled_task_ids.is_empty()
             && ctx.tasks.iter().any(|(id, t)| {
-                t.as_ref().is_some_and(|t| !["done", "blocked", "archived"].contains(&t.status.as_str()))
+                t.as_ref()
+                    .is_some_and(|t| !["done", "blocked", "archived"].contains(&t.status.as_str()))
                     && !stuck_ids.contains(&id.as_str())
                     && !rec.released_cards.contains(id)
             });
         let actionable = !rec.pending_board_events.is_empty();
         // A request the Chair made that the member never answered (see `directive`): only meaningful at a boundary, and told once.
-        let fresh_reqs = !crate::directive::open_requests(&ctx.catchup.events, &rec.chair_member_id, &rec.requests_told).is_empty();
+        let fresh_reqs = !crate::directive::open_requests(
+            &ctx.catchup.events,
+            &rec.chair_member_id,
+            &rec.requests_told,
+        )
+        .is_empty();
 
         // 6. Trigger selection + coalescing (A+B → ONE root).
-        let settled: Vec<&PendingTerminal> = rec.pending_terminals.iter().filter(|t| t.status == EpisodeStatus::Settled).collect();
-        let bounded = rec.pending_terminals.iter().any(|t| t.status == EpisodeStatus::Bounded);
+        let settled: Vec<&PendingTerminal> = rec
+            .pending_terminals
+            .iter()
+            .filter(|t| t.status == EpisodeStatus::Settled)
+            .collect();
+        let bounded = rec
+            .pending_terminals
+            .iter()
+            .any(|t| t.status == EpisodeStatus::Bounded);
         let has_terminal = !settled.is_empty() || bounded;
 
         if !has_terminal && !actionable {
@@ -929,7 +1223,11 @@ impl<C: Clock> Engine<C> {
             // The last round was empty because Hermes failed every turn (restarting / draining / overloaded), not because the council had nothing to say:
             // never park it in the no-change wait. Ask again after a pause, a few times in a row at most.
             if !actionable && !fresh_stuck && !fresh_reqs {
-                if let Some((failed_at, rounds)) = last.discussion_event_id.as_deref().and_then(|d| crate::health::transient_failed_round(&ctx.catchup.events, d)) {
+                if let Some((failed_at, rounds)) = last
+                    .discussion_event_id
+                    .as_deref()
+                    .and_then(|d| crate::health::transient_failed_round(&ctx.catchup.events, d))
+                {
                     if rounds > crate::health::TRANSIENT_MAX_ROUNDS {
                         return self.hold(b, Some(HoldReason::NoChangeWait), "Hermes failed every turn of the last rounds (it was busy or restarting). Waiting for the owner.");
                     }
@@ -938,41 +1236,82 @@ impl<C: Clock> Engine<C> {
                         return self.hold(b, Some(HoldReason::NoChangeWait), "Hermes failed every turn of the last round (busy or restarting). Asking again shortly.");
                     }
                     self.update(b, |r| r.no_change_wait = None);
-                    return self.emit_root(b, RootReason::EpisodeSettledDecision, ctx, latest_human);
+                    return self.emit_root(
+                        b,
+                        RootReason::EpisodeSettledDecision,
+                        ctx,
+                        latest_human,
+                    );
                 }
             }
             if !actionable
                 && !fresh_stuck
                 && !fresh_reqs
-                && rec.no_change_wait.as_ref().is_some_and(|w| w.decision_root_signature == sig && w.since_seq == rec.room_cursor)
+                && rec.no_change_wait.as_ref().is_some_and(|w| {
+                    w.decision_root_signature == sig && w.since_seq == rec.room_cursor
+                })
             {
-                return self.hold(b, Some(HoldReason::NoChangeWait), "Council idle — no new decision; waiting for input or a linked result.");
+                return self.hold(
+                    b,
+                    Some(HoldReason::NoChangeWait),
+                    "Council idle — no new decision; waiting for input or a linked result.",
+                );
             }
             if !actionable
                 && !fresh_stuck
                 && !fresh_reqs
-                && last.discussion_event_id.as_ref().is_some_and(|d| issued_set.contains(d.as_str()))
+                && last
+                    .discussion_event_id
+                    .as_ref()
+                    .is_some_and(|d| issued_set.contains(d.as_str()))
                 && !last.had_substantive_contribution
             {
                 let since = rec.room_cursor;
-                self.update(b, |r| r.no_change_wait = Some(NoChangeWait { decision_root_signature: sig, since_seq: since }));
-                return self.hold(b, Some(HoldReason::NoChangeWait), "Council idle — no new decision; waiting for input or a linked result.");
+                self.update(b, |r| {
+                    r.no_change_wait = Some(NoChangeWait {
+                        decision_root_signature: sig,
+                        since_seq: since,
+                    })
+                });
+                return self.hold(
+                    b,
+                    Some(HoldReason::NoChangeWait),
+                    "Council idle — no new decision; waiting for input or a linked result.",
+                );
             }
             if work_in_flight && !actionable && !fresh_reqs {
-                return self.hold(b, Some(HoldReason::WorkInFlight), "Waiting for linked work result before a decision root.");
+                return self.hold(
+                    b,
+                    Some(HoldReason::WorkInFlight),
+                    "Waiting for linked work result before a decision root.",
+                );
             }
-            let reason = if actionable { RootReason::Combined } else { RootReason::EpisodeSettledDecision };
+            let reason = if actionable {
+                RootReason::Combined
+            } else {
+                RootReason::EpisodeSettledDecision
+            };
             return self.emit_root(b, reason, ctx, latest_human);
         }
         // bounded with unresolved target
         if work_in_flight && !actionable && !fresh_reqs {
             return self.hold(b, Some(HoldReason::WorkInFlight), "Bounded episode; linked work in flight — waiting for a result rather than producing empty chat.");
         }
-        let reason = if actionable { RootReason::Combined } else { RootReason::EpisodeBoundedContinuation };
+        let reason = if actionable {
+            RootReason::Combined
+        } else {
+            RootReason::EpisodeBoundedContinuation
+        };
         self.emit_root(b, reason, ctx, latest_human)
     }
 
-    fn emit_root(&mut self, b: &Binding, reason: RootReason, ctx: &DecideCtx<'_>, latest_human_seq: i64) -> Decision {
+    fn emit_root(
+        &mut self,
+        b: &Binding,
+        reason: RootReason,
+        ctx: &DecideCtx<'_>,
+        latest_human_seq: i64,
+    ) -> Decision {
         let rec = self.store.record(b).cloned().expect("record present");
         if ctx.rounds_left == Some(0) {
             let msg = format!(
@@ -983,7 +1322,9 @@ impl<C: Clock> Engine<C> {
                 self.attend("round_limit", msg.clone());
                 self.update(b, |r| r.last_error = Some(msg));
             }
-            return Decision::Hold { reason: Some(HoldReason::RoundLimit) };
+            return Decision::Hold {
+                reason: Some(HoldReason::RoundLimit),
+            };
         }
         // A member whose turns keep failing for a reason only the owner can fix (credits, key) would fail again in the next round too:
         // keep the triggers, stop spending rounds, say why. (The log keeps flowing in, so a settled turn clears this by itself.)
@@ -998,18 +1339,36 @@ impl<C: Clock> Engine<C> {
                 self.attend("member_trouble", msg.clone());
                 self.update(b, |r| r.last_error = Some(msg));
             }
-            return Decision::Hold { reason: Some(HoldReason::MemberTrouble) };
+            return Decision::Hold {
+                reason: Some(HoldReason::MemberTrouble),
+            };
         }
         let now_secs = self.clock.now_ms() as f64 / 1000.0;
         let stuck_now = stuck_unreleased(&rec, &stuck_all(&rec, ctx, now_secs));
-        let open_reqs = crate::directive::open_requests(&ctx.catchup.events, &rec.chair_member_id, &rec.requests_told);
+        let open_reqs = crate::directive::open_requests(
+            &ctx.catchup.events,
+            &rec.chair_member_id,
+            &rec.requests_told,
+        );
         let mut source_ids: Vec<String> = rec
             .pending_terminals
             .iter()
             .map(|t| t.event_id.clone())
-            .chain(rec.pending_board_events.iter().map(|e| format!("board:{}:{}:{}", e.task_id, e.id, e.kind)))
-            .chain(stuck_now.iter().map(|s| format!("{STUCK_SOURCE_PREFIX}{}", s.task_id)))
-            .chain(open_reqs.iter().map(|q| format!("{REQUEST_SOURCE_PREFIX}{}", q.key())))
+            .chain(
+                rec.pending_board_events
+                    .iter()
+                    .map(|e| format!("board:{}:{}:{}", e.task_id, e.id, e.kind)),
+            )
+            .chain(
+                stuck_now
+                    .iter()
+                    .map(|s| format!("{STUCK_SOURCE_PREFIX}{}", s.task_id)),
+            )
+            .chain(
+                open_reqs
+                    .iter()
+                    .map(|q| format!("{REQUEST_SOURCE_PREFIX}{}", q.key())),
+            )
             .collect();
         source_ids.sort();
         let tkey = TriggerKey {
@@ -1022,7 +1381,14 @@ impl<C: Clock> Engine<C> {
         let events = &ctx.catchup.events;
         let skip = events.len().saturating_sub(8);
         let facts = RootFacts {
-            open_requests: open_reqs.iter().map(|q| RequestFact { handle: q.handle.clone(), seq: q.seq, excerpt: q.excerpt.clone() }).collect(),
+            open_requests: open_reqs
+                .iter()
+                .map(|q| RequestFact {
+                    handle: q.handle.clone(),
+                    seq: q.seq,
+                    excerpt: q.excerpt.clone(),
+                })
+                .collect(),
             stuck: stuck_now
                 .iter()
                 .map(|s| StuckFact {
@@ -1035,22 +1401,35 @@ impl<C: Clock> Engine<C> {
                 .collect(),
             ask_convention: self.ask_convention,
             briefing_convention: self.briefing_convention,
-            link_line: Some(rec.board.as_str()).filter(|b| !b.is_empty()).map(|bd| crate::root::link_line(&rec.goal_id, &b.room_id, bd)),
+            link_line: Some(rec.board.as_str())
+                .filter(|b| !b.is_empty())
+                .map(|bd| crate::root::link_line(&rec.goal_id, &b.room_id, bd)),
             recent_room_refs: events
                 .iter()
                 .skip(skip)
-                .map(|e| RoomRef { seq: e.seq, event_id: e.event_id.clone(), kind: e.kind.clone(), actor: format!("{}:{}", e.actor.kind, e.actor.id) })
+                .map(|e| RoomRef {
+                    seq: e.seq,
+                    event_id: e.event_id.clone(),
+                    kind: e.kind.clone(),
+                    actor: format!("{}:{}", e.actor.kind, e.actor.id),
+                })
                 .collect(),
             linked_tasks: ctx
                 .tasks
                 .iter()
                 .filter_map(|(_, t)| t.as_ref())
-                .map(|t| LinkedTask { id: t.id.clone(), status: t.status.clone(), title: t.title.clone() })
+                .map(|t| LinkedTask {
+                    id: t.id.clone(),
+                    status: t.status.clone(),
+                    title: t.title.clone(),
+                })
                 .collect(),
             latest_chair_decision_ref: latest_chair_ref(events, &rec.chair_member_id),
             unresolved_question: continuation_question(
                 reason,
-                rec.target.as_ref().is_some_and(|t| events.iter().any(|e| e.event_id == t.original_event_id)),
+                rec.target
+                    .as_ref()
+                    .is_some_and(|t| events.iter().any(|e| e.event_id == t.original_event_id)),
             ),
             pending_milestone_events: rec
                 .pending_board_events
@@ -1068,7 +1447,11 @@ impl<C: Clock> Engine<C> {
         let now = self.clock.now_ms();
         let (intent, is_new) = self.store.intent_for(&tkey, &text, now);
         if !is_new && intent.outcome == RootOutcome::Accepted {
-            return self.hold(b, Some(HoldReason::OutstandingRoot), "Duplicate trigger for accepted intent; suppressed.");
+            return self.hold(
+                b,
+                Some(HoldReason::OutstandingRoot),
+                "Duplicate trigger for accepted intent; suppressed.",
+            );
         }
         let i2 = intent.clone();
         self.update(b, |r| r.outstanding_root = Some(i2));
@@ -1076,9 +1459,17 @@ impl<C: Clock> Engine<C> {
     }
 
     /// Record the result of `append_root` for `intent`.
-    pub fn resolve_send(&mut self, b: &Binding, intent: &RootIntent, result: SendResult) -> Decision {
+    pub fn resolve_send(
+        &mut self,
+        b: &Binding,
+        intent: &RootIntent,
+        result: SendResult,
+    ) -> Decision {
         match result {
-            SendResult::Accepted { native_event_id, seq } => {
+            SendResult::Accepted {
+                native_event_id,
+                seq,
+            } => {
                 let nid = native_event_id.clone();
                 self.store.update_intent(b, &intent.client_event_id, |i| {
                     i.outcome = RootOutcome::Accepted;
@@ -1128,7 +1519,9 @@ impl<C: Clock> Engine<C> {
                     "automation_disabled",
                     "Automated continuation sends are disabled: D11 identity consent and sandbox activation are separate owner approvals. Nothing was sent; the bridge keeps the same intent and does NOT claim an unconfirmed root.".into(),
                 );
-                Decision::Hold { reason: Some(HoldReason::D11Disabled) }
+                Decision::Hold {
+                    reason: Some(HoldReason::D11Disabled),
+                }
             }
             SendResult::Uncertain(_) => {
                 self.store.update_intent(b, &intent.client_event_id, |i| {
@@ -1136,12 +1529,17 @@ impl<C: Clock> Engine<C> {
                         i.outcome = RootOutcome::Unknown;
                     }
                 });
-                self.update(b, |r| r.last_error = Some("unknown_root_outcome: send uncertain — same intent kept".into()));
+                self.update(b, |r| {
+                    r.last_error =
+                        Some("unknown_root_outcome: send uncertain — same intent kept".into())
+                });
                 self.attend(
                     "send_unknown",
                     format!("Could not confirm bridge root outcome — automatic appends are held. Same intent preserved (client {}).", intent.client_event_id),
                 );
-                Decision::Hold { reason: Some(HoldReason::UnknownRootOutcome) }
+                Decision::Hold {
+                    reason: Some(HoldReason::UnknownRootOutcome),
+                }
             }
         }
     }
@@ -1160,7 +1558,9 @@ pub fn parse_linkage_marker(body: &str) -> Option<LinkageMarker> {
     use regex::Regex;
     use std::sync::OnceLock;
     static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| Regex::new(r"(?m)^(?:Konklav|Patch-Parliament)-Link:\s*(\{.*\})\s*$").unwrap());
+    let re = RE.get_or_init(|| {
+        Regex::new(r"(?m)^(?:Konklav|Patch-Parliament)-Link:\s*(\{.*\})\s*$").unwrap()
+    });
     let cap = re.captures(body)?;
     let v: Value = serde_json::from_str(cap.get(1)?.as_str()).ok()?;
     if v.get("v") != Some(&Value::from(1)) {
@@ -1179,7 +1579,11 @@ const STUCK_SOURCE_PREFIX: &str = "stuck:";
 const REQUEST_SOURCE_PREFIX: &str = "req:";
 
 /// Every enrolled card that is stuck right now (released or not).
-fn stuck_all(rec: &BridgeRecord, ctx: &DecideCtx<'_>, now_secs: f64) -> Vec<crate::stuck::StuckCard> {
+fn stuck_all(
+    rec: &BridgeRecord,
+    ctx: &DecideCtx<'_>,
+    now_secs: f64,
+) -> Vec<crate::stuck::StuckCard> {
     ctx.tasks
         .iter()
         .filter(|(id, _)| rec.enrolled_task_ids.contains(id))
@@ -1188,11 +1592,20 @@ fn stuck_all(rec: &BridgeRecord, ctx: &DecideCtx<'_>, now_secs: f64) -> Vec<crat
 }
 
 /// The stuck cards the owner has not released.
-fn stuck_unreleased(rec: &BridgeRecord, all: &[crate::stuck::StuckCard]) -> Vec<crate::stuck::StuckCard> {
-    all.iter().filter(|s| !rec.released_cards.contains(&s.task_id)).cloned().collect()
+fn stuck_unreleased(
+    rec: &BridgeRecord,
+    all: &[crate::stuck::StuckCard],
+) -> Vec<crate::stuck::StuckCard> {
+    all.iter()
+        .filter(|s| !rec.released_cards.contains(&s.task_id))
+        .cloned()
+        .collect()
 }
 
 /// Is this Hermes pending action one the owner told the app to carry on without?
 pub fn pending_is_ignored(action: &Value, ignored: &[String]) -> bool {
-    action.get("task_id").and_then(Value::as_str).is_some_and(|t| ignored.iter().any(|i| i == t))
+    action
+        .get("task_id")
+        .and_then(Value::as_str)
+        .is_some_and(|t| ignored.iter().any(|i| i == t))
 }

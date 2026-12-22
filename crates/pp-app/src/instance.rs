@@ -25,19 +25,26 @@ pub fn listen() {
                     let mut s = s;
                     let _ = s.set_read_timeout(Some(Duration::from_secs(2)));
                     let mut buf = [0u8; 16];
-                    if s.read(&mut buf).is_ok_and(|n| buf[..n].starts_with(b"show")) {
+                    if s.read(&mut buf)
+                        .is_ok_and(|n| buf[..n].starts_with(b"show"))
+                    {
                         SHOW.store(true, Ordering::SeqCst);
                     }
                 }
             });
         }
-        Err(e) => eprintln!("note: could not open {} ({e}); a second launch will not be able to raise this window", p.display()),
+        Err(e) => eprintln!(
+            "note: could not open {} ({e}); a second launch will not be able to raise this window",
+            p.display()
+        ),
     }
 }
 
 /// True if the running instance acknowledged the request.
 pub fn ping_existing() -> bool {
-    UnixStream::connect(sock_path()).and_then(|mut s| s.write_all(b"show\n")).is_ok()
+    UnixStream::connect(sock_path())
+        .and_then(|mut s| s.write_all(b"show\n"))
+        .is_ok()
 }
 
 /// Consumed by the UI loop.

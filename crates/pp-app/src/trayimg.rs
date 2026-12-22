@@ -35,9 +35,16 @@ pub fn render(state: TrayState) -> Vec<u8> {
     // rounded square
     for y in 0..SIZE as i32 {
         for x in 0..SIZE as i32 {
-            let (ex, ey) = ((x.min(SIZE as i32 - 1 - x)) as f32, (y.min(SIZE as i32 - 1 - y)) as f32);
+            let (ex, ey) = (
+                (x.min(SIZE as i32 - 1 - x)) as f32,
+                (y.min(SIZE as i32 - 1 - y)) as f32,
+            );
             let r = 9.0f32;
-            let inside = if ex < r && ey < r { (r - ex - 0.5).powi(2) + (r - ey - 0.5).powi(2) <= r * r } else { true };
+            let inside = if ex < r && ey < r {
+                (r - ex - 0.5).powi(2) + (r - ey - 0.5).powi(2) <= r * r
+            } else {
+                true
+            };
             if inside && ex >= 2.0 && ey >= 2.0 {
                 put(&mut buf, x, y, BG);
             }
@@ -46,7 +53,10 @@ pub fn render(state: TrayState) -> Vec<u8> {
     // parliament arc: five dots on a semicircle
     for i in 0..5 {
         let a = std::f32::consts::PI * (0.1 + 0.8 * i as f32 / 4.0);
-        let (cx, cy) = (22.0 + (a + std::f32::consts::PI).cos() * 12.0, 26.0 + (a + std::f32::consts::PI).sin() * 12.0);
+        let (cx, cy) = (
+            22.0 + (a + std::f32::consts::PI).cos() * 12.0,
+            26.0 + (a + std::f32::consts::PI).sin() * 12.0,
+        );
         disc(&mut buf, cx, cy, 2.6, DOT);
     }
     let colour = match state {
@@ -56,8 +66,20 @@ pub fn render(state: TrayState) -> Vec<u8> {
         TrayState::NeedsYou(_) => Some(NEEDS_YOU),
     };
     if let Some(c) = colour {
-        disc(&mut buf, STATUS_CENTRE.0 as f32, STATUS_CENTRE.1 as f32, 8.0, [255, 255, 255, 255]);
-        disc(&mut buf, STATUS_CENTRE.0 as f32, STATUS_CENTRE.1 as f32, 6.0, c);
+        disc(
+            &mut buf,
+            STATUS_CENTRE.0 as f32,
+            STATUS_CENTRE.1 as f32,
+            8.0,
+            [255, 255, 255, 255],
+        );
+        disc(
+            &mut buf,
+            STATUS_CENTRE.0 as f32,
+            STATUS_CENTRE.1 as f32,
+            6.0,
+            c,
+        );
     }
     buf
 }

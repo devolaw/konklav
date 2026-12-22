@@ -26,16 +26,30 @@ pub struct SendAck {
 pub trait RoomPort: Send + Sync {
     /// Whether automated sends are currently permitted (single source of truth for the gate).
     fn sends_enabled(&self) -> bool;
-    fn read_room_after(&self, cursor: i64, limit: u32) -> impl Future<Output = Result<LogPage, PortError>> + Send;
+    fn read_room_after(
+        &self,
+        cursor: i64,
+        limit: u32,
+    ) -> impl Future<Output = Result<LogPage, PortError>> + Send;
     fn read_room_status(&self) -> impl Future<Output = Result<RoomStatus, PortError>> + Send;
     /// Must refuse with `SendError::Disabled` BEFORE any network call while the gate is closed.
-    fn append_root(&self, intent: &crate::model::RootIntent) -> impl Future<Output = Result<SendAck, SendError>> + Send;
-    fn stop_discussion(&self, cancel_id: &str) -> impl Future<Output = Result<i64, PortError>> + Send;
+    fn append_root(
+        &self,
+        intent: &crate::model::RootIntent,
+    ) -> impl Future<Output = Result<SendAck, SendError>> + Send;
+    fn stop_discussion(
+        &self,
+        cancel_id: &str,
+    ) -> impl Future<Output = Result<i64, PortError>> + Send;
     /// Ask Hermes to re-run one deferred / indeterminate member turn (`groups.retry`) — an explicit owner action. Same gate as sends.
     fn retry_task(&self, task_id: &str) -> impl Future<Output = Result<(), PortError>> + Send;
     /// Ordinary human participation (compose door): one `groups.send` with payload exactly
     /// `{text, thread_id}`; `client_event_id` is the idempotent retry key. Same gate as `append_root`.
-    fn append_user(&self, client_event_id: &str, text: &str) -> impl Future<Output = Result<SendAck, SendError>> + Send;
+    fn append_user(
+        &self,
+        client_event_id: &str,
+        text: &str,
+    ) -> impl Future<Output = Result<SendAck, SendError>> + Send;
 }
 
 pub trait BoardPort: Send + Sync {
@@ -45,12 +59,22 @@ pub trait BoardPort: Send + Sync {
     }
     /// Arm selects the board slug the goal's cards live on (no-op for fixed-board ports).
     fn select_board(&self, _slug: &str) {}
-    fn tail_after(&self, cursor: i64, limit: u32) -> impl Future<Output = Result<Vec<BoardEventRow>, PortError>> + Send;
+    fn tail_after(
+        &self,
+        cursor: i64,
+        limit: u32,
+    ) -> impl Future<Output = Result<Vec<BoardEventRow>, PortError>> + Send;
     /// `Ok(None)` = confirmed missing; transport failures are `Err`.
-    fn read_task(&self, id: &str) -> impl Future<Output = Result<Option<BoardTaskRow>, PortError>> + Send;
+    fn read_task(
+        &self,
+        id: &str,
+    ) -> impl Future<Output = Result<Option<BoardTaskRow>, PortError>> + Send;
     /// The card's most recent result-bearing event (completed/blocked/…), used when the owner adopts a card
     /// that already finished. `Ok(None)` = none, or this port cannot tell.
-    fn last_wake_event(&self, _id: &str) -> impl Future<Output = Result<Option<BoardEventRow>, PortError>> + Send {
+    fn last_wake_event(
+        &self,
+        _id: &str,
+    ) -> impl Future<Output = Result<Option<BoardEventRow>, PortError>> + Send {
         async { Ok(None) }
     }
 }

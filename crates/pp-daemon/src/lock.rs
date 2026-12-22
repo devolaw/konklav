@@ -22,7 +22,12 @@ impl OwnerLock {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let mut f = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path)?;
+        let mut f = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)?;
         match f.try_lock() {
             Ok(()) => {
                 f.set_len(0)?;
@@ -32,7 +37,11 @@ impl OwnerLock {
             }
             Err(TryLockError::WouldBlock) => {
                 let pid = std::fs::read_to_string(path).unwrap_or_default();
-                Err(LockError::Held(if pid.trim().is_empty() { "unknown".into() } else { pid.trim().into() }))
+                Err(LockError::Held(if pid.trim().is_empty() {
+                    "unknown".into()
+                } else {
+                    pid.trim().into()
+                }))
             }
             Err(TryLockError::Error(e)) => Err(LockError::Io(e)),
         }

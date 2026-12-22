@@ -41,7 +41,9 @@ pub struct RpcClient {
 }
 
 async fn open_conn(url: &str, events: &broadcast::Sender<Value>) -> Result<Conn, RpcError> {
-    let (ws, _) = tokio_tungstenite::connect_async(url).await.map_err(|e| RpcError::Ws(e.to_string()))?;
+    let (ws, _) = tokio_tungstenite::connect_async(url)
+        .await
+        .map_err(|e| RpcError::Ws(e.to_string()))?;
     let (mut sink, mut stream) = ws.split();
     let (out, mut out_rx) = mpsc::unbounded_channel::<String>();
     let pending: Pending = Default::default();
@@ -63,14 +65,20 @@ async fn open_conn(url: &str, events: &broadcast::Sender<Value>) -> Result<Conn,
             let Message::Text(t) = msg else { continue };
             // frames are newline-delimited JSON; tolerate several per message
             for line in t.lines().filter(|l| !l.trim().is_empty()) {
-                let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+                let Ok(v) = serde_json::from_str::<Value>(line) else {
+                    continue;
+                };
                 if let Some(id) = v.get("id").and_then(Value::as_u64) {
                     if v.get("method").is_none() {
                         if let Some(tx) = p2.lock().unwrap().remove(&id) {
                             let r = match v.get("error") {
                                 Some(e) => Err(RpcError::Remote {
                                     code: e.get("code").and_then(Value::as_i64).unwrap_or(0),
-                                    message: e.get("message").and_then(Value::as_str).unwrap_or("").to_string(),
+                                    message: e
+                                        .get("message")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("")
+                                        .to_string(),
                                 }),
                                 None => Ok(v.get("result").cloned().unwrap_or(Value::Null)),
                             };
@@ -96,7 +104,11 @@ impl RpcClient {
     pub async fn connect(url: &str) -> Result<Self, RpcError> {
         let (events, _) = broadcast::channel(1024);
         let conn = open_conn(url, &events).await?;
-        Ok(Self { conn: Arc::new(RwLock::new(conn)), next_id: Arc::new(AtomicU64::new(1)), events })
+        Ok(Self {
+            conn: Arc::new(RwLock::new(conn)),
+            next_id: Arc::new(AtomicU64::new(1)),
+            events,
+        })
     }
 
     /// False once the websocket has closed (server died, network gone). Calls then fail fast with `Closed`.

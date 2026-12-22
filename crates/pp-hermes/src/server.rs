@@ -1,5 +1,14 @@
 use rand::Rng;
-use std::{net::TcpListener, path::{Path, PathBuf}, process::Stdio, sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex}, time::Duration};
+use std::{
+    net::TcpListener,
+    path::{Path, PathBuf},
+    process::Stdio,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
+};
 use tokio::process::{Child, Command};
 
 #[derive(Debug, thiserror::Error)]
@@ -30,7 +39,10 @@ pub struct HermesServer {
 }
 
 fn lstart(pid: u32) -> Option<String> {
-    let o = std::process::Command::new("ps").args(["-o", "lstart=", "-p", &pid.to_string()]).output().ok()?;
+    let o = std::process::Command::new("ps")
+        .args(["-o", "lstart=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
     let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
     (!s.is_empty()).then_some(s)
 }
@@ -38,7 +50,9 @@ fn lstart(pid: u32) -> Option<String> {
 /// Send `sig` to `pid` with the kill(2) syscall itself. Spawning `kill`/`ps` needs a fork, which fails on a machine under heavy load
 /// (load average > 100 was seen): a failed fork used to read as "already gone", skipped the SIGKILL and leaked the server.
 fn send_signal(pid: u32, sig: i32) -> Result<(), i32> {
-    let Ok(p) = i32::try_from(pid) else { return Err(libc::ESRCH) };
+    let Ok(p) = i32::try_from(pid) else {
+        return Err(libc::ESRCH);
+    };
     if p <= 1 {
         return Err(libc::EPERM); // never signal init or a process group
     }
@@ -46,7 +60,9 @@ fn send_signal(pid: u32, sig: i32) -> Result<(), i32> {
     if unsafe { libc::kill(p, sig) } == 0 {
         Ok(())
     } else {
-        Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(libc::EPERM))
+        Err(std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(libc::EPERM))
     }
 }
 
@@ -57,12 +73,19 @@ pub fn process_alive(pid: u32) -> bool {
         Err(e) if e == libc::ESRCH => return false,
         Err(_) | Ok(()) => {}
     }
-    match std::process::Command::new("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output() {
+    match std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+    {
         Ok(o) => {
             let s = String::from_utf8_lossy(&o.stdout);
             let st = s.trim();
             // an empty answer is only trusted when ps itself succeeded
-            if st.is_empty() { !o.status.success() } else { !st.starts_with('Z') }
+            if st.is_empty() {
+                !o.status.success()
+            } else {
+                !st.starts_with('Z')
+            }
         }
         Err(_) => true,
     }
@@ -108,7 +131,9 @@ pub fn record_pid(pid_file: &Path, pid: u32) {
 /// Kill a leftover server from a previous run, ONLY if pid and process start time both still match
 /// (never kills a recycled pid). Returns true if something was killed.
 pub fn reap_stale(pid_file: &Path) -> bool {
-    let Ok(txt) = std::fs::read_to_string(pid_file) else { return false };
+    let Ok(txt) = std::fs::read_to_string(pid_file) else {
+        return false;
+    };
     let mut it = txt.lines();
     let (Some(pid), Some(ls)) = (it.next().and_then(|p| p.parse::<u32>().ok()), it.next()) else {
         let _ = std::fs::remove_file(pid_file);
@@ -126,12 +151,18 @@ fn free_port() -> std::io::Result<u16> {
 fn mint_token() -> String {
     const A: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
     let mut r = rand::rng();
-    (0..43).map(|_| A[r.random_range(0..A.len())] as char).collect()
+    (0..43)
+        .map(|_| A[r.random_range(0..A.len())] as char)
+        .collect()
 }
 
 impl HermesServer {
     /// `hermes_bin` e.g. "hermes"; `profile` optional.
-    pub async fn spawn(hermes_bin: &str, profile: Option<&str>, pid_file: Option<&Path>) -> Result<Self, ServerError> {
+    pub async fn spawn(
+        hermes_bin: &str,
+        profile: Option<&str>,
+        pid_file: Option<&Path>,
+    ) -> Result<Self, ServerError> {
         if let Some(pf) = pid_file {
             reap_stale(pf);
         }
@@ -166,12 +197,20 @@ impl HermesServer {
         if let Some(p) = &self.profile {
             cmd.args(["--profile", p]);
         }
-        cmd.args(["serve", "--host", "127.0.0.1", "--port", &self.port.to_string(), "--isolated", "--skip-build"])
-            .env("HERMES_DASHBOARD_SESSION_TOKEN", &self.token)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .kill_on_drop(true);
+        cmd.args([
+            "serve",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            &self.port.to_string(),
+            "--isolated",
+            "--skip-build",
+        ])
+        .env("HERMES_DASHBOARD_SESSION_TOKEN", &self.token)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .kill_on_drop(true);
         let child = cmd.spawn()?;
         let pid = child.id();
         if let (Some(pf), Some(pid)) = (&self.pid_file, pid) {
@@ -225,7 +264,10 @@ impl HermesServer {
     async fn wait_ready(&self, total: Duration) -> Result<(), ServerError> {
         let deadline = tokio::time::Instant::now() + total;
         loop {
-            if tokio::net::TcpStream::connect(("127.0.0.1", self.port)).await.is_ok() {
+            if tokio::net::TcpStream::connect(("127.0.0.1", self.port))
+                .await
+                .is_ok()
+            {
                 break;
             }
             if tokio::time::Instant::now() >= deadline {
@@ -243,9 +285,17 @@ impl HermesServer {
     /// One cheap `groups.list` on a throwaway connection. An error REPLY still proves the gateway is serving.
     async fn room_calls_answer(&self) -> bool {
         use crate::rpc::{RpcClient, RpcError};
-        let Ok(probe) = RpcClient::connect(&self.ws_url()).await else { return false };
+        let Ok(probe) = RpcClient::connect(&self.ws_url()).await else {
+            return false;
+        };
         matches!(
-            probe.call("groups.list", serde_json::json!({"limit": 1, "offset": 0}), Duration::from_secs(5)).await,
+            probe
+                .call(
+                    "groups.list",
+                    serde_json::json!({"limit": 1, "offset": 0}),
+                    Duration::from_secs(5)
+                )
+                .await,
             Ok(_) | Err(RpcError::Remote { .. })
         )
     }
@@ -293,10 +343,19 @@ impl HermesServer {
         if self.signals.swap(true, Ordering::SeqCst) {
             return;
         }
-        let (pid_cell, pf, stopping) = (self.pid.clone(), self.pid_file.clone(), self.stopping.clone());
+        let (pid_cell, pf, stopping) = (
+            self.pid.clone(),
+            self.pid_file.clone(),
+            self.stopping.clone(),
+        );
         tokio::spawn(async move {
             use tokio::signal::unix::{signal, SignalKind};
-            let (Ok(mut t), Ok(mut i)) = (signal(SignalKind::terminate()), signal(SignalKind::interrupt())) else { return };
+            let (Ok(mut t), Ok(mut i)) = (
+                signal(SignalKind::terminate()),
+                signal(SignalKind::interrupt()),
+            ) else {
+                return;
+            };
             tokio::select! { _ = t.recv() => {}, _ = i.recv() => {} }
             stopping.store(true, Ordering::SeqCst);
             let pid = *pid_cell.lock().unwrap();
@@ -315,7 +374,10 @@ mod tests {
 
     #[test]
     fn reap_kills_matching_process_and_clears_file() {
-        let mut c = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+        let mut c = std::process::Command::new("sleep")
+            .arg("300")
+            .spawn()
+            .unwrap();
         let pf = std::env::temp_dir().join(format!("pp-reap-{}.pid", c.id()));
         record_pid(&pf, c.id());
         assert!(reap_stale(&pf));
@@ -326,26 +388,41 @@ mod tests {
 
     #[test]
     fn reap_ignores_recycled_pid() {
-        let mut c = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+        let mut c = std::process::Command::new("sleep")
+            .arg("300")
+            .spawn()
+            .unwrap();
         let pf = std::env::temp_dir().join(format!("pp-recycle-{}.pid", c.id()));
         std::fs::write(&pf, format!("{}\nMon Jan  1 00:00:00 1990\n", c.id())).unwrap();
         assert!(!reap_stale(&pf));
-        assert!(c.try_wait().unwrap().is_none(), "unrelated process must survive");
+        assert!(
+            c.try_wait().unwrap().is_none(),
+            "unrelated process must survive"
+        );
         let _ = c.kill();
     }
 
     #[test]
     fn terminate_force_kills_a_process_that_ignores_sigterm_and_a_polite_one_stops_fast() {
-        let mut stubborn = std::process::Command::new("sh").args(["-c", "trap '' TERM; while :; do sleep 1; done"]).spawn().unwrap();
+        let mut stubborn = std::process::Command::new("sh")
+            .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
+            .spawn()
+            .unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let pid = stubborn.id();
         assert!(process_alive(pid));
         let t = std::time::Instant::now();
-        assert!(terminate(pid, Duration::from_millis(800)), "SIGKILL must follow when SIGTERM is ignored");
+        assert!(
+            terminate(pid, Duration::from_millis(800)),
+            "SIGKILL must follow when SIGTERM is ignored"
+        );
         assert!(t.elapsed() < Duration::from_secs(4));
         let _ = stubborn.wait();
         assert!(!process_alive(pid));
-        let mut polite = std::process::Command::new("sleep").arg("300").spawn().unwrap();
+        let mut polite = std::process::Command::new("sleep")
+            .arg("300")
+            .spawn()
+            .unwrap();
         let t = std::time::Instant::now();
         assert!(terminate(polite.id(), Duration::from_secs(3)));
         assert!(t.elapsed() < Duration::from_secs(2), "no needless waiting");
@@ -355,16 +432,21 @@ mod tests {
 
     #[test]
     fn reap_stale_also_removes_a_server_that_ignores_sigterm() {
-        let mut c = std::process::Command::new("sh").args(["-c", "trap '' TERM; while :; do sleep 1; done"]).spawn().unwrap();
+        let mut c = std::process::Command::new("sh")
+            .args(["-c", "trap '' TERM; while :; do sleep 1; done"])
+            .spawn()
+            .unwrap();
         let pid = c.id();
         std::thread::sleep(Duration::from_millis(300));
         let pf = std::env::temp_dir().join(format!("pp-reap-stubborn-{pid}.pid"));
         record_pid(&pf, pid);
         assert!(reap_stale(&pf));
-        assert!(!process_alive(pid) || {
-            std::thread::sleep(Duration::from_millis(500));
-            !process_alive(pid)
-        });
+        assert!(
+            !process_alive(pid) || {
+                std::thread::sleep(Duration::from_millis(500));
+                !process_alive(pid)
+            }
+        );
         assert!(!pf.exists());
         let _ = c.wait();
     }

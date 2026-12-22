@@ -48,7 +48,10 @@ pub fn assess(task: &BoardTaskRow, now: f64) -> Option<StuckCard> {
     let worst = task
         .diagnostics
         .iter()
-        .filter(|d| STUCK_KINDS.contains(&d.kind.as_str()) && matches!(d.severity.as_str(), "error" | "critical"))
+        .filter(|d| {
+            STUCK_KINDS.contains(&d.kind.as_str())
+                && matches!(d.severity.as_str(), "error" | "critical")
+        })
         .max_by_key(|d| d.age_seconds);
     if let Some(d) = worst {
         return Some(StuckCard {
@@ -57,7 +60,11 @@ pub fn assess(task: &BoardTaskRow, now: f64) -> Option<StuckCard> {
             assignee: who,
             status: task.status.clone(),
             age_secs: d.age_seconds,
-            reason: if d.title.is_empty() { d.kind.replace('_', " ") } else { d.title.clone() },
+            reason: if d.title.is_empty() {
+                d.kind.replace('_', " ")
+            } else {
+                d.title.clone()
+            },
             source: "hermes",
         });
     }
@@ -107,21 +114,33 @@ mod tests {
         }
     }
     fn diag(kind: &str, sev: &str, age: i64) -> TaskDiagnostic {
-        TaskDiagnostic { kind: kind.into(), severity: sev.into(), title: format!("{kind} {age}"), age_seconds: age }
+        TaskDiagnostic {
+            kind: kind.into(),
+            severity: sev.into(),
+            title: format!("{kind} {age}"),
+            age_seconds: age,
+        }
     }
 
     #[test]
-    fn hermes_error_or_critical_diagnostic_of_a_stuck_kind_makes_the_card_stuck_with_hermes_words() {
+    fn hermes_error_or_critical_diagnostic_of_a_stuck_kind_makes_the_card_stuck_with_hermes_words()
+    {
         let mut c = card("ready");
         c.diagnostics = vec![diag("stranded_in_ready", "critical", 63376)];
         let s = assess(&c, 100.0).unwrap();
-        assert_eq!((s.source, s.age_secs, s.reason.as_str(), s.assignee.as_str()), ("hermes", 63376, "stranded_in_ready 63376", "atelier"));
+        assert_eq!(
+            (s.source, s.age_secs, s.reason.as_str(), s.assignee.as_str()),
+            ("hermes", 63376, "stranded_in_ready 63376", "atelier")
+        );
     }
 
     #[test]
     fn a_warning_or_an_unrelated_kind_is_not_stuck() {
         let mut c = card("ready");
-        c.diagnostics = vec![diag("stranded_in_ready", "warning", 1900), diag("comment", "critical", 9999)];
+        c.diagnostics = vec![
+            diag("stranded_in_ready", "warning", 1900),
+            diag("comment", "critical", 9999),
+        ];
         assert_eq!(assess(&c, 100.0), None);
     }
 
@@ -140,15 +159,29 @@ mod tests {
         c.last_activity_at = 1000.0;
         assert_eq!(assess(&c, 1000.0 + 3.0 * 3600.0 - 1.0), None);
         let s = assess(&c, 1000.0 + 3.0 * 3600.0).unwrap();
-        assert_eq!((s.source, s.reason.as_str()), ("app", "No board activity for 3.0h"));
+        assert_eq!(
+            (s.source, s.reason.as_str()),
+            ("app", "No board activity for 3.0h")
+        );
         let mut todo = card("todo");
         todo.last_activity_at = 1.0;
-        assert_eq!(assess(&todo, 1e9), None, "a todo card waits for its parents by design");
-        assert_eq!(assess(&card("ready"), 1e9), None, "unknown activity time is never guessed");
+        assert_eq!(
+            assess(&todo, 1e9),
+            None,
+            "a todo card waits for its parents by design"
+        );
+        assert_eq!(
+            assess(&card("ready"), 1e9),
+            None,
+            "unknown activity time is never guessed"
+        );
     }
 
     #[test]
     fn human_age_reads_naturally() {
-        assert_eq!((human_age(45 * 60).as_str(), human_age(63376).as_str()), ("45m", "17.6h"));
+        assert_eq!(
+            (human_age(45 * 60).as_str(), human_age(63376).as_str()),
+            ("45m", "17.6h")
+        );
     }
 }

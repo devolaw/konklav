@@ -384,7 +384,10 @@ pub fn predict_native_user_event_id(client_event_id: &str) -> Result<String, Str
     if id.is_empty() || id.chars().count() > NATIVE_MAX_EVENT_ID_CHARS {
         return Err(format!("invalid client event id: {client_event_id}"));
     }
-    Ok(format!("user:{}", hex::encode(Sha256::digest(id.as_bytes()))))
+    Ok(format!(
+        "user:{}",
+        hex::encode(Sha256::digest(id.as_bytes()))
+    ))
 }
 
 pub fn observation_key(

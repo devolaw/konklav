@@ -55,17 +55,38 @@ pub fn path(data_dir: &Path) -> PathBuf {
 pub fn load(data_dir: &Path) -> Loaded {
     match std::fs::read_to_string(path(data_dir)) {
         Ok(raw) => match serde_json::from_str::<Config>(&raw) {
-            Ok(config) => Loaded { config, corrupt: false },
-            Err(_) => Loaded { config: Config::default(), corrupt: true },
+            Ok(config) => Loaded {
+                config,
+                corrupt: false,
+            },
+            Err(_) => Loaded {
+                config: Config::default(),
+                corrupt: true,
+            },
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded { config: Config::default(), corrupt: false },
-        Err(_) => Loaded { config: Config::default(), corrupt: true },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Loaded {
+            config: Config::default(),
+            corrupt: false,
+        },
+        Err(_) => Loaded {
+            config: Config::default(),
+            corrupt: true,
+        },
     }
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Self { version: 0, send_allowlist: vec![], notes: vec![], hermes_bin: None, soft_round_limit: default_round_limit(), notifications: true, ask_convention: true, briefing_convention: true }
+        Self {
+            version: 0,
+            send_allowlist: vec![],
+            notes: vec![],
+            hermes_bin: None,
+            soft_round_limit: default_round_limit(),
+            notifications: true,
+            ask_convention: true,
+            briefing_convention: true,
+        }
     }
 }
 
@@ -93,7 +114,8 @@ impl Config {
         let p = path(data_dir);
         let tmp = p.with_extension("json.tmp");
         let mut f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(serde_json::to_string_pretty(self).unwrap().as_bytes()).map_err(|e| e.to_string())?;
+        f.write_all(serde_json::to_string_pretty(self).unwrap().as_bytes())
+            .map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
         std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
     }
@@ -148,7 +170,11 @@ mod tests {
         std::fs::write(path(&d), "{}").unwrap();
         let c = load(&d).config;
         assert_eq!((c.soft_round_limit, c.notifications), (Some(20), true));
-        std::fs::write(path(&d), r#"{"soft_round_limit":null,"notifications":false}"#).unwrap();
+        std::fs::write(
+            path(&d),
+            r#"{"soft_round_limit":null,"notifications":false}"#,
+        )
+        .unwrap();
         let c = load(&d).config;
         assert_eq!((c.soft_round_limit, c.notifications), (None, false));
         std::fs::write(path(&d), r#"{"soft_round_limit":5}"#).unwrap();

@@ -65,8 +65,16 @@ pub fn parse_pending(actions: &[serde_json::Value]) -> Vec<NativePending> {
     actions
         .iter()
         .map(|a| NativePending {
-            kind: a.get("kind").and_then(|v| v.as_str()).unwrap_or("unknown").to_string(),
-            task_id: a.get("task_id").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            kind: a
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("unknown")
+                .to_string(),
+            task_id: a
+                .get("task_id")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
         })
         .collect()
 }
@@ -84,10 +92,18 @@ pub struct Runner<C: Clock, R: RoomPort, B: BoardPort, P: Persist> {
     pub(crate) native_pending: Vec<NativePending>,
 }
 
-
 impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     pub fn new(engine: Engine<C>, binding: Binding, room: R, board: Option<B>, persist: P) -> Self {
-        Self { engine, binding, room, board, persist, save_uncertain: false, round_limit: None, native_pending: vec![] }
+        Self {
+            engine,
+            binding,
+            room,
+            board,
+            persist,
+            save_uncertain: false,
+            round_limit: None,
+            native_pending: vec![],
+        }
     }
 
     pub fn set_round_limit(&mut self, limit: Option<u32>) {
@@ -103,21 +119,40 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
 
     /// What Hermes is waiting on that still holds the room (turns the owner chose to carry on without are left out).
     pub fn native_pending(&self) -> Vec<NativePending> {
-        let ignored = self.record().map(|r| r.ignored_native_tasks.clone()).unwrap_or_default();
-        self.native_pending.iter().filter(|p| !ignored.contains(&p.task_id)).cloned().collect()
+        let ignored = self
+            .record()
+            .map(|r| r.ignored_native_tasks.clone())
+            .unwrap_or_default();
+        self.native_pending
+            .iter()
+            .filter(|p| !ignored.contains(&p.task_id))
+            .cloned()
+            .collect()
     }
 
     /// Stalled turns the owner chose to carry on without (still listed by Hermes), for display and undo.
     pub fn native_ignored(&self) -> Vec<String> {
-        let ignored = self.record().map(|r| r.ignored_native_tasks.clone()).unwrap_or_default();
-        self.native_pending.iter().filter(|p| ignored.contains(&p.task_id)).map(|p| p.task_id.clone()).collect()
+        let ignored = self
+            .record()
+            .map(|r| r.ignored_native_tasks.clone())
+            .unwrap_or_default();
+        self.native_pending
+            .iter()
+            .filter(|p| ignored.contains(&p.task_id))
+            .map(|p| p.task_id.clone())
+            .collect()
     }
 
     /// Owner: carry on without stalled turn `task_id` (`on`), or hold for it again (`!on`). Only a turn Hermes itself lists as
     /// waiting can be chosen. Local app state only; nothing is written to Hermes.
     pub fn ignore_native(&mut self, task_id: &str, on: bool) -> bool {
         let task_id = task_id.trim();
-        if on && !self.native_pending.iter().any(|p| p.task_id == task_id && p.kind == "retry") {
+        if on
+            && !self
+                .native_pending
+                .iter()
+                .any(|p| p.task_id == task_id && p.kind == "retry")
+        {
             return false;
         }
         let b = self.binding.clone();
@@ -130,7 +165,10 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     /// Only a card this goal tracks can be chosen.
     pub fn release_card(&mut self, task_id: &str, on: bool) -> bool {
         let task_id = task_id.trim();
-        if !self.record().is_some_and(|r| r.enrolled_task_ids.iter().any(|t| t == task_id)) {
+        if !self
+            .record()
+            .is_some_and(|r| r.enrolled_task_ids.iter().any(|t| t == task_id))
+        {
             return false;
         }
         let b = self.binding.clone();
@@ -140,7 +178,10 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     }
 
     /// Stuck linked cards (Hermes diagnostics or long silence) with whether the owner already released each. Pure view over `tasks`.
-    pub fn stuck_view(&self, tasks: &[(String, Option<pp_contracts::BoardTaskRow>)]) -> Vec<(crate::stuck::StuckCard, bool)> {
+    pub fn stuck_view(
+        &self,
+        tasks: &[(String, Option<pp_contracts::BoardTaskRow>)],
+    ) -> Vec<(crate::stuck::StuckCard, bool)> {
         self.engine.stuck_view(&self.binding, tasks)
     }
 
@@ -153,9 +194,17 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         }
         // re-read first: the list may be stale (Hermes or someone else may already have resolved it)
         if let Ok(st) = self.room.read_room_status().await {
-            self.native_pending = parse_pending(&st.driver_status.map(|d| d.pending_actions).unwrap_or_default());
+            self.native_pending = parse_pending(
+                &st.driver_status
+                    .map(|d| d.pending_actions)
+                    .unwrap_or_default(),
+            );
         }
-        if !self.native_pending.iter().any(|p| p.kind == "retry" && p.task_id == task_id) {
+        if !self
+            .native_pending
+            .iter()
+            .any(|p| p.kind == "retry" && p.task_id == task_id)
+        {
             return RetryNative::NotListed;
         }
         match self.room.retry_task(task_id).await {
@@ -175,7 +224,9 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         }
         let b = self.binding.clone();
         if !self.board_on() {
-            return AdoptResult::Refused("Pick a Kanban and start autopilot first: tasks are looked up there.".into());
+            return AdoptResult::Refused(
+                "Pick a Kanban and start autopilot first: tasks are looked up there.".into(),
+            );
         }
         let bd = self.board.as_ref().unwrap();
         let task = match bd.read_task(id).await {
@@ -190,19 +241,32 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         let out = self.engine.adopt_task(&b, &task, ev.as_ref());
         self.save();
         match out {
-            AdoptOutcome::Adopted { delivers_result } => AdoptResult::Adopted { title: task.title, status: task.status, delivers_result },
+            AdoptOutcome::Adopted { delivers_result } => AdoptResult::Adopted {
+                title: task.title,
+                status: task.status,
+                delivers_result,
+            },
             AdoptOutcome::AlreadyTracked => AdoptResult::AlreadyTracked,
-            AdoptOutcome::NotArmed => AdoptResult::Refused("Start autopilot on this room first.".into()),
-            AdoptOutcome::NoBoard => AdoptResult::Refused("Autopilot was started without a Kanban. Start it again with one.".into()),
-            AdoptOutcome::WrongBoard { card_board, goal_board } => {
-                AdoptResult::Refused(format!("That task is on Kanban '{card_board}', but this room uses '{goal_board}'."))
+            AdoptOutcome::NotArmed => {
+                AdoptResult::Refused("Start autopilot on this room first.".into())
             }
+            AdoptOutcome::NoBoard => AdoptResult::Refused(
+                "Autopilot was started without a Kanban. Start it again with one.".into(),
+            ),
+            AdoptOutcome::WrongBoard {
+                card_board,
+                goal_board,
+            } => AdoptResult::Refused(format!(
+                "That task is on Kanban '{card_board}', but this room uses '{goal_board}'."
+            )),
         }
     }
 
     /// Card ids written in recent room messages that are not tracked yet (newest first, at most 6). Pure text scan.
     pub fn mentioned_cards(&self) -> Vec<String> {
-        let Some(rec) = self.record() else { return vec![] };
+        let Some(rec) = self.record() else {
+            return vec![];
+        };
         let mut out: Vec<String> = vec![];
         for e in self.engine.window(&self.binding).iter().rev() {
             if e.kind != "message.member" && e.kind != "message.user" {
@@ -277,7 +341,9 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     /// check see the same view they saw before the restart.
     async fn ensure_window(&mut self) {
         let b = self.binding.clone();
-        let Some(rec) = self.engine.record(&b) else { return };
+        let Some(rec) = self.engine.record(&b) else {
+            return;
+        };
         if !self.engine.window_is_empty(&b) || rec.room_cursor == 0 {
             return;
         }
@@ -324,25 +390,43 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
                 cursor = page.cursor;
             }
             if !page.has_more {
-                return Some(LaterLog { events, complete: true });
+                return Some(LaterLog {
+                    events,
+                    complete: true,
+                });
             }
             if !advanced {
-                return Some(LaterLog { events, complete: false });
+                return Some(LaterLog {
+                    events,
+                    complete: false,
+                });
             }
         }
-        Some(LaterLog { events, complete: false })
+        Some(LaterLog {
+            events,
+            complete: false,
+        })
     }
 
     /// Current state of every enrolled card (None = unreadable or missing). Read-only.
     pub async fn linked_tasks(&self) -> Vec<(String, Option<pp_contracts::BoardTaskRow>)> {
-        let Some(rec) = self.record() else { return vec![] };
+        let Some(rec) = self.record() else {
+            return vec![];
+        };
         let ids = rec.enrolled_task_ids.clone();
         let mut out = vec![];
         if !self.board_on() {
             return out;
         }
         for id in ids {
-            let t = self.board.as_ref().unwrap().read_task(&id).await.ok().flatten();
+            let t = self
+                .board
+                .as_ref()
+                .unwrap()
+                .read_task(&id)
+                .await
+                .ok()
+                .flatten();
             out.push((id, t));
         }
         out
@@ -350,12 +434,19 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
 
     /// The most recent genuine human `message.user` (bridge-issued roots excluded by recorded id).
     pub async fn latest_human_event(&self) -> Option<RoomEvent> {
-        let issued: Vec<String> = self.record().map(|r| r.issued_native_event_ids.clone()).unwrap_or_default();
+        let issued: Vec<String> = self
+            .record()
+            .map(|r| r.issued_native_event_ids.clone())
+            .unwrap_or_default();
         let tail = self.read_tail(0).await?;
         if !tail.complete {
             return None;
         }
-        tail.events.into_iter().rfind(|e| e.kind == "message.user" && !issued.contains(&e.event_id) && !crate::done::is_app_request(e))
+        tail.events.into_iter().rfind(|e| {
+            e.kind == "message.user"
+                && !issued.contains(&e.event_id)
+                && !crate::done::is_app_request(e)
+        })
     }
 
     fn board_on(&self) -> bool {
@@ -383,9 +474,17 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             return BoardCatch::NoBoard;
         }
         for _ in 0..BOARD_PAGES {
-            let Some(rec) = self.engine.record(&b) else { return BoardCatch::Incomplete };
+            let Some(rec) = self.engine.record(&b) else {
+                return BoardCatch::Incomplete;
+            };
             let cursor = rec.board_cursor;
-            let events: Vec<BoardEventRow> = match self.board.as_ref().unwrap().tail_after(cursor, BOARD_PAGE).await {
+            let events: Vec<BoardEventRow> = match self
+                .board
+                .as_ref()
+                .unwrap()
+                .tail_after(cursor, BOARD_PAGE)
+                .await
+            {
                 Ok(e) => e,
                 Err(e) => {
                     self.engine.note_board_error(&b, &e.to_string());
@@ -415,13 +514,25 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
 
     // ── commands ──
 
-    pub async fn arm(&mut self, chair: &str, board_slug: &str, target: Option<RoomEvent>) -> ArmOutcome {
+    pub async fn arm(
+        &mut self,
+        chair: &str,
+        board_slug: &str,
+        target: Option<RoomEvent>,
+    ) -> ArmOutcome {
         let b = self.binding.clone();
         if let (Some(bd), false) = (self.board.as_ref(), board_slug.is_empty()) {
             bd.select_board(board_slug);
         }
-        let old_board = self.engine.record(&b).map(|r| r.board.clone()).filter(|x| !x.is_empty());
-        let is_new = match self.engine.arm_start(&b, chair, board_slug, target.as_ref()) {
+        let old_board = self
+            .engine
+            .record(&b)
+            .map(|r| r.board.clone())
+            .filter(|x| !x.is_empty());
+        let is_new = match self
+            .engine
+            .arm_start(&b, chair, board_slug, target.as_ref())
+        {
             ArmStart::Refused(o) => {
                 self.save();
                 return o;
@@ -431,19 +542,29 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         // Event ids belong to ONE board's database. Moving an armed room to another board while keeping the old cursor made the app blind
         // to the new board whenever the old board's ids were higher (Absolute Development: cursor 6786, new board's newest event 1062).
         // So a changed board is anchored at its own tail, exactly like a new binding: earlier events are history.
-        let board_changed = !is_new && !board_slug.is_empty() && old_board.as_deref().is_some_and(|o| o != board_slug);
+        let board_changed = !is_new
+            && !board_slug.is_empty()
+            && old_board.as_deref().is_some_and(|o| o != board_slug);
         if (is_new || board_changed) && self.board_on() {
             match self.board_tail_max().await {
                 Some(max) => self.engine.arm_anchor_board(&b, max),
                 None => {
-                    let o = self.engine.arm_hold(&b, HoldReason::CatchingUp, "Board tail unreadable — arming requires a reconciled source view.");
+                    let o = self.engine.arm_hold(
+                        &b,
+                        HoldReason::CatchingUp,
+                        "Board tail unreadable — arming requires a reconciled source view.",
+                    );
                     self.save();
                     return o;
                 }
             }
         }
         let Some(catchup) = self.catch_up().await else {
-            let o = self.engine.arm_hold(&b, HoldReason::CatchingUp, "Catch-up read failed — arming requires a reconciled source view.");
+            let o = self.engine.arm_hold(
+                &b,
+                HoldReason::CatchingUp,
+                "Catch-up read failed — arming requires a reconciled source view.",
+            );
             self.save();
             return o;
         };
@@ -458,7 +579,14 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             },
             None => None,
         };
-        let o = self.engine.arm_commit(&b, chair, board_slug, target.as_ref(), &catchup, later.as_ref());
+        let o = self.engine.arm_commit(
+            &b,
+            chair,
+            board_slug,
+            target.as_ref(),
+            &catchup,
+            later.as_ref(),
+        );
         self.save();
         o
     }
@@ -470,7 +598,11 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             return ComposeOutcome::Rejected("message is empty".into());
         }
         if text.len() > NATIVE_MAX_USER_TEXT_BYTES {
-            return ComposeOutcome::Rejected(format!("message is {} bytes; the native limit is {}", text.len(), NATIVE_MAX_USER_TEXT_BYTES));
+            return ComposeOutcome::Rejected(format!(
+                "message is {} bytes; the native limit is {}",
+                text.len(),
+                NATIVE_MAX_USER_TEXT_BYTES
+            ));
         }
         match self.room.append_user(client_event_id, text).await {
             Ok(ack) => {
@@ -485,7 +617,11 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     /// Ask the Chair, and only the Chair, for a plain-language `Briefing:` now. It is posted as the owner (the only seam Hermes
     /// offers) but is the app's own side request: its event is recorded as app-issued and its header marks it everywhere, so it is
     /// never a target, a follow-up, a trigger or a continuation round, and it does not use up the round allowance.
-    pub async fn request_briefing(&mut self, client_event_id: &str, chair_handle: &str) -> ComposeOutcome {
+    pub async fn request_briefing(
+        &mut self,
+        client_event_id: &str,
+        chair_handle: &str,
+    ) -> ComposeOutcome {
         if chair_handle.trim().trim_start_matches('@').is_empty() {
             return ComposeOutcome::Rejected("the Chair's handle is not known".into());
         }
@@ -529,11 +665,17 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
     /// One reconcile→decide→append cycle.
     pub async fn tick(&mut self) -> TickResult {
         let b = self.binding.clone();
-        let none = |hold| TickResult { appended: None, hold, chair_done: false };
+        let none = |hold| TickResult {
+            appended: None,
+            hold,
+            chair_done: false,
+        };
         if self.engine.record(&b).is_none() {
             return none(Some(HoldReason::Disarmed));
         }
-        let Some(catchup) = self.catch_up().await else { return none(Some(HoldReason::CatchingUp)) };
+        let Some(catchup) = self.catch_up().await else {
+            return none(Some(HoldReason::CatchingUp));
+        };
         if !catchup.complete {
             if let Some(r) = self.engine.store.record_mut(&b) {
                 r.last_error = Some("catching_up: Room log partially reconciled — the tail was not reached; no root until every later human text is captured.".into());
@@ -550,7 +692,9 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
         };
         let driver = if armed && !stop_hold {
             match self.room.read_room_status().await {
-                Ok(st) => st.driver_status.map_or(DriverRead::Unknown, DriverRead::Status),
+                Ok(st) => st
+                    .driver_status
+                    .map_or(DriverRead::Unknown, DriverRead::Status),
                 Err(_) => DriverRead::Unreadable,
             }
         } else {
@@ -570,15 +714,27 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
             let (used, cap) = self.rounds();
             cap.map(|c| c.saturating_sub(used as u32))
         };
-        let ctx = DecideCtx { catchup: &catchup, driver, tasks: &tasks, rounds_left };
+        let ctx = DecideCtx {
+            catchup: &catchup,
+            driver,
+            tasks: &tasks,
+            rounds_left,
+        };
         let decision = self.engine.decide(&b, &ctx);
         self.save();
         match decision {
             Decision::Hold { reason } => none(reason),
-            Decision::ChairDone { .. } => TickResult { appended: None, hold: Some(HoldReason::Disarmed), chair_done: true },
+            Decision::ChairDone { .. } => TickResult {
+                appended: None,
+                hold: Some(HoldReason::Disarmed),
+                chair_done: true,
+            },
             Decision::Send(intent) => {
                 let res = match self.room.append_root(&intent).await {
-                    Ok(ack) => SendResult::Accepted { native_event_id: ack.event_id, seq: ack.seq },
+                    Ok(ack) => SendResult::Accepted {
+                        native_event_id: ack.event_id,
+                        seq: ack.seq,
+                    },
                     Err(SendError::Disabled) => SendResult::Disabled,
                     Err(SendError::Uncertain(m)) => SendResult::Uncertain(m),
                 };
@@ -586,7 +742,11 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
                 let d = self.engine.resolve_send(&b, &intent, res);
                 self.save();
                 if accepted {
-                    TickResult { appended: Some(intent), hold: None, chair_done: false }
+                    TickResult {
+                        appended: Some(intent),
+                        hold: None,
+                        chair_done: false,
+                    }
                 } else {
                     none(d.hold_reason())
                 }
@@ -598,7 +758,11 @@ impl<C: Clock, R: RoomPort, B: BoardPort, P: Persist> Runner<C, R, B, P> {
 /// What adopting a card did (shown to the owner verbatim).
 #[derive(Debug, Clone, PartialEq)]
 pub enum AdoptResult {
-    Adopted { title: String, status: String, delivers_result: bool },
+    Adopted {
+        title: String,
+        status: String,
+        delivers_result: bool,
+    },
     AlreadyTracked,
     BadId,
     NotFound,
@@ -608,7 +772,11 @@ pub enum AdoptResult {
 
 /// Kanban ids look like `t_5ecd3019`.
 pub fn is_card_id(s: &str) -> bool {
-    s.len() == 10 && s.starts_with("t_") && s[2..].bytes().all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+    s.len() == 10
+        && s.starts_with("t_")
+        && s[2..]
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
 }
 
 /// Every card id in `text`, in order, de-duplicated (an id must stand alone: no letters/digits around it).
@@ -617,9 +785,16 @@ pub fn card_ids_in(text: &str) -> Vec<String> {
     let mut out: Vec<String> = vec![];
     let mut i = 0;
     while i + 10 <= b.len() {
-        if b[i] == b't' && b[i + 1] == b'_' && (i == 0 || !b[i - 1].is_ascii_alphanumeric() && b[i - 1] != b'_') {
+        if b[i] == b't'
+            && b[i + 1] == b'_'
+            && (i == 0 || !b[i - 1].is_ascii_alphanumeric() && b[i - 1] != b'_')
+        {
             let cand = &text[i..i + 10];
-            if text.is_char_boundary(i + 10) && is_card_id(cand) && b.get(i + 10).is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_') {
+            if text.is_char_boundary(i + 10)
+                && is_card_id(cand)
+                && b.get(i + 10)
+                    .is_none_or(|c| !c.is_ascii_alphanumeric() && *c != b'_')
+            {
                 if !out.iter().any(|x| x == cand) {
                     out.push(cand.to_string());
                 }

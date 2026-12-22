@@ -40,7 +40,9 @@ impl RpcClient {
         let mut out = Vec::new();
         let mut offset = 0i64;
         for _ in 0..50 {
-            let v = self.call("groups.list", json!({"limit": 100, "offset": offset}), T).await?;
+            let v = self
+                .call("groups.list", json!({"limit": 100, "offset": offset}), T)
+                .await?;
             let page: RoomList = shape(v)?;
             out.extend(page.rooms);
             match page.next_offset {
@@ -52,49 +54,84 @@ impl RpcClient {
     }
 
     /// One log page after `since_seq` (caller loops while `has_more`).
-    pub async fn groups_log(&self, room_id: &str, since_seq: i64, limit: u32) -> Result<LogPage, GroupsError> {
+    pub async fn groups_log(
+        &self,
+        room_id: &str,
+        since_seq: i64,
+        limit: u32,
+    ) -> Result<LogPage, GroupsError> {
         let v = self
-            .call("groups.log", json!({"room_id": room_id, "since_seq": since_seq, "limit": limit}), T)
+            .call(
+                "groups.log",
+                json!({"room_id": room_id, "since_seq": since_seq, "limit": limit}),
+                T,
+            )
             .await?;
         shape(v)
     }
 
     /// WRITE: create a hosted room (idempotent on `room_id`). Owner-approved callers only.
-    pub async fn groups_create(&self, room_id: &str, name: &str, members: &[RoomMemberSpec]) -> Result<Room, GroupsError> {
+    pub async fn groups_create(
+        &self,
+        room_id: &str,
+        name: &str,
+        members: &[RoomMemberSpec],
+    ) -> Result<Room, GroupsError> {
         let members: Vec<Value> = members
             .iter()
             .map(|m| {
                 json!({"member_id": m.member_id, "profile": m.profile, "handle": m.handle, "display_name": m.display_name})
             })
             .collect();
-        let v = self.call("groups.create", json!({"room_id": room_id, "name": name, "members": members}), T).await?;
-        let room = v.get("room").cloned().ok_or_else(|| GroupsError::Shape("missing room".into()))?;
+        let v = self
+            .call(
+                "groups.create",
+                json!({"room_id": room_id, "name": name, "members": members}),
+                T,
+            )
+            .await?;
+        let room = v
+            .get("room")
+            .cloned()
+            .ok_or_else(|| GroupsError::Shape("missing room".into()))?;
         shape(room)
     }
 
     /// WRITE, PERMANENT: tombstone a hosted room. Used only to remove rooms the UI self-test created itself.
     pub async fn groups_disband(&self, room_id: &str) -> Result<(), GroupsError> {
-        self.call("groups.disband", json!({"room_id": room_id}), T).await?;
+        self.call("groups.disband", json!({"room_id": room_id}), T)
+            .await?;
         Ok(())
     }
 
     /// Local profiles (READ-ONLY): the only valid `profile` values for room members.
     pub async fn profiles_list(&self) -> Result<Vec<ProfileInfo>, GroupsError> {
-        let v = self.call("profiles.list", json!({"include_sessions": false}), T).await?;
-        let arr = v.get("profiles").and_then(Value::as_array).ok_or_else(|| GroupsError::Shape("profiles.list without profiles".into()))?;
+        let v = self
+            .call("profiles.list", json!({"include_sessions": false}), T)
+            .await?;
+        let arr = v
+            .get("profiles")
+            .and_then(Value::as_array)
+            .ok_or_else(|| GroupsError::Shape("profiles.list without profiles".into()))?;
         let s = |p: &Value, k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_string();
         Ok(arr
             .iter()
             .filter_map(|p| {
                 let name = s(p, "name");
-                (!name.is_empty()).then(|| ProfileInfo { display_name: s(p, "display_name"), model: s(p, "model"), name })
+                (!name.is_empty()).then(|| ProfileInfo {
+                    display_name: s(p, "display_name"),
+                    model: s(p, "model"),
+                    name,
+                })
             })
             .collect())
     }
 
     /// Read the Desktop's bot-group mirror from the default profile's ui_meta. Absent => empty.
     pub async fn bot_group_mirror(&self) -> Result<BotGroupMirror, GroupsError> {
-        let v = self.call("profiles.list", json!({"include_sessions": false}), T).await?;
+        let v = self
+            .call("profiles.list", json!({"include_sessions": false}), T)
+            .await?;
         let snap = v
             .get("profiles")
             .and_then(Value::as_array)
@@ -117,7 +154,11 @@ pub fn lines_from_events(events: &[RoomEvent]) -> Vec<Line> {
             let text = e.text()?; // events without text (system/driver) are not transcript lines
             Some(Line {
                 id: format!("{}:{}", e.room_id, e.seq),
-                author: if e.actor.kind == "user" { "You".to_string() } else { e.actor.id.clone() },
+                author: if e.actor.kind == "user" {
+                    "You".to_string()
+                } else {
+                    e.actor.id.clone()
+                },
                 is_user: e.actor.kind == "user",
                 text: text.to_string(),
                 at: e.created_at,
@@ -170,14 +211,17 @@ mod tests {
     #[test]
     fn events_without_text_are_not_lines() {
         let e: RoomEvent = serde_json::from_value(json!({"room_id":"r","seq":1,"kind":"driver.x",
-            "actor":{"kind":"system","id":"s"},"payload":{}})).unwrap();
+            "actor":{"kind":"system","id":"s"},"payload":{}}))
+        .unwrap();
         assert!(lines_from_events(&[e]).is_empty());
     }
 
     #[test]
     fn user_events_are_labelled_you() {
-        let e: RoomEvent = serde_json::from_value(json!({"room_id":"r","seq":2,"kind":"message.user",
-            "actor":{"kind":"user","id":"desktop"},"payload":{"text":"hello"},"created_at":3.0})).unwrap();
+        let e: RoomEvent =
+            serde_json::from_value(json!({"room_id":"r","seq":2,"kind":"message.user",
+            "actor":{"kind":"user","id":"desktop"},"payload":{"text":"hello"},"created_at":3.0}))
+            .unwrap();
         let l = lines_from_events(&[e]);
         assert_eq!(l[0].author, "You");
         assert!(l[0].is_user);
@@ -187,8 +231,11 @@ mod tests {
     fn summaries_mark_sources_and_skip_disbanded() {
         let hosted: Vec<Room> = serde_json::from_value(json!([
             {"room_id":"a","name":"A"},
-            {"room_id":"b","name":"B","disbanded_at":1.0}])).unwrap();
-        let mirror: BotGroupMirror = serde_json::from_value(json!({"version":3,"rooms":{"id:z":{"name":"Z","omitted":4}}})).unwrap();
+            {"room_id":"b","name":"B","disbanded_at":1.0}]))
+        .unwrap();
+        let mirror: BotGroupMirror =
+            serde_json::from_value(json!({"version":3,"rooms":{"id:z":{"name":"Z","omitted":4}}}))
+                .unwrap();
         let s = summaries(&hosted, &mirror);
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].source, GroupSource::Hosted);

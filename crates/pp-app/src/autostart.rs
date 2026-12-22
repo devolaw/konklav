@@ -5,7 +5,9 @@ use std::path::{Path, PathBuf};
 pub const LABEL: &str = "com.konklav.app";
 
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
 /// `exe` is the absolute path of the binary to start (inside the .app bundle when bundled).
@@ -34,7 +36,9 @@ pub fn plist(exe: &Path, log_dir: &Path) -> String {
 pub fn agents_dir() -> PathBuf {
     std::env::var_os("PP_LAUNCH_AGENTS_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/LaunchAgents"))
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/LaunchAgents")
+        })
 }
 
 pub fn plist_path(dir: &Path) -> PathBuf {
@@ -44,7 +48,10 @@ pub fn plist_path(dir: &Path) -> PathBuf {
 /// Writes the plist (does not call launchctl: it takes effect at next login, or the owner can `launchctl bootstrap`).
 pub fn install(dir: &Path, exe: &Path, log_dir: &Path) -> Result<PathBuf, String> {
     if !exe.is_absolute() || !exe.exists() {
-        return Err(format!("executable path must be absolute and exist: {}", exe.display()));
+        return Err(format!(
+            "executable path must be absolute and exist: {}",
+            exe.display()
+        ));
     }
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(log_dir).map_err(|e| e.to_string())?;
@@ -77,7 +84,11 @@ mod tests {
     fn plist_is_well_formed_and_escapes_paths() {
         let p = plist(Path::new("/Apps/A&B <x>/pp-app"), Path::new("/logs"));
         assert!(p.contains("<string>/Apps/A&amp;B &lt;x&gt;/pp-app</string>"));
-        assert!(p.contains("--background") && p.contains("<key>RunAtLoad</key><true/>") && p.contains("<key>KeepAlive</key><false/>"));
+        assert!(
+            p.contains("--background")
+                && p.contains("<key>RunAtLoad</key><true/>")
+                && p.contains("<key>KeepAlive</key><false/>")
+        );
     }
 
     #[test]
@@ -86,9 +97,17 @@ mod tests {
         let exe = d.join("pp-app");
         std::fs::write(&exe, "x").unwrap();
         let p = install(&d.join("agents"), &exe, &d.join("logs")).unwrap();
-        assert!(p.exists() && std::fs::read_to_string(&p).unwrap().contains(&exe.to_string_lossy().to_string()));
+        assert!(
+            p.exists()
+                && std::fs::read_to_string(&p)
+                    .unwrap()
+                    .contains(&exe.to_string_lossy().to_string())
+        );
         assert!(remove(&d.join("agents")).unwrap());
-        assert!(!remove(&d.join("agents")).unwrap(), "second remove is a no-op");
+        assert!(
+            !remove(&d.join("agents")).unwrap(),
+            "second remove is a no-op"
+        );
     }
 
     #[test]
