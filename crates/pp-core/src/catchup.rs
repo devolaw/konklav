@@ -228,6 +228,7 @@ mod tests {
         assert_eq!(a.push(&page(vec![e], 1, 1, false)), Err(PageError::ForeignFact));
     }
 
+    #[allow(dead_code)] // unused test helper; kept until its removal is decided
     fn lost_event(seq: i64, prev: &str, new: &str, epoch: i64) -> RoomEvent {
         let mut e = user_msg(seq, &format!("auth{seq}"), "x");
         e.kind = "authority.lost".into();

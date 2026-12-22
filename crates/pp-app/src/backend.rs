@@ -255,7 +255,7 @@ pub async fn load_profiles() -> Result<Vec<pp_hermes::groups::ProfileInfo>, Stri
 pub async fn mirror_room(key: &str) -> Result<(String, pp_contracts::MirrorRoom), String> {
     let b = backend().await?;
     let m = b.client.bot_group_mirror().await.map_err(|e| e.to_string())?;
-    let r = m.rooms.get(key).cloned().ok_or_else(|| format!("That Desktop group is no longer there."))?;
+    let r = m.rooms.get(key).cloned().ok_or_else(|| "That Desktop group is no longer there.".to_string())?;
     Ok((r.name.clone().unwrap_or_else(|| key.to_string()), r))
 }
 

@@ -1169,7 +1169,7 @@ async fn a_card_that_gets_stuck_while_the_room_is_idle_wakes_the_council_once_an
     h.room.with(|s| s.driver.working = false);
     h.board.add_task("t1", "fixture-board", "x", "ready");
     h.runner.engine.enroll_tasks(&binding(), &["t1".into()]);
-    assert_eq!(h.tick().await.appended.is_none(), true, "healthy waiting card, nothing pending: quiet");
+    assert!(h.tick().await.appended.is_none(), "healthy waiting card, nothing pending: quiet");
     h.board.set_diagnostic("t1", STRANDED.0, STRANDED.1, STRANDED.2, STRANDED.3);
     let r = h.tick().await;
     let root = r.appended.unwrap_or_else(|| panic!("woken by a stuck-work round; hold={:?}", r.hold));

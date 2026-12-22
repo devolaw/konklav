@@ -34,6 +34,8 @@ pub struct CatchUpResult {
     pub complete: bool,
 }
 
+// Found is the common case and the enum is short-lived, so boxing it would only add an allocation.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum TaskLookup {
     Found(BoardTaskRow),

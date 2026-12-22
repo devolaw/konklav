@@ -1740,6 +1740,7 @@ pub mod tests {
         }
     }
 
+    #[allow(dead_code)] // unused test fixture; kept until its removal is decided
     fn observer_view_off() -> ObserverView {
         // writing off, not started: the fixture "can arm, cannot pause, cannot write"
         let mut o = obs(true);
@@ -2415,7 +2416,8 @@ pub mod tests {
         let lines = council();
         let calm = crate::readview::build(&lines[..3], Some("m-lead"), "hosted:a", true, 0, 5000.0, &|_| false);
         let asked = rv(&lines, 3);
-        let mut states: Vec<(String, Vec<Line>, ReadView, ObserverView, Vec<StalledView>)> = vec![];
+        type State = (String, Vec<Line>, ReadView, ObserverView, Vec<StalledView>);
+        let mut states: Vec<State> = vec![];
         let st = vec![crate::readview::stalled_view("retry", "dtask:abc", Some(&crate::readview::StalledDetail { member: "hermione".into(), reason: "member_unavailable".into(), round: 1, at: 1000.0 }))];
         let mk = |f: &dyn Fn(&mut ObserverView)| { let mut o = obs(false); fixture_unmarked(&mut o); f(&mut o); o };
         states.push(("needs you".into(), lines.clone(), asked.clone(), mk(&|_| {}), vec![]));
