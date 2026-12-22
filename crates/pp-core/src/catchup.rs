@@ -315,15 +315,6 @@ mod tests {
         );
     }
 
-    #[allow(dead_code)] // unused test helper; kept until its removal is decided
-    fn lost_event(seq: i64, prev: &str, new: &str, epoch: i64) -> RoomEvent {
-        let mut e = user_msg(seq, &format!("auth{seq}"), "x");
-        e.kind = "authority.lost".into();
-        e.authority_epoch = Some(epoch);
-        e.payload = serde_json::json!({"authority_epoch": epoch, "authority_gateway_id": new, "previous_gateway_id": prev}).as_object().unwrap().clone();
-        e
-    }
-
     fn auth_event(seq: i64, kind: &str, prev: &str, new: &str, epoch: i64) -> RoomEvent {
         let mut e = user_msg(seq, &format!("auth{seq}"), "x");
         e.kind = kind.into();

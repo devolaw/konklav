@@ -2226,15 +2226,6 @@ pub mod tests {
         }
     }
 
-    #[allow(dead_code)] // unused test fixture; kept until its removal is decided
-    fn observer_view_off() -> ObserverView {
-        // writing off, not started: the fixture "can arm, cannot pause, cannot write"
-        let mut o = obs(true);
-        o.armed = false;
-        o.has_record = false;
-        o
-    }
-
     /// The same room on each of its screens (default = the field while something needs you, the conversation otherwise).
     fn on_page(
         pg: Page,
